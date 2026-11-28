@@ -29,6 +29,18 @@ const PAGE_SIZE = 50;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
+type FeeScheduleRow = {
+  id: string;
+  branch_id: string;
+  class_id: string;
+  academic_year_id: string;
+  description: string;
+  amount: number;
+  due_on: string | null;
+  status: "active" | "archived";
+  created_at: string;
+};
+
 function getSingleParam(params: SearchParams, key: string) {
   return typeof params[key] === "string" ? params[key] as string : "";
 }
@@ -136,7 +148,7 @@ export default async function EducationFeeStructuresPage({
   if (studentCountResult.error) throw new Error(`Could not count active students: ${studentCountResult.error.message}`);
 
   const classes = classesResult.data ?? [];
-  const schedules = schedulesResult.data ?? [];
+  const schedules: FeeScheduleRow[] = schedulesResult.data ?? [];
   const totalScheduleCount = schedulesResult.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalScheduleCount / PAGE_SIZE));
   const classById = new Map(classes.map((classroom) => [classroom.id, classroom]));
@@ -147,7 +159,7 @@ export default async function EducationFeeStructuresPage({
     branchId: string;
     classId: string;
     yearId: string;
-    items: typeof schedules;
+    items: FeeScheduleRow[];
   }>();
 
   for (const schedule of schedules) {
