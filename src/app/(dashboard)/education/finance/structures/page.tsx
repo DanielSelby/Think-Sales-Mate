@@ -91,8 +91,8 @@ export default async function EducationFeeStructuresPage({
   const requestedClass = getSingleParam(params, "class");
   const requestedStatus = getSingleParam(params, "status");
   const validStatuses: FeeStructure["status"][] = ["draft", "pending_approval", "approved", "rejected", "published", "archived"];
-  const selectedStatus = validStatuses.includes(requestedStatus as FeeStructure["status"])
-    ? requestedStatus
+  const selectedStatus: FeeStructure["status"] | "all" = validStatuses.includes(requestedStatus as FeeStructure["status"])
+    ? requestedStatus as FeeStructure["status"]
     : "all";
   const search = getSingleParam(params, "search").trim().slice(0, 100);
   const page = Math.min(1_000_000, Math.max(1, Number.parseInt(getSingleParam(params, "page"), 10) || 1));

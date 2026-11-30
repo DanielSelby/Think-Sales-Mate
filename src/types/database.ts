@@ -6928,6 +6928,66 @@ export interface Database {
         Args: { p_org_id: string; p_structure_id: string; p_reason: string };
         Returns: boolean;
       };
+      education_fee_service_selection_save: {
+        Args: {
+          p_org_id: string;
+          p_structure_item_id: string;
+          p_student_id: string;
+          p_is_selected: boolean;
+        };
+        Returns: boolean;
+      };
+      education_fee_concession_save: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_fee_category_id: string | null;
+          p_structure_item_id: string | null;
+          p_discount_type: "fixed" | "percentage";
+          p_discount_value: number;
+          p_effective_start: string;
+          p_effective_end: string | null;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_fee_concession_review: {
+        Args: {
+          p_org_id: string;
+          p_concession_id: string;
+          p_decision: "approved" | "rejected";
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_fee_billing_preview: {
+        Args: {
+          p_org_id: string;
+          p_structure_id: string;
+          p_billing_frequency: EducationFeeStructureItem["billing_frequency"];
+          p_billing_period_key: string;
+          p_period_starts_on: string;
+          p_period_ends_on: string;
+          p_request_key: string;
+          p_student_id?: string | null;
+          p_enrollment_request_id?: string | null;
+        };
+        Returns: string;
+      };
+      education_fee_billing_batch_review: {
+        Args: {
+          p_org_id: string;
+          p_batch_id: string;
+          p_decision: "approved" | "rejected";
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_fee_billing_batch_post: {
+        Args: { p_org_id: string; p_batch_id: string };
+        Returns: number;
+      };
       education_fee_payment_plan_create: {
         Args: {
           p_org_id: string;
