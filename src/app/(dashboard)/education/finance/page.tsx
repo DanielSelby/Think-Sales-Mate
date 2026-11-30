@@ -310,12 +310,23 @@ export default async function EducationFinancePage({
 
     <section className="grid gap-3 sm:grid-cols-3">
       {[
-        { label: "Charges on this page", value: formatMoney(totalCharged), icon: Receipt },
-        { label: "Payments on this page", value: formatMoney(totalPaid), icon: CreditCard },
-        { label: "Outstanding on this page", value: formatMoney(outstanding), icon: Wallet },
-      ].map(({ label, value, icon: Icon }) => <article key={label} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div><p className="text-sm text-slate-500">{label}</p><p className="mt-1 text-2xl font-bold text-slate-950">{value}</p></div>
-        <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-50 text-blue-700"><Icon className="h-5 w-5" /></span>
+        { label: "Charges on this page", value: formatMoney(totalCharged), icon: Receipt, highlight: false },
+        { label: "Payments on this page", value: formatMoney(totalPaid), icon: CreditCard, highlight: false },
+        { label: "Outstanding on this page", value: formatMoney(outstanding), icon: Wallet, highlight: true },
+      ].map(({ label, value, icon: Icon, highlight }) => <article key={label} className={`flex items-center justify-between rounded-xl border p-4 shadow-sm ${
+        highlight
+          ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/50"
+          : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+      }`}>
+        <div>
+          <p className={`text-sm ${highlight ? "text-amber-800 dark:text-amber-200" : "text-slate-500 dark:text-slate-300"}`}>{label}</p>
+          <p className={`mt-1 text-2xl font-bold ${highlight ? "text-amber-950 dark:text-amber-50" : "text-slate-950 dark:text-white"}`}>{value}</p>
+        </div>
+        <span className={`grid h-10 w-10 place-items-center rounded-xl ${
+          highlight
+            ? "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+            : "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+        }`}><Icon className="h-5 w-5" /></span>
       </article>)}
     </section>
 

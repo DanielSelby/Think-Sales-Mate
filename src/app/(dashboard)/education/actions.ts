@@ -51,6 +51,7 @@ import {
 import { dispatchEducationAnnouncementDeliveries } from "@/lib/education/announcement-delivery";
 import { findDuplicateEducationStudentNumberRows } from "@/lib/education/student-import";
 import { isEducationFeePaymentMethod } from "@/lib/education/fee-payment-methods";
+import type { Json } from "@/types/database";
 
 export type EducationImportEntity = "students" | "staff" | "campuses";
 
@@ -1134,6 +1135,723 @@ export async function archiveEducationFeeSchedule(formData: FormData) {
   revalidatePath("/education/finance");
   revalidatePath("/education/finance/structures");
   redirect(`${returnPath}?scheduleArchived=1`);
+}
+
+function getEducationFeeStructureReturnPath(formData: FormData, error?: string) {
+  const query = new URLSearchParams();
+  const branchId = String(formData.get("branch_id") ?? "");
+  const yearId = String(formData.get("academic_year_id") ?? "");
+  const structureId = String(formData.get("structure_id") ?? "");
+  if (branchId) query.set("branch", branchId);
+  if (yearId) query.set("year", yearId);
+  if (structureId) query.set("structure", structureId);
+  if (error) query.set("error", error);
+  const suffix = query.toString();
+  return `${getProductAppPath("think-education", "/finance/structures")}${suffix ? `?${suffix}` : ""}`;
+}
+
+function getEducationFeeCategoryReturnPath(formData: FormData, error?: string) {
+  const branchId = String(formData.get("branch_id") ?? "");
+  const query = new URLSearchParams();
+  if (branchId) query.set("branch", branchId);
+  if (error) query.set("error", error);
+  const suffix = query.toString();
+  return `${getProductAppPath("think-education", "/finance/categories")}${suffix ? `?${suffix}` : ""}`;
+}
+
+function getEducationFeeBillingReturnPath(formData: FormData, error?: string) {
+  const query = new URLSearchParams();
+  const batchId = String(formData.get("batch_id") ?? "").trim();
+  if (batchId) query.set("batch", batchId);
+  if (error) query.set("error", error);
+  const suffix = query.toString();
+  return `${getProductAppPath("think-education", "/finance/billing")}${suffix ? `?${suffix}` : ""}`;
+}
+
+function getEducationFeeConcessionReturnPath(formData: FormData, error?: string) {
+  const query = new URLSearchParams();
+  const branchId = String(formData.get("branch_id") ?? "").trim();
+  if (branchId) query.set("branch", branchId);
+  if (error) query.set("error", error);
+  const suffix = query.toString();
+  return `${getProductAppPath("think-education", "/finance/concessions")}${suffix ? `?${suffix}` : ""}`;
+}
+
+function getEducationFeeOptionalServicesReturnPath(formData: FormData, error?: string) {
+  const query = new URLSearchParams();
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  const studentId = String(formData.get("student_id") ?? "").trim();
+  if (structureId) query.set("structure", structureId);
+  if (studentId) query.set("student", studentId);
+  if (error) query.set("error", error);
+  const suffix = query.toString();
+  return `${getProductAppPath("think-education", "/finance/optional-services")}${suffix ? `?${suffix}` : ""}`;
+}
+
+function appendEducationQuery(path: string, key: string, value: string) {
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+}
+
+type EducationFeeFrequency = "once_off" | "per_term" | "per_semester" | "per_academic_year" | "monthly" | "weekly" | "custom";
+type EducationFeeType = "compulsory" | "optional" | "conditional";
+type EducationFeeTaxTreatment = "none" | "exclusive" | "inclusive" | "exempt";
+type EducationFeeProrationMethod = "none" | "days" | "weeks" | "months";
+
+function isEducationFeeFrequency(value: string): value is EducationFeeFrequency {
+  return ["once_off", "per_term", "per_semester", "per_academic_year", "monthly", "weekly", "custom"].includes(value);
+}
+
+function isEducationFeeType(value: string): value is EducationFeeType {
+  return ["compulsory", "optional", "conditional"].includes(value);
+}
+
+function isEducationFeeTaxTreatment(value: string): value is EducationFeeTaxTreatment {
+  return ["none", "exclusive", "inclusive", "exempt"].includes(value);
+}
+
+function isEducationFeeProrationMethod(value: string): value is EducationFeeProrationMethod {
+  return ["none", "days", "weeks", "months"].includes(value);
+}
+
+export async function saveEducationFeeCategory(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+
+  const categoryId = String(formData.get("category_id") ?? "").trim() || null;
+  const branchId = String(formData.get("branch_id") ?? "").trim() || null;
+  const code = String(formData.get("code") ?? "").trim().toLowerCase();
+  const name = String(formData.get("name") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const classification = String(formData.get("classification") ?? "").trim().toLowerCase();
+  const defaultAmountText = String(formData.get("default_amount") ?? "").trim();
+  const frequency = String(formData.get("billing_frequency") ?? "");
+  const feeType = String(formData.get("fee_type") ?? "");
+  const refundable = formData.get("refundable") === "on";
+  const taxTreatment = String(formData.get("tax_treatment") ?? "");
+  const taxRateText = String(formData.get("tax_rate") ?? "").trim();
+  const incomeAccountId = String(formData.get("income_account_id") ?? "").trim() || null;
+  const dueDaysText = String(formData.get("default_due_days") ?? "").trim();
+  const prorationMethod = String(formData.get("proration_method") ?? "");
+  const isActive = formData.get("is_active") === "on";
+  const defaultAmount = defaultAmountText
+    ? Number(defaultAmountText)
+    : null;
+  const taxRate = taxRateText ? Number(taxRateText) : null;
+  const dueDays = dueDaysText ? Number(dueDaysText) : null;
+  if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(code)
+    || !name || name.length > 120 || description.length > 500
+    || !classification || classification.length > 64
+    || (defaultAmountText && (!/^\d{1,10}(?:\.\d{1,2})?$/.test(defaultAmountText) || !Number.isFinite(defaultAmount ?? NaN) || Number(defaultAmount) <= 0))
+    || !isEducationFeeFrequency(frequency) || !isEducationFeeType(feeType)
+    || !isEducationFeeTaxTreatment(taxTreatment)
+    || (taxRateText && (!/^\d{1,3}(?:\.\d{1,2})?$/.test(taxRateText) || !Number.isFinite(taxRate ?? NaN) || Number(taxRate) < 0 || Number(taxRate) > 100))
+    || (dueDaysText && (!/^\d{1,4}$/.test(dueDaysText) || !Number.isInteger(dueDays ?? NaN) || Number(dueDays) < 0 || Number(dueDays) > 3650))
+    || !isEducationFeeProrationMethod(prorationMethod)) {
+    redirect(getEducationFeeCategoryReturnPath(formData, "invalid"));
+  }
+  const permissionAction = categoryId ? "edit" : "create";
+  if (!await canTabPermission("education_finance", "finance", "charges", permissionAction)) {
+    throw new Error("You do not have permission to manage Think Education fee categories.");
+  }
+  const { campuses } = await getAccessibleEducationCampuses(context.orgId, context.userId);
+  if (branchId && !campuses.some((campus) => campus.id === branchId)) {
+    throw new Error("You cannot manage fee categories outside your assigned Think Education campuses.");
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_category_save", {
+    p_org_id: context.orgId,
+    p_category_id: categoryId,
+    p_branch_id: branchId,
+    p_code: code,
+    p_name: name,
+    p_description: description || null,
+    p_classification: classification,
+    p_default_amount: defaultAmount,
+    p_currency_code: context.currency,
+    p_billing_frequency: frequency,
+    p_fee_type: feeType,
+    p_refundable: refundable,
+    p_tax_treatment: taxTreatment,
+    p_tax_rate: taxRate,
+    p_income_account_id: incomeAccountId,
+    p_default_due_days: dueDays,
+    p_proration_method: prorationMethod,
+    p_is_active: isActive,
+  });
+  if (error) {
+    if (error.code === "23505") redirect(getEducationFeeCategoryReturnPath(formData, "duplicate"));
+    if (error.code === "22023") redirect(getEducationFeeCategoryReturnPath(formData, "invalid"));
+    if (error.code === "42501") throw new Error("You are not authorized to manage fee categories at this campus.");
+    console.error("Could not save Think Education fee category:", error.message);
+    redirect(getEducationFeeCategoryReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/categories");
+  revalidatePath("/education/finance/structures");
+  redirect(appendEducationQuery(getEducationFeeCategoryReturnPath(formData), "saved", "1"));
+}
+
+export async function saveEducationFeeStructure(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const returnPath = getEducationFeeStructureReturnPath(formData);
+  const structureId = String(formData.get("structure_id") ?? "").trim() || null;
+  const branchId = String(formData.get("branch_id") ?? "").trim();
+  const classId = String(formData.get("class_id") ?? "").trim();
+  const academicYearId = String(formData.get("academic_year_id") ?? "").trim();
+  const termId = String(formData.get("term_id") ?? "").trim() || null;
+  const name = String(formData.get("name") ?? "").trim();
+  const effectiveStart = String(formData.get("effective_start") ?? "").trim();
+  const effectiveEnd = String(formData.get("effective_end") ?? "").trim();
+  const supersedesId = String(formData.get("supersedes_structure_id") ?? "").trim() || null;
+  const itemsText = String(formData.get("items_json") ?? "");
+  const permissionAction = structureId ? "edit" : "create";
+  if (!await canTabPermission("education_finance", "finance", "charges", permissionAction)) {
+    throw new Error("You do not have permission to manage Think Education fee structures.");
+  }
+  if (!branchId || !classId || !academicYearId || !name || name.length > 160
+    || !isValidEducationISODate(effectiveStart)
+    || (effectiveEnd && (!isValidEducationISODate(effectiveEnd) || effectiveEnd < effectiveStart))) {
+    redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  }
+  let items: Json;
+  try {
+    items = JSON.parse(itemsText);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  }
+  if (!Array.isArray(items) || items.length < 1 || items.length > 100 || itemsText.length > 100_000) {
+    redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  }
+
+  const { campuses } = await getAccessibleEducationCampuses(context.orgId, context.userId);
+  if (!campuses.some((campus) => campus.id === branchId)) {
+    throw new Error("You cannot manage fee structures outside your assigned Think Education campuses.");
+  }
+
+  const supabase = await createClient();
+  const { data: classroom, error: classError } = await supabase.from("education_classes")
+    .select("id")
+    .eq("org_id", context.orgId)
+    .eq("branch_id", branchId)
+    .eq("academic_year_id", academicYearId)
+    .eq("id", classId)
+    .eq("status", "active")
+    .maybeSingle();
+  if (classError) throw new Error(`Could not verify the selected class: ${classError.message}`);
+  if (!classroom) redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+
+  const { error } = await supabase.rpc("education_fee_structure_save", {
+    p_org_id: context.orgId,
+    p_structure_id: structureId,
+    p_branch_id: branchId,
+    p_class_id: classId,
+    p_academic_year_id: academicYearId,
+    p_term_id: termId,
+    p_name: name,
+    p_currency_code: context.currency,
+    p_effective_start: effectiveStart,
+    p_effective_end: effectiveEnd || null,
+    p_supersedes_structure_id: supersedesId,
+    p_items: items,
+  });
+  if (error) {
+    if (error.code === "23505") redirect(getEducationFeeStructureReturnPath(formData, "overlap"));
+    if (error.code === "22023") redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+    if (error.code === "P0002") redirect(getEducationFeeStructureReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to manage fee structures at this campus.");
+    console.error("Could not save Think Education fee structure:", error.message);
+    redirect(getEducationFeeStructureReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/structures");
+  redirect(appendEducationQuery(returnPath, "saved", "1"));
+}
+
+export async function submitEducationFeeStructure(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  if (!structureId) redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  if (!await canTabPermission("education_finance", "finance", "charges", "edit")) {
+    throw new Error("You do not have permission to submit fee structures for approval.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_structure_submit", {
+    p_org_id: context.orgId,
+    p_structure_id: structureId,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeStructureReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeStructureReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to submit fee structures at this campus.");
+    console.error("Could not submit Think Education fee structure:", error.message);
+    redirect(getEducationFeeStructureReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/structures");
+  redirect(appendEducationQuery(getEducationFeeStructureReturnPath(formData), "submitted", "1"));
+}
+
+export async function reviewEducationFeeStructure(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  const decision = String(formData.get("decision") ?? "");
+  const note = String(formData.get("note") ?? "").trim();
+  if (!structureId || (decision !== "approved" && decision !== "rejected") || note.length > 500
+    || (decision === "rejected" && note.length < 3)) {
+    redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "approve")) {
+    throw new Error("You do not have approval permission for fee structures.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_structure_review", {
+    p_org_id: context.orgId,
+    p_structure_id: structureId,
+    p_decision: decision,
+    p_note: note || null,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeStructureReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeStructureReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to approve fee structures at this campus.");
+    console.error("Could not review Think Education fee structure:", error.message);
+    redirect(getEducationFeeStructureReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/structures");
+  redirect(appendEducationQuery(getEducationFeeStructureReturnPath(formData), "reviewed", decision));
+}
+
+export async function publishEducationFeeStructure(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  if (!structureId) redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  if (!await canTabPermission("education_finance", "finance", "charges", "approve")) {
+    throw new Error("You do not have permission to publish fee structures.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_structure_publish", {
+    p_org_id: context.orgId,
+    p_structure_id: structureId,
+  });
+  if (error) {
+    if (error.code === "22023" || error.code === "23505") redirect(getEducationFeeStructureReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeStructureReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to publish fee structures at this campus.");
+    console.error("Could not publish Think Education fee structure:", error.message);
+    redirect(getEducationFeeStructureReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/structures");
+  redirect(appendEducationQuery(getEducationFeeStructureReturnPath(formData), "published", "1"));
+}
+
+export async function archiveEducationFeeStructure(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+  if (!structureId || reason.length < 3 || reason.length > 500) {
+    redirect(getEducationFeeStructureReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "edit")) {
+    throw new Error("You do not have permission to archive fee structures.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_structure_archive", {
+    p_org_id: context.orgId,
+    p_structure_id: structureId,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeStructureReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeStructureReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to archive fee structures at this campus.");
+    console.error("Could not archive Think Education fee structure:", error.message);
+    redirect(getEducationFeeStructureReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/structures");
+  redirect(appendEducationQuery(getEducationFeeStructureReturnPath(formData), "archived", "1"));
+}
+
+export async function previewEducationFeeBillingBatch(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  const frequency = String(formData.get("billing_frequency") ?? "");
+  const periodDate = String(formData.get("period_date") ?? "").trim();
+  const requestKey = String(formData.get("request_key") ?? "").trim();
+  const studentId = String(formData.get("student_id") ?? "").trim();
+  const enrollmentRequestId = String(formData.get("enrollment_request_id") ?? "").trim();
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(structureId)
+    || !isEducationFeeFrequency(frequency)
+    || !EDUCATION_COMMUNICATION_UUID_PATTERN.test(requestKey)
+    || (studentId && !EDUCATION_COMMUNICATION_UUID_PATTERN.test(studentId))
+    || (enrollmentRequestId && !EDUCATION_COMMUNICATION_UUID_PATTERN.test(enrollmentRequestId))
+    || (enrollmentRequestId && !studentId)) {
+    redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+  }
+  const dateIsRequired = frequency === "monthly" || frequency === "weekly" || frequency === "custom";
+  if (dateIsRequired && !isValidEducationISODate(periodDate)) {
+    redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "create")) {
+    throw new Error("You do not have permission to preview fee billing batches.");
+  }
+
+  const supabase = await createClient();
+  const { data: structure, error: structureError } = await supabase.from("education_fee_structures")
+    .select("id, academic_year_id, term_id, status")
+    .eq("org_id", context.orgId)
+    .eq("id", structureId)
+    .eq("status", "published")
+    .maybeSingle();
+  if (structureError) throw new Error(`Could not load the fee structure: ${structureError.message}`);
+  if (!structure) redirect(getEducationFeeBillingReturnPath(formData, "not-found"));
+
+  let periodStartsOn: string;
+  let periodEndsOn: string;
+  let periodKey: string;
+  if (frequency === "once_off" || frequency === "per_academic_year") {
+    const { data: year, error: yearError } = await supabase.from("education_academic_years")
+      .select("id, starts_on, ends_on")
+      .eq("org_id", context.orgId)
+      .eq("id", structure.academic_year_id)
+      .maybeSingle();
+    if (yearError) throw new Error(`Could not load the academic year: ${yearError.message}`);
+    if (!year) redirect(getEducationFeeBillingReturnPath(formData, "not-found"));
+    periodStartsOn = year.starts_on;
+    periodEndsOn = year.ends_on;
+    periodKey = frequency === "once_off" ? `once:${structure.id}` : `year:${year.id}`;
+  } else if (frequency === "per_term" || frequency === "per_semester") {
+    if (!structure.term_id) redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+    const { data: term, error: termError } = await supabase.from("education_academic_terms")
+      .select("id, starts_on, ends_on")
+      .eq("org_id", context.orgId)
+      .eq("id", structure.term_id)
+      .eq("academic_year_id", structure.academic_year_id)
+      .in("status", ["planned", "active"])
+      .maybeSingle();
+    if (termError) throw new Error(`Could not load the academic term: ${termError.message}`);
+    if (!term) redirect(getEducationFeeBillingReturnPath(formData, "not-found"));
+    periodStartsOn = term.starts_on;
+    periodEndsOn = term.ends_on;
+    periodKey = `term:${term.id}`;
+  } else if (frequency === "monthly") {
+    periodStartsOn = `${periodDate.slice(0, 7)}-01`;
+    const monthStart = new Date(`${periodStartsOn}T00:00:00.000Z`);
+    monthStart.setUTCMonth(monthStart.getUTCMonth() + 1);
+    monthStart.setUTCDate(0);
+    periodEndsOn = monthStart.toISOString().slice(0, 10);
+    periodKey = periodStartsOn.slice(0, 7);
+  } else if (frequency === "weekly") {
+    const start = new Date(`${periodDate}T00:00:00.000Z`);
+    if (start.getUTCDay() !== 1) redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 6);
+    periodStartsOn = periodDate;
+    periodEndsOn = end.toISOString().slice(0, 10);
+    const thursday = new Date(start);
+    thursday.setUTCDate(thursday.getUTCDate() + 3);
+    const year = thursday.getUTCFullYear();
+    const firstThursday = new Date(Date.UTC(year, 0, 4));
+    firstThursday.setUTCDate(firstThursday.getUTCDate() + (4 - (firstThursday.getUTCDay() || 7)));
+    const week = Math.floor((thursday.getTime() - firstThursday.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1;
+    periodKey = `${year}-W${String(week).padStart(2, "0")}`;
+  } else {
+    periodStartsOn = periodDate;
+    periodEndsOn = periodDate;
+    periodKey = `custom:${periodDate}`;
+  }
+
+  const { data: batchId, error } = await supabase.rpc("education_fee_billing_preview", {
+    p_org_id: context.orgId,
+    p_structure_id: structureId,
+    p_billing_frequency: frequency,
+    p_billing_period_key: periodKey,
+    p_period_starts_on: periodStartsOn,
+    p_period_ends_on: periodEndsOn,
+    p_request_key: requestKey,
+    p_student_id: studentId || null,
+    p_enrollment_request_id: enrollmentRequestId || null,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+    if (error.code === "P0002") redirect(getEducationFeeBillingReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to preview billing at this campus.");
+    console.error("Could not preview Think Education fee billing:", error.message);
+    redirect(getEducationFeeBillingReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/billing");
+  revalidatePath("/education/finance");
+  redirect(appendEducationQuery(getEducationFeeBillingReturnPath(formData), "batch", String(batchId)));
+}
+
+export async function reviewEducationFeeBillingBatch(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const batchId = String(formData.get("batch_id") ?? "").trim();
+  const decision = String(formData.get("decision") ?? "");
+  const note = String(formData.get("note") ?? "").trim();
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(batchId)
+    || (decision !== "approved" && decision !== "rejected")
+    || note.length > 500 || (decision === "rejected" && note.length < 3)) {
+    redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "approve")) {
+    throw new Error("You do not have permission to review billing batches.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_billing_batch_review", {
+    p_org_id: context.orgId,
+    p_batch_id: batchId,
+    p_decision: decision,
+    p_note: note || null,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeBillingReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeBillingReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to review this billing batch.");
+    console.error("Could not review Think Education billing batch:", error.message);
+    redirect(getEducationFeeBillingReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/billing");
+  redirect(appendEducationQuery(getEducationFeeBillingReturnPath(formData), "reviewed", decision));
+}
+
+export async function postEducationFeeBillingBatch(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const batchId = String(formData.get("batch_id") ?? "").trim();
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(batchId)) {
+    redirect(getEducationFeeBillingReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "create")) {
+    throw new Error("You do not have permission to post billing batches.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_billing_batch_post", {
+    p_org_id: context.orgId,
+    p_batch_id: batchId,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeBillingReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeBillingReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to post this billing batch.");
+    console.error("Could not post Think Education billing batch:", error.message);
+    redirect(getEducationFeeBillingReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/billing");
+  revalidatePath("/education/finance");
+  revalidatePath("/education/finance/payments");
+  redirect(appendEducationQuery(getEducationFeeBillingReturnPath(formData), "posted", "1"));
+}
+
+export async function createEducationFeePaymentPlan(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const chargeId = String(formData.get("charge_id") ?? "").trim();
+  const installmentCountText = String(formData.get("installment_count") ?? "").trim();
+  const firstDueOn = String(formData.get("first_due_on") ?? "").trim();
+  const intervalMonthsText = String(formData.get("interval_months") ?? "").trim();
+  const installmentCount = Number(installmentCountText);
+  const intervalMonths = Number(intervalMonthsText);
+  const basePath = getProductAppPath("think-education", "/finance/payment-plans");
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(chargeId)
+    || !/^(?:[2-9]|[1-2]\d|3[0-6])$/.test(installmentCountText)
+    || installmentCount < 2 || installmentCount > 36
+    || !isValidEducationISODate(firstDueOn)
+    || !/^(?:[1-9]|1[0-2])$/.test(intervalMonthsText)) {
+    redirect(`${basePath}?error=invalid`);
+  }
+  if (!await canTabPermission("education_finance", "finance", "payments", "create")) {
+    throw new Error("You do not have permission to create student fee payment plans.");
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_payment_plan_create", {
+    p_org_id: context.orgId,
+    p_charge_id: chargeId,
+    p_installment_count: installmentCount,
+    p_first_due_on: firstDueOn,
+    p_interval_months: intervalMonths,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(`${basePath}?error=invalid`);
+    if (error.code === "P0002") redirect(`${basePath}?error=not-found`);
+    if (error.code === "23505") redirect(`${basePath}?error=exists`);
+    if (error.code === "42501") throw new Error("You are not authorized to create a payment plan for this charge.");
+    console.error("Could not create Think Education fee payment plan:", error.message);
+    redirect(`${basePath}?error=save`);
+  }
+  revalidatePath("/education/finance/payment-plans");
+  revalidatePath("/education/finance/payments");
+  redirect(`${basePath}?created=1`);
+}
+
+export async function cancelEducationFeePaymentPlan(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const planId = String(formData.get("plan_id") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+  const basePath = getProductAppPath("think-education", "/finance/payment-plans");
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(planId) || reason.length < 3 || reason.length > 500) {
+    redirect(`${basePath}?error=invalid`);
+  }
+  if (!await canTabPermission("education_finance", "finance", "payments", "edit")) {
+    throw new Error("You do not have permission to cancel student fee payment plans.");
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_payment_plan_cancel", {
+    p_org_id: context.orgId,
+    p_plan_id: planId,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(`${basePath}?error=workflow`);
+    if (error.code === "P0002") redirect(`${basePath}?error=not-found`);
+    if (error.code === "42501") throw new Error("You are not authorized to cancel this payment plan.");
+    console.error("Could not cancel Think Education fee payment plan:", error.message);
+    redirect(`${basePath}?error=save`);
+  }
+  revalidatePath("/education/finance/payment-plans");
+  redirect(`${basePath}?cancelled=1`);
+}
+
+export async function saveEducationFeeConcession(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const branchId = String(formData.get("branch_id") ?? "").trim();
+  const studentId = String(formData.get("student_id") ?? "").trim();
+  const categoryId = String(formData.get("fee_category_id") ?? "").trim();
+  const discountType = String(formData.get("discount_type") ?? "");
+  const discountValueText = String(formData.get("discount_value") ?? "").trim();
+  const effectiveStart = String(formData.get("effective_start") ?? "").trim();
+  const effectiveEnd = String(formData.get("effective_end") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+  const discountValue = Number(discountValueText);
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(branchId)
+    || !EDUCATION_COMMUNICATION_UUID_PATTERN.test(studentId)
+    || !EDUCATION_COMMUNICATION_UUID_PATTERN.test(categoryId)
+    || (discountType !== "fixed" && discountType !== "percentage")
+    || !/^\d{1,10}(?:\.\d{1,2})?$/.test(discountValueText)
+    || !Number.isFinite(discountValue) || discountValue <= 0
+    || (discountType === "percentage" && discountValue > 100)
+    || !isValidEducationISODate(effectiveStart)
+    || (effectiveEnd && (!isValidEducationISODate(effectiveEnd) || effectiveEnd < effectiveStart))
+    || reason.length < 3 || reason.length > 500) {
+    redirect(getEducationFeeConcessionReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "create")) {
+    throw new Error("You do not have permission to request student scholarships or discounts.");
+  }
+  const { campuses } = await getAccessibleEducationCampuses(context.orgId, context.userId);
+  if (!campuses.some((campus) => campus.id === branchId)) {
+    throw new Error("You cannot manage concessions outside your assigned Think Education campuses.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_concession_save", {
+    p_org_id: context.orgId,
+    p_branch_id: branchId,
+    p_student_id: studentId,
+    p_fee_category_id: categoryId,
+    p_structure_item_id: null,
+    p_discount_type: discountType,
+    p_discount_value: discountValue,
+    p_effective_start: effectiveStart,
+    p_effective_end: effectiveEnd || null,
+    p_reason: reason,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeConcessionReturnPath(formData, "invalid"));
+    if (error.code === "P0002") redirect(getEducationFeeConcessionReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to request concessions at this campus.");
+    console.error("Could not request Think Education fee concession:", error.message);
+    redirect(getEducationFeeConcessionReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/concessions");
+  revalidatePath("/education/finance/billing");
+  redirect(appendEducationQuery(getEducationFeeConcessionReturnPath(formData), "requested", "1"));
+}
+
+export async function reviewEducationFeeConcession(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const concessionId = String(formData.get("concession_id") ?? "").trim();
+  const decision = String(formData.get("decision") ?? "");
+  const note = String(formData.get("note") ?? "").trim();
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(concessionId)
+    || (decision !== "approved" && decision !== "rejected")
+    || note.length > 500 || (decision === "rejected" && note.length < 3)) {
+    redirect(getEducationFeeConcessionReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "approve")) {
+    throw new Error("You do not have permission to review student concessions.");
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("education_fee_concession_review", {
+    p_org_id: context.orgId,
+    p_concession_id: concessionId,
+    p_decision: decision,
+    p_note: note || null,
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeConcessionReturnPath(formData, "workflow"));
+    if (error.code === "P0002") redirect(getEducationFeeConcessionReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to review this concession.");
+    console.error("Could not review Think Education fee concession:", error.message);
+    redirect(getEducationFeeConcessionReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/concessions");
+  revalidatePath("/education/finance/billing");
+  redirect(appendEducationQuery(getEducationFeeConcessionReturnPath(formData), "reviewed", decision));
+}
+
+export async function saveEducationFeeServiceSelection(formData: FormData) {
+  const context = await getCurrentOrgContext();
+  if (!context) redirect("/login");
+  const structureItemId = String(formData.get("structure_item_id") ?? "").trim();
+  const structureId = String(formData.get("structure_id") ?? "").trim();
+  const studentId = String(formData.get("student_id") ?? "").trim();
+  const isSelectedText = String(formData.get("is_selected") ?? "");
+  if (!EDUCATION_COMMUNICATION_UUID_PATTERN.test(structureItemId)
+    || !EDUCATION_COMMUNICATION_UUID_PATTERN.test(structureId)
+    || !EDUCATION_COMMUNICATION_UUID_PATTERN.test(studentId)
+    || (isSelectedText !== "true" && isSelectedText !== "false")) {
+    redirect(getEducationFeeOptionalServicesReturnPath(formData, "invalid"));
+  }
+  if (!await canTabPermission("education_finance", "finance", "charges", "edit")) {
+    throw new Error("You do not have permission to change optional fee selections.");
+  }
+  const supabase = await createClient();
+  const { data: item, error: itemError } = await supabase.from("education_fee_structure_items")
+    .select("id, structure_id")
+    .eq("org_id", context.orgId)
+    .eq("id", structureItemId)
+    .eq("structure_id", structureId)
+    .maybeSingle();
+  if (itemError) throw new Error(`Could not verify the optional fee item: ${itemError.message}`);
+  if (!item) redirect(getEducationFeeOptionalServicesReturnPath(formData, "not-found"));
+  const { error } = await supabase.rpc("education_fee_service_selection_save", {
+    p_org_id: context.orgId,
+    p_structure_item_id: structureItemId,
+    p_student_id: studentId,
+    p_is_selected: isSelectedText === "true",
+  });
+  if (error) {
+    if (error.code === "22023") redirect(getEducationFeeOptionalServicesReturnPath(formData, "invalid"));
+    if (error.code === "P0002") redirect(getEducationFeeOptionalServicesReturnPath(formData, "not-found"));
+    if (error.code === "42501") throw new Error("You are not authorized to change optional fee selections at this campus.");
+    console.error("Could not save Think Education optional fee selection:", error.message);
+    redirect(getEducationFeeOptionalServicesReturnPath(formData, "save"));
+  }
+  revalidatePath("/education/finance/optional-services");
+  revalidatePath("/education/finance/billing");
+  redirect(appendEducationQuery(getEducationFeeOptionalServicesReturnPath(formData), "saved", isSelectedText));
 }
 
 type CreatedEducationAccount = {

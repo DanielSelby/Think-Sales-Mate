@@ -133,7 +133,10 @@ export default async function EducationFeePaymentsPage({
         <h1 className="mt-2 text-3xl font-semibold text-slate-950">Fee Payments</h1>
         <p className="mt-1 text-sm text-slate-600">Record any student fee payment and review payment history in one place.</p>
       </div>
-      {canCreate && payableCharges.length > 0 && <FeePaymentDialog charges={payableCharges} studentId="" studentName="" currencyConfig={currencyConfig} returnToPayments buttonLabel="Record fee payment" />}
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={getProductAppPath("think-education", "/finance/payment-plans")} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Payment plans</Link>
+        {canCreate && payableCharges.length > 0 && <FeePaymentDialog charges={payableCharges} studentId="" studentName="" currencyConfig={currencyConfig} returnToPayments buttonLabel="Record fee payment" />}
+      </div>
     </header>
     {params.paid === "1" && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Payment recorded and receipt reference generated.</p>}
     {params.refunded === "1" && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Payment reversed. The original payment remains in history.</p>}

@@ -9,6 +9,7 @@ import {
   Star, Building2, UserPlus, GraduationCap, PackageCheck, Network, WifiOff, Route, Barcode,
   Utensils, Bell, Link2,
   Wrench, CreditCard,
+  Percent,
 } from "lucide-react";
 
 export interface NavChild {
@@ -62,7 +63,12 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Inventory List", href: "/education/inventory", icon: Package, section: "Campus Operations" },
       { label: "Fees & Finance", href: "/education/finance", icon: Wallet, section: "Finance" },
       { label: "Class Fee Structures", href: "/education/finance/structures", icon: BookOpen, section: "Finance", alwaysVisible: true },
+      { label: "Fee Categories", href: "/education/finance/categories", icon: Tag, section: "Finance" },
+      { label: "Billing Batches", href: "/education/finance/billing", icon: Receipt, section: "Finance" },
+      { label: "Scholarships & Discounts", href: "/education/finance/concessions", icon: Percent, section: "Finance" },
+      { label: "Optional Services", href: "/education/finance/optional-services", icon: DollarSign, section: "Finance" },
       { label: "Fee Payments", href: "/education/finance/payments", icon: CreditCard, section: "Finance" },
+      { label: "Payment Plans", href: "/education/finance/payment-plans", icon: CalendarClock, section: "Finance" },
       { label: "Accounting", href: "/education/accounting", icon: Landmark, section: "Finance", alwaysVisible: true },
       { label: "Expenses", href: "/education/expenses", icon: Tag, section: "Finance" },
       { label: "Communication", href: "/education/communication", icon: MessageSquare, section: "Communication & Records" },

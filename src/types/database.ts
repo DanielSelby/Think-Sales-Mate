@@ -674,11 +674,212 @@ type EducationFeeCharge = {
   student_id: string;
   academic_year_id: string;
   schedule_id: string | null;
+  structure_id: string | null;
+  structure_item_id: string | null;
+  fee_category_id: string | null;
+  term_id: string | null;
+  billing_period_key: string;
+  gross_amount: number | null;
+  discount_amount: number;
+  proration_method: "none" | "days" | "weeks" | "months";
+  invoice_snapshot: Json;
   description: string;
   amount: number;
   due_on: string | null;
   status: "open" | "void";
   created_by: string | null;
+  created_at: string;
+};
+type EducationFeeCategory = {
+  id: string;
+  org_id: string;
+  branch_id: string | null;
+  code: string;
+  name: string;
+  description: string | null;
+  classification: string;
+  default_amount: number | null;
+  currency_code: string;
+  billing_frequency: "once_off" | "per_term" | "per_semester" | "per_academic_year" | "monthly" | "weekly" | "custom";
+  fee_type: "compulsory" | "optional" | "conditional";
+  refundable: boolean;
+  tax_treatment: "none" | "exclusive" | "inclusive" | "exempt";
+  tax_rate: number | null;
+  income_account_id: string | null;
+  default_due_days: number | null;
+  proration_method: "none" | "days" | "weeks" | "months";
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeStructure = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  class_id: string;
+  academic_year_id: string;
+  term_id: string | null;
+  version: number;
+  name: string;
+  currency_code: string;
+  effective_start: string;
+  effective_end: string | null;
+  status: "draft" | "pending_approval" | "approved" | "rejected" | "published" | "archived";
+  supersedes_structure_id: string | null;
+  approval_note: string | null;
+  archive_reason: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  published_by: string | null;
+  published_at: string | null;
+  archived_by: string | null;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeStructureItem = {
+  id: string;
+  org_id: string;
+  structure_id: string;
+  item_number: number;
+  fee_category_id: string;
+  category_code_snapshot: string;
+  category_name_snapshot: string;
+  description: string;
+  amount: number;
+  billing_frequency: "once_off" | "per_term" | "per_semester" | "per_academic_year" | "monthly" | "weekly" | "custom";
+  fee_type: "compulsory" | "optional" | "conditional";
+  due_on: string | null;
+  payment_deadline: string | null;
+  proration_method: "none" | "days" | "weeks" | "months";
+  refundable: boolean;
+  income_account_id: string | null;
+  eligibility_rule: Json;
+  custom_schedule: Json;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeServiceSelection = {
+  id: string;
+  org_id: string;
+  student_id: string;
+  structure_item_id: string;
+  is_selected: boolean;
+  selected_by: string | null;
+  selected_at: string;
+  updated_at: string;
+};
+type EducationFeeConcession = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  fee_category_id: string | null;
+  structure_item_id: string | null;
+  discount_type: "fixed" | "percentage";
+  discount_value: number;
+  effective_start: string;
+  effective_end: string | null;
+  reason: string;
+  status: "pending_approval" | "approved" | "rejected" | "cancelled";
+  review_note: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeBillingBatch = {
+  id: string;
+  org_id: string;
+  request_key: string;
+  branch_id: string;
+  class_id: string;
+  academic_year_id: string;
+  term_id: string | null;
+  structure_id: string;
+  student_id: string | null;
+  source_enrollment_request_id: string | null;
+  billing_frequency: EducationFeeStructureItem["billing_frequency"];
+  billing_period_key: string;
+  period_starts_on: string;
+  period_ends_on: string;
+  status: "previewed" | "approved" | "rejected" | "posted" | "cancelled";
+  ready_count: number;
+  excluded_count: number;
+  gross_total: number;
+  discount_total: number;
+  net_total: number;
+  review_note: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  posted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeEnrollmentBillingRequest = {
+  id: string;
+  org_id: string;
+  enrollment_id: string;
+  branch_id: string;
+  student_id: string;
+  class_id: string;
+  academic_year_id: string;
+  structure_id: string;
+  status: "pending" | "previewed" | "completed";
+  preview_batch_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeBillingBatchItem = {
+  id: string;
+  org_id: string;
+  batch_id: string;
+  student_id: string;
+  structure_item_id: string;
+  concession_id: string | null;
+  charge_id: string | null;
+  item_status: "ready" | "excluded" | "already_billed" | "posted";
+  exclusion_reason: string | null;
+  original_amount: number;
+  proration_factor: number;
+  gross_amount: number;
+  discount_amount: number;
+  net_amount: number;
+  due_on: string | null;
+  invoice_snapshot: Json;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeePaymentPlan = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  charge_id: string;
+  student_id: string;
+  planned_amount: number;
+  installment_count: number;
+  interval_months: number;
+  first_due_on: string;
+  status: "active" | "cancelled";
+  cancellation_reason: string | null;
+  created_by: string | null;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeePaymentPlanInstallment = {
+  id: string;
+  org_id: string;
+  plan_id: string;
+  installment_number: number;
+  due_on: string;
+  amount: number;
   created_at: string;
 };
 type EducationFeeSchedule = {
@@ -2656,6 +2857,46 @@ export interface Database {
       education_fee_charges: EducationDatabaseTable<
         EducationFeeCharge,
         "org_id" | "branch_id" | "student_id" | "academic_year_id" | "description" | "amount"
+      >;
+      education_fee_categories: EducationDatabaseTable<
+        EducationFeeCategory,
+        "org_id" | "code" | "name"
+      >;
+      education_fee_structures: EducationDatabaseTable<
+        EducationFeeStructure,
+        "org_id" | "branch_id" | "class_id" | "academic_year_id" | "name" | "currency_code" | "effective_start"
+      >;
+      education_fee_structure_items: EducationDatabaseTable<
+        EducationFeeStructureItem,
+        "org_id" | "structure_id" | "item_number" | "fee_category_id" | "category_code_snapshot" | "category_name_snapshot" | "description" | "amount" | "billing_frequency" | "fee_type"
+      >;
+      education_fee_service_selections: EducationDatabaseTable<
+        EducationFeeServiceSelection,
+        "org_id" | "student_id" | "structure_item_id"
+      >;
+      education_fee_concessions: EducationDatabaseTable<
+        EducationFeeConcession,
+        "org_id" | "branch_id" | "student_id" | "discount_type" | "discount_value" | "effective_start" | "reason"
+      >;
+      education_fee_billing_batches: EducationDatabaseTable<
+        EducationFeeBillingBatch,
+        "org_id" | "request_key" | "branch_id" | "class_id" | "academic_year_id" | "structure_id" | "billing_frequency" | "billing_period_key" | "period_starts_on" | "period_ends_on"
+      >;
+      education_fee_enrollment_billing_requests: EducationDatabaseTable<
+        EducationFeeEnrollmentBillingRequest,
+        "org_id" | "enrollment_id" | "branch_id" | "student_id" | "class_id" | "academic_year_id" | "structure_id"
+      >;
+      education_fee_billing_batch_items: EducationDatabaseTable<
+        EducationFeeBillingBatchItem,
+        "org_id" | "batch_id" | "student_id" | "structure_item_id" | "original_amount" | "proration_factor" | "gross_amount" | "discount_amount" | "net_amount"
+      >;
+      education_fee_payment_plans: EducationDatabaseTable<
+        EducationFeePaymentPlan,
+        "org_id" | "branch_id" | "charge_id" | "student_id" | "planned_amount" | "installment_count" | "interval_months" | "first_due_on"
+      >;
+      education_fee_payment_plan_installments: EducationDatabaseTable<
+        EducationFeePaymentPlanInstallment,
+        "org_id" | "plan_id" | "installment_number" | "due_on" | "amount"
       >;
       education_fee_schedules: EducationDatabaseTable<
         EducationFeeSchedule,
@@ -6626,6 +6867,81 @@ export interface Database {
       };
     };
     Functions: {
+      education_fee_category_save: {
+        Args: {
+          p_org_id: string;
+          p_category_id: string | null;
+          p_branch_id: string | null;
+          p_code: string;
+          p_name: string;
+          p_description: string | null;
+          p_classification: string;
+          p_default_amount: number | null;
+          p_currency_code: string;
+          p_billing_frequency: EducationFeeCategory["billing_frequency"];
+          p_fee_type: EducationFeeCategory["fee_type"];
+          p_refundable: boolean;
+          p_tax_treatment: EducationFeeCategory["tax_treatment"];
+          p_tax_rate: number | null;
+          p_income_account_id: string | null;
+          p_default_due_days: number | null;
+          p_proration_method: EducationFeeCategory["proration_method"];
+          p_is_active: boolean;
+        };
+        Returns: string;
+      };
+      education_fee_structure_save: {
+        Args: {
+          p_org_id: string;
+          p_structure_id: string | null;
+          p_branch_id: string;
+          p_class_id: string;
+          p_academic_year_id: string;
+          p_term_id: string | null;
+          p_name: string;
+          p_currency_code: string;
+          p_effective_start: string;
+          p_effective_end: string | null;
+          p_supersedes_structure_id: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_fee_structure_submit: {
+        Args: { p_org_id: string; p_structure_id: string };
+        Returns: boolean;
+      };
+      education_fee_structure_review: {
+        Args: {
+          p_org_id: string;
+          p_structure_id: string;
+          p_decision: "approved" | "rejected";
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_fee_structure_publish: {
+        Args: { p_org_id: string; p_structure_id: string };
+        Returns: boolean;
+      };
+      education_fee_structure_archive: {
+        Args: { p_org_id: string; p_structure_id: string; p_reason: string };
+        Returns: boolean;
+      };
+      education_fee_payment_plan_create: {
+        Args: {
+          p_org_id: string;
+          p_charge_id: string;
+          p_installment_count: number;
+          p_first_due_on: string;
+          p_interval_months: number;
+        };
+        Returns: string;
+      };
+      education_fee_payment_plan_cancel: {
+        Args: { p_org_id: string; p_plan_id: string; p_reason: string };
+        Returns: boolean;
+      };
       create_attendance_shift_rotation: {
         Args: {
           p_org_id: string;
