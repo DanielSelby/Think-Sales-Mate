@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
@@ -33,11 +33,103 @@ function preventImplicitFormSubmit(event: KeyboardEvent<HTMLDivElement>) {
   event.preventDefault();
 }
 
+function getPendingButtonLabel(label: string) {
+  const match = label.trim().match(/^(save|submit|create|apply|approve|post|record|review|cancel|archive|publish|reject|delete|send|upload|generate|request|pay|void|complete|confirm|assign|update|enroll|print|export|import|add|remove|mark)\b(.*)$/i);
+  if (!match) return "Processing…";
+
+  const pendingVerbs: Record<string, string> = {
+    add: "Adding",
+    apply: "Applying",
+    approve: "Approving",
+    archive: "Archiving",
+    assign: "Assigning",
+    cancel: "Cancelling",
+    complete: "Completing",
+    confirm: "Confirming",
+    create: "Creating",
+    delete: "Deleting",
+    enroll: "Enrolling",
+    export: "Exporting",
+    generate: "Generating",
+    import: "Importing",
+    mark: "Marking",
+    pay: "Paying",
+    post: "Posting",
+    print: "Printing",
+    publish: "Publishing",
+    record: "Recording",
+    reject: "Rejecting",
+    remove: "Removing",
+    request: "Requesting",
+    review: "Reviewing",
+    save: "Saving",
+    send: "Sending",
+    submit: "Submitting",
+    update: "Updating",
+    upload: "Uploading",
+    void: "Voiding",
+  };
+  const object = match[2].trim();
+  return `${pendingVerbs[match[1].toLowerCase()]}${object ? ` ${object}` : ""}…`;
+}
+
+function restoreSubmitButton(button: HTMLButtonElement | null) {
+  const label = button?.dataset.pendingLabel;
+  if (!button || !label) return;
+
+  const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+  if (textNodes.length) {
+    textNodes[0].textContent = label;
+    for (const node of textNodes.slice(1)) node.remove();
+  }
+  button.removeAttribute("aria-busy");
+  delete button.dataset.pendingLabel;
+}
+
+function showSubmitPendingLabel(event: FormEvent<HTMLDivElement>, onSubmit: () => void) {
+  onSubmit();
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return null;
+  const submitter = (event.nativeEvent as SubmitEvent).submitter;
+  if (!(submitter instanceof HTMLButtonElement) || submitter.type !== "submit") return null;
+  const method = submitter.getAttribute("formmethod")?.toLowerCase() ?? form.getAttribute("method")?.toLowerCase();
+  if (method === "get") return null;
+  if (form.hasAttribute("data-education-pending-managed")
+    || submitter.hasAttribute("data-education-pending-managed")) return null;
+
+  const label = submitter.textContent?.trim() ?? "";
+  if (!label || submitter.dataset.pendingLabel) return null;
+  submitter.dataset.pendingLabel = label;
+  submitter.setAttribute("aria-busy", "true");
+
+  const walker = document.createTreeWalker(submitter, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (node.textContent?.trim()) textNodes.push(node);
+  }
+  if (textNodes.length) {
+    textNodes[0].textContent = getPendingButtonLabel(label);
+    for (const node of textNodes.slice(1)) node.remove();
+  } else {
+    submitter.append(document.createTextNode(getPendingButtonLabel(label)));
+  }
+  return submitter;
+}
+
 export function EducationPageContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [pendingChildren, setPendingChildren] = useState<ReactNode>(null);
   const isPending = children !== null && pendingChildren === children;
   const [notice, setNotice] = useState<EducationNotice | null>(null);
+  const pendingSubmitter = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    restoreSubmitButton(pendingSubmitter.current);
+    pendingSubmitter.current = null;
+  }, [children, pathname]);
 
   useEffect(() => {
     const root = document.querySelector(".education-page-content");
@@ -86,7 +178,11 @@ export function EducationPageContent({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const start = () => setPendingChildren(children);
-    const finish = () => setPendingChildren(null);
+    const finish = () => {
+      setPendingChildren(null);
+      restoreSubmitButton(pendingSubmitter.current);
+      pendingSubmitter.current = null;
+    };
     window.addEventListener("education:action-start", start);
     window.addEventListener("education:action-complete", finish);
     return () => {
@@ -112,7 +208,14 @@ export function EducationPageContent({ children }: { children: ReactNode }) {
     if (destination.origin === window.location.origin
       && `${destination.pathname}${destination.search}` !== `${window.location.pathname}${window.location.search}`) {
       setPendingChildren(children);
+    restoreSubmitButton(pendingSubmitter.current);
+    pendingSubmitter.current = null;
     }
+  }
+
+  function showFormFeedback(event: FormEvent<HTMLDivElement>) {
+    restoreSubmitButton(pendingSubmitter.current);
+    pendingSubmitter.current = showSubmitPendingLabel(event, () => setPendingChildren(children));
   }
 
   const noticeActionHref = notice?.actionHref;
@@ -122,7 +225,7 @@ export function EducationPageContent({ children }: { children: ReactNode }) {
       className="education-page-content"
       onKeyDownCapture={preventImplicitFormSubmit}
       onClickCapture={showNavigationFeedback}
-      onSubmitCapture={() => setPendingChildren(children)}
+      onSubmitCapture={showFormFeedback}
     >
       {isPending && (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-[100] flex justify-center" role="status" aria-live="polite">

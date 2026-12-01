@@ -62,7 +62,7 @@ export function StudentProfileForm({ student, canEdit, studentPhotoUrl }: Props)
   const parsedGender = student.gender ? parseEducationStudentGender(student.gender) : "";
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6">
+    <form onSubmit={handleSubmit} data-education-pending-managed className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6">
       <input type="hidden" name="student_id" value={student.id} />
       <label className="grid gap-2 text-sm font-medium text-slate-700 sm:grid-cols-[auto_1fr] sm:items-center">
         <span>

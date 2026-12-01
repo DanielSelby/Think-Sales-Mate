@@ -22,6 +22,7 @@ export function EducationSubmitButton({
       type="submit"
       disabled={disabled || pending}
       aria-busy={pending}
+      data-education-pending-managed
       className={`${className}${pending ? " cursor-wait opacity-70" : ""}`}
     >
       {pending && <Loader2 className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" />}

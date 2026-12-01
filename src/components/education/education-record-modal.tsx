@@ -139,7 +139,7 @@ export function EducationRecordModal({
           <button type="button" onClick={close} aria-label="Close form" className="rounded-lg p-2 text-slate-500 hover:bg-slate-200"><X className="h-4 w-4" /></button>
         </header>
 
-        <form ref={formRef} onSubmit={submit} className="min-h-0 overflow-y-auto p-5">
+        <form ref={formRef} onSubmit={submit} data-education-pending-managed className="min-h-0 overflow-y-auto p-5">
           {error && <p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
           {success && <div role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
             <p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-4 w-4" /> {title} saved.</p>

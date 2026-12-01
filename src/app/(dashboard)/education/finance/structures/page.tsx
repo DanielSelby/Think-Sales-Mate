@@ -175,9 +175,7 @@ export default async function EducationFeeStructuresPage({
   }
   const totalCount = structuresResult.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-  const selectedStructure = structures.find((structure) => structure.id === requestedStructure)
-    ?? structures[0]
-    ?? null;
+  const selectedStructure = structures.find((structure) => structure.id === requestedStructure) ?? null;
   const selectedItems = selectedStructure ? itemsByStructure.get(selectedStructure.id) ?? [] : [];
   const classById = new Map(classes.map((classroom) => [classroom.id, classroom.name]));
   const campusById = new Map(campuses.map((campus) => [campus.id, campus.name]));
@@ -316,7 +314,7 @@ export default async function EducationFeeStructuresPage({
         <table className="w-full min-w-[1050px] text-left text-xs">
           <thead className="bg-slate-50 text-slate-700">
             <tr>
-              {["Structure", "Class", "Campus", "Academic year / term", "Version", "Items", "Total", "Effective period", "Status", "View"].map((heading) =>
+              {["Structure", "Class", "Campus", "Academic year / term", "Version", "Items", "Total", "Effective period", "Status", "Select"].map((heading) =>
                 <th key={heading} className="px-3 py-3 font-semibold">{heading}</th>
               )}
             </tr>
@@ -344,7 +342,15 @@ export default async function EducationFeeStructuresPage({
                 <td className="px-3 py-3">{formatCurrencyAmount(structureTotal, currencyConfig)}</td>
                 <td className="px-3 py-3">{structure.effective_start}{structure.effective_end ? ` – ${structure.effective_end}` : " onward"}</td>
                 <td className="px-3 py-3"><span className={`rounded-full px-2 py-1 font-semibold capitalize ${feeStructureStatusClass(structure.status)}`}>{structure.status.replace(/_/g, " ")}</span></td>
-                <td className="px-3 py-3"><Link href={rowHref} className="font-semibold text-blue-700 hover:text-blue-900">View</Link></td>
+                <td className="px-3 py-3">
+                  <Link
+                    href={`${rowHref}#selected-structure`}
+                    aria-current={selectedStructure?.id === structure.id ? "location" : undefined}
+                    className="font-semibold text-blue-700 hover:text-blue-900"
+                  >
+                    {selectedStructure?.id === structure.id ? "Selected" : "Select"}
+                  </Link>
+                </td>
               </tr>;
             })}
             {structures.length === 0 && <tr><td colSpan={10} className="px-4 py-12 text-center">
@@ -364,7 +370,7 @@ export default async function EducationFeeStructuresPage({
       </div>
     </section>
 
-    {selectedStructure && <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">
+    {selectedStructure && <section id="selected-structure" className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
           <div>

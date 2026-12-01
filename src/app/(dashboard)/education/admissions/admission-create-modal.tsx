@@ -149,7 +149,7 @@ export function AdmissionCreateModal({
           {errorMessage && <p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">{errorMessage}</p>}
           {!campuses.length ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             No campus access is assigned to your account. Ask an authorized Think Education administrator to assign your campus scope.
-          </p> : <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          </p> : <form onSubmit={handleSubmit} data-education-pending-managed className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <label className="text-sm font-medium text-slate-700">Campus
               <select required name="branch_id" value={selectedCampusId} onChange={(event) => setSelectedCampusId(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal">
                 {campuses.map((campus) => <option key={campus.id} value={campus.id}>{campus.name}</option>)}
