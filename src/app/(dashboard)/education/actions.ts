@@ -1138,16 +1138,20 @@ export async function archiveEducationFeeSchedule(formData: FormData) {
 }
 
 function getEducationFeeStructureReturnPath(formData: FormData, error?: string) {
+  const returnToApprovals = String(formData.get("return_to") ?? "") === "approvals";
   const query = new URLSearchParams();
-  const branchId = String(formData.get("branch_id") ?? "");
-  const yearId = String(formData.get("academic_year_id") ?? "");
-  const structureId = String(formData.get("structure_id") ?? "");
-  if (branchId) query.set("branch", branchId);
-  if (yearId) query.set("year", yearId);
-  if (structureId) query.set("structure", structureId);
+  if (!returnToApprovals) {
+    const branchId = String(formData.get("branch_id") ?? "");
+    const yearId = String(formData.get("academic_year_id") ?? "");
+    const structureId = String(formData.get("structure_id") ?? "");
+    if (branchId) query.set("branch", branchId);
+    if (yearId) query.set("year", yearId);
+    if (structureId) query.set("structure", structureId);
+  }
   if (error) query.set("error", error);
   const suffix = query.toString();
-  return `${getProductAppPath("think-education", "/finance/structures")}${suffix ? `?${suffix}` : ""}`;
+  const path = returnToApprovals ? "/approvals" : "/finance/structures";
+  return `${getProductAppPath("think-education", path)}${suffix ? `?${suffix}` : ""}`;
 }
 
 function getEducationFeeCategoryReturnPath(formData: FormData, error?: string) {
@@ -1390,12 +1394,14 @@ export async function submitEducationFeeStructure(formData: FormData) {
     redirect(getEducationFeeStructureReturnPath(formData, "save"));
   }
   revalidatePath("/education/finance/structures");
+  revalidatePath("/education/approvals");
   redirect(appendEducationQuery(getEducationFeeStructureReturnPath(formData), "submitted", "1"));
 }
 
 export async function reviewEducationFeeStructure(formData: FormData) {
   const context = await getCurrentOrgContext();
   if (!context) redirect("/login");
+  const returnToApprovals = String(formData.get("return_to") ?? "") === "approvals";
   const structureId = String(formData.get("structure_id") ?? "").trim();
   const decision = String(formData.get("decision") ?? "");
   const note = String(formData.get("note") ?? "").trim();
@@ -1421,7 +1427,12 @@ export async function reviewEducationFeeStructure(formData: FormData) {
     redirect(getEducationFeeStructureReturnPath(formData, "save"));
   }
   revalidatePath("/education/finance/structures");
-  redirect(appendEducationQuery(getEducationFeeStructureReturnPath(formData), "reviewed", decision));
+  revalidatePath("/education/approvals");
+  redirect(appendEducationQuery(
+    getEducationFeeStructureReturnPath(formData),
+    returnToApprovals ? "feeStructureReviewed" : "reviewed",
+    decision,
+  ));
 }
 
 export async function publishEducationFeeStructure(formData: FormData) {

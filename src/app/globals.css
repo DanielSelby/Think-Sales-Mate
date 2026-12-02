@@ -105,6 +105,18 @@ html.dark .education-page-content {
   transition: box-shadow 160ms ease, transform 160ms ease;
 }
 
+.education-page-content main > section[data-education-metrics] > article[data-outstanding-balance-card] {
+  border-color: #fcd34d;
+  background:
+    radial-gradient(ellipse at top right, rgb(245 158 11 / 0.16), transparent 68%),
+    #fffbeb;
+}
+
+.education-page-content main > section[data-education-metrics] > article[data-outstanding-balance-card]::before {
+  background: #f59e0b;
+  opacity: 1;
+}
+
 .education-page-content [data-outstanding-balance-card] {
   position: relative;
   overflow: visible !important;
@@ -189,8 +201,8 @@ html.dark .education-page-content :is(
 
 html.dark .education-page-content [data-outstanding-balance-card] {
   overflow: visible !important;
-  border-color: #475569 !important;
-  background: #102033 !important;
+  border-color: color-mix(in srgb, #f59e0b 44%, #334960) !important;
+  background: color-mix(in srgb, #f59e0b 15%, var(--theme-surface, #0f1d2d)) !important;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
   backdrop-filter: none;
 }

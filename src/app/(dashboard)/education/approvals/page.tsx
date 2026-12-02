@@ -8,17 +8,19 @@ import { createClient } from "@/lib/supabase/server";
 import { getProductAppPath } from "@/lib/product-app-routes";
 import {
   decideEducationStaffLeaveRequest,
+  reviewEducationFeeStructure,
   reviewEducationExpense,
   transitionEducationStudentTransfer,
   updateEducationAdmissionStatus,
 } from "../actions";
 
 const APPROVALS_PAGE_SIZE = 500;
-type ApprovalKind = "admissions" | "expenses" | "leave" | "transfers";
+type ApprovalKind = "admissions" | "expenses" | "fee_structures" | "leave" | "transfers";
 type ApprovalItem = {
   id: string;
   title: string;
   detail: string;
+  reviewHref?: string;
   status?: string;
   hasActiveOffer?: boolean;
 };
@@ -57,6 +59,8 @@ export default async function EducationApprovalsPage({
     canEditTransfers,
     canApproveTransfers,
     canViewLibrary,
+    canViewFeeStructures,
+    canApproveFeeStructures,
     { campuses },
   ] = await Promise.all([
     canTabPermission("education_admissions", "admissions", "applications", "edit"),
@@ -69,6 +73,8 @@ export default async function EducationApprovalsPage({
     canTabPermission("education_transfers", "transfers", "requests", "edit"),
     canTabPermission("education_transfers", "transfers", "requests", "approve"),
     canTabPermission("education_library", "library", "circulation", "view"),
+    canTabPermission("education_finance", "finance", "charges", "view"),
+    canTabPermission("education_finance", "finance", "charges", "approve"),
     getAccessibleEducationCampuses(context.orgId, context.userId),
   ]);
   const branchIds = campuses.map((campus) => campus.id);
@@ -76,9 +82,10 @@ export default async function EducationApprovalsPage({
   const canReviewExpenses = canViewExpenses && canApproveExpenses;
   const canReviewLeave = canViewLeave && canApproveLeave;
   const canReviewTransfers = canViewTransfers && canEditTransfers && canApproveTransfers && branchIds.length > 1;
+  const canReviewFeeStructures = canViewFeeStructures && canApproveFeeStructures;
 
   if (!canReviewAdmissions && !canReviewExpenses && !canReviewLeave
-    && !canReviewTransfers && !canViewLibrary) {
+    && !canReviewTransfers && !canReviewFeeStructures && !canViewLibrary) {
     redirect("/dashboard?accessDenied=think-education.approvals");
   }
 
@@ -122,6 +129,16 @@ export default async function EducationApprovalsPage({
     effective_on: string;
     reason: string;
     created_at: string;
+  }> = [];
+  const feeStructureRows: Array<{
+    id: string;
+    branch_id: string;
+    class_id: string;
+    academic_year_id: string;
+    name: string;
+    version: number;
+    effective_start: string;
+    effective_end: string | null;
   }> = [];
   const loadAdmissions = async () => {
     if (!canReviewAdmissions || !branchIds.length) return;
@@ -177,6 +194,22 @@ export default async function EducationApprovalsPage({
       if (page.length < APPROVALS_PAGE_SIZE) return;
     }
   };
+  const loadFeeStructures = async () => {
+    if (!canReviewFeeStructures || !branchIds.length) return;
+    for (let from = 0; ; from += APPROVALS_PAGE_SIZE) {
+      const { data, error } = await supabase.from("education_fee_structures")
+        .select("id, branch_id, class_id, academic_year_id, name, version, effective_start, effective_end")
+        .eq("org_id", context.orgId)
+        .in("branch_id", branchIds)
+        .eq("status", "pending_approval")
+        .order("updated_at", { ascending: true })
+        .range(from, from + APPROVALS_PAGE_SIZE - 1);
+      if (error) throw new Error(`Could not load fee structures awaiting approval: ${error.message}`);
+      const page = data ?? [];
+      feeStructureRows.push(...page);
+      if (page.length < APPROVALS_PAGE_SIZE) return;
+    }
+  };
   const [libraryResult] = await Promise.all([
     canViewLibrary && branchIds.length
       ? supabase.from("education_library_loans")
@@ -189,6 +222,7 @@ export default async function EducationApprovalsPage({
     loadExpenses(),
     loadLeave(),
     loadTransfers(),
+    loadFeeStructures(),
   ]);
   if (libraryResult.error) throw new Error(`Could not load overdue library loans: ${libraryResult.error.message}`);
   const admissionIds = admissionRows.map((row) => row.id);
@@ -247,6 +281,25 @@ export default async function EducationApprovalsPage({
   const staffById = new Map((leaveStaff ?? []).map((member) => [member.id, `${member.first_name} ${member.last_name}`]));
   const studentById = new Map((transferStudents ?? []).map((student) => [student.id, `${student.first_name} ${student.last_name} · ${student.student_number}`]));
   const campusNameById = new Map(campuses.map((campus) => [campus.id, campus.name]));
+  const feeClassIds = Array.from(new Set(feeStructureRows.map((structure) => structure.class_id)));
+  const feeYearIds = Array.from(new Set(feeStructureRows.map((structure) => structure.academic_year_id)));
+  const [
+    { data: feeClasses, error: feeClassesError },
+    { data: feeYears, error: feeYearsError },
+  ] = await Promise.all([
+    feeClassIds.length
+      ? supabase.from("education_classes").select("id, name")
+        .eq("org_id", context.orgId).in("branch_id", branchIds).in("id", feeClassIds)
+      : Promise.resolve({ data: [], error: null }),
+    feeYearIds.length
+      ? supabase.from("education_academic_years").select("id, name")
+        .eq("org_id", context.orgId).in("id", feeYearIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (feeClassesError) throw new Error(`Could not load classes for fee structure approvals: ${feeClassesError.message}`);
+  if (feeYearsError) throw new Error(`Could not load academic years for fee structure approvals: ${feeYearsError.message}`);
+  const feeClassNameById = new Map((feeClasses ?? []).map((classroom) => [classroom.id, classroom.name]));
+  const feeYearNameById = new Map((feeYears ?? []).map((year) => [year.id, year.name]));
   const approvals: ApprovalQueue[] = [
     ...(canReviewAdmissions ? [{
       kind: "admissions" as const,
@@ -275,6 +328,23 @@ export default async function EducationApprovalsPage({
         title: `${row.expense_number} · ${row.description}`,
         detail: `${campusNameById.get(row.branch_id) ?? "Campus"} · ${row.category} · ${row.vendor ?? "No vendor"} · ${row.amount} · ${row.expense_date}`,
       })),
+    }] : []),
+    ...(canReviewFeeStructures ? [{
+      kind: "fee_structures" as const,
+      label: "Fee structures awaiting approval",
+      description: "Review submitted fee schedules before they can be published.",
+      count: feeStructureRows.length,
+      icon: BookOpen,
+      iconClass: "text-amber-700",
+      items: feeStructureRows.map((row) => {
+        const query = new URLSearchParams({ structure: row.id });
+        return {
+          id: row.id,
+          title: `${row.name} · v${row.version}`,
+          detail: `${campusNameById.get(row.branch_id) ?? "Campus"} · ${feeClassNameById.get(row.class_id) ?? "Class"} · ${feeYearNameById.get(row.academic_year_id) ?? "Academic year"} · Effective ${row.effective_start}${row.effective_end ? ` to ${row.effective_end}` : " onward"}`,
+          reviewHref: `${getProductAppPath("think-education", "/finance/structures")}?${query.toString()}#selected-structure`,
+        };
+      }),
     }] : []),
     ...(canReviewLeave ? [{
       kind: "leave" as const,
@@ -315,7 +385,12 @@ export default async function EducationApprovalsPage({
       detail: `${campusNameById.get(loan.branch_id) ?? "Campus"} · Due ${loan.due_on}`,
     })),
   }] : [];
-  const successMessage = getParam(params, "reviewed") === "approved"
+  const feeStructureDecision = getParam(params, "feeStructureReviewed");
+  const successMessage = feeStructureDecision === "approved"
+    ? "Fee structure approved. It can now be published from Class Fee Structures."
+    : feeStructureDecision === "rejected"
+      ? "Fee structure rejected with a recorded reason."
+      : getParam(params, "reviewed") === "approved"
     ? "Expense approved."
     : getParam(params, "reviewed") === "rejected"
       ? "Expense rejected with a recorded reason."
@@ -336,8 +411,9 @@ export default async function EducationApprovalsPage({
     "student-number": "The student number is already in use, or this applicant is already enrolled.",
     capacity: "The selected class has reached capacity.",
     class: "The selected class is no longer active at this campus.",
+    workflow: "This fee structure is no longer awaiting review.",
   };
-  const errorMessage = approvalErrorMessages[actionError] ?? null;
+  const errorMessage = approvalErrorMessages[getParam(params, "feeStructureError") || actionError] ?? null;
 
   return <main className="mx-auto max-w-[1200px] space-y-5 p-4 md:p-6">
     <header>
@@ -410,6 +486,29 @@ export default async function EducationApprovalsPage({
                     <input type="hidden" name="return_to" value="approvals" />
                     <label className="text-xs font-medium text-slate-600">Rejection reason
                       <input required name="reason" minLength={3} maxLength={500} className="mt-1 block w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <button type="submit" className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Reject</button>
+                  </form>
+                </div>}
+                {kind === "fee_structures" && <div className="mt-3 flex flex-wrap items-end gap-2">
+                  {item.reviewHref && <Link
+                    href={item.reviewHref}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Review full structure
+                  </Link>}
+                  <form action={reviewEducationFeeStructure}>
+                    <input type="hidden" name="structure_id" value={item.id} />
+                    <input type="hidden" name="decision" value="approved" />
+                    <input type="hidden" name="return_to" value="approvals" />
+                    <button type="submit" className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Approve</button>
+                  </form>
+                  <form action={reviewEducationFeeStructure} className="flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="structure_id" value={item.id} />
+                    <input type="hidden" name="decision" value="rejected" />
+                    <input type="hidden" name="return_to" value="approvals" />
+                    <label className="text-xs font-medium text-slate-600">Rejection reason
+                      <input required name="note" minLength={3} maxLength={500} className="mt-1 block w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
                     </label>
                     <button type="submit" className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Reject</button>
                   </form>
