@@ -47,6 +47,7 @@ export const EDUCATION_ROLE_PRESETS: EducationRolePreset[] = [
       education_user_management: ["view", "edit", "manage_users"],
       education_settings: ["view", "create", "edit", "manage_settings"],
       education_finance: ["view", "create", "edit", "approve", "export", "print"],
+      education_procurement: ["view", "create", "edit", "approve", "export", "print"],
       "education_finance.finance.accounting_dashboard": ["view"],
       "education_finance.finance.chart_of_accounts": ["view", "create", "edit", "export"],
       "education_finance.finance.fiscal_periods": ["view", "create", "edit", "approve"],

@@ -114,6 +114,17 @@ export const PERMISSION_PAGE_CONFIGS: Record<string, PermissionPageConfig[]> = {
   education_inventory_assets: pages([
     ["inventory", "Inventory & Assets", [["stock", "Campus Stock"], ["assets", "Asset Register"]]]
   ]),
+  education_procurement: pages([
+    ["procurement", "Procurement & Suppliers", [
+      ["requests", "Requisitions"],
+      ["approvals", "Procurement Approvals"],
+      ["purchase_orders", "Purchase Orders"],
+      ["goods_receipts", "Goods Receipts"],
+      ["invoices", "Supplier Invoices"],
+      ["suppliers", "Supplier Directory"],
+      ["reports", "Procurement Reports"],
+    ]]
+  ]),
   education_communication: pages([
     ["communication", "Campus Communications", [["announcements", "Announcements"]]]
   ]).map((page) => ({
@@ -201,6 +212,7 @@ export const MODULE_CONFIGS: ModulePermissionConfig[] = [
   { key: "education_library", name: "Education Library", description: "Campus library catalog, copies, circulation, renewals, and returns", iconName: "BookOpen", supportedActions: ["view", "create", "edit", "approve", "export"] },
   { key: "education_transport", name: "Education Transport", description: "Campus transport fleet, routes, stops, and student assignments", iconName: "Truck", supportedActions: ["view", "create", "edit", "export"] },
   { key: "education_inventory_assets", name: "Education Inventory & Assets", description: "Campus stock, asset register, assignment, condition, and retirement", iconName: "Package", supportedActions: ["view", "create", "edit", "export"] },
+  { key: "education_procurement", name: "Think Education Procurement & Suppliers", description: "Campus requisitions, approved purchase orders, goods receipts, supplier invoices, and payment allocation", iconName: "ShoppingBag", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
   { key: "education_communication", name: "Education Communication", description: "Campus announcements for students, families, and staff", iconName: "MessageSquare", supportedActions: ["view", "create", "edit", "publish", "export"] },
   { key: "education_documents", name: "Education Documents", description: "Secure campus and student documents with controlled access and retention", iconName: "FolderOpen", supportedActions: ["view", "create", "edit", "delete", "export"] },
   { key: "education_sensitive_documents", name: "Sensitive Education Documents", description: "Restricted access to medical records and other specially protected student documents", iconName: "ShieldCheck", supportedActions: ["view", "create", "edit", "delete"] },
@@ -287,6 +299,7 @@ const PERMISSION_MODULE_FEATURES: Record<string, string[]> = {
   education_library: ["Library"],
   education_transport: ["Transport"],
   education_inventory_assets: ["Inventory & Assets"],
+  education_procurement: ["Procurement & Suppliers"],
   education_communication: ["Communication"],
   education_documents: ["Documents & Records"],
   education_sensitive_documents: ["Documents & Records"],

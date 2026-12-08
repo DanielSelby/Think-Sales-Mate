@@ -61,6 +61,104 @@ type EducationBranchScope = {
   granted_by: string | null;
   created_at: string;
 };
+type EducationProcurementRequest = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  request_number: number;
+  supplier_id: string;
+  title: string;
+  justification: string;
+  needed_by: string | null;
+  status: "draft" | "pending_approval" | "approved" | "rejected" | "converted" | "cancelled";
+  requested_by: string;
+  submitted_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  purchase_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationProcurementRequestItem = {
+  id: string;
+  org_id: string;
+  request_id: string;
+  product_id: string;
+  description: string;
+  quantity: number;
+  unit: string;
+  estimated_unit_price: number;
+  created_at: string;
+};
+type EducationProcurementGoodsReceipt = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  purchase_id: string;
+  receipt_number: number;
+  delivery_reference: string | null;
+  notes: string | null;
+  received_by: string;
+  received_at: string;
+};
+type EducationProcurementGoodsReceiptItem = {
+  id: string;
+  org_id: string;
+  receipt_id: string;
+  purchase_item_id: string;
+  product_id: string;
+  quantity_received: number;
+  notes: string | null;
+  created_at: string;
+};
+type EducationProcurementSupplierInvoice = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  purchase_id: string;
+  supplier_id: string;
+  invoice_number: string;
+  invoice_date: string;
+  due_date: string | null;
+  subtotal: number;
+  tax_amount: number;
+  discount_amount: number;
+  shipping_amount: number;
+  total: number;
+  status: "pending_review" | "disputed" | "approved" | "rejected" | "partially_paid" | "paid" | "voided";
+  match_status: "pending" | "matched" | "quantity_mismatch" | "price_mismatch" | "totals_mismatch" | "unreceived_goods";
+  notes: string | null;
+  recorded_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationProcurementSupplierInvoiceItem = {
+  id: string;
+  org_id: string;
+  invoice_id: string;
+  purchase_item_id: string;
+  product_id: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  created_at: string;
+};
+type EducationProcurementSupplierInvoicePayment = {
+  id: string;
+  org_id: string;
+  invoice_id: string;
+  purchase_id: string;
+  request_key: string;
+  amount: number;
+  bank_account_id: string;
+  bank_transaction_id: string;
+  journal_id: string | null;
+  recorded_by: string;
+  paid_at: string;
+};
 type EducationInstitutionSettings = {
   org_id: string;
   institution_name: string;
@@ -2698,6 +2796,34 @@ export interface Database {
       education_member_branch_scopes: EducationDatabaseTable<
         EducationBranchScope,
         "org_id" | "user_id" | "scope_type"
+      >;
+      education_procurement_requests: EducationDatabaseTable<
+        EducationProcurementRequest,
+        "org_id" | "branch_id" | "supplier_id" | "title" | "justification"
+      >;
+      education_procurement_request_items: EducationDatabaseTable<
+        EducationProcurementRequestItem,
+        "org_id" | "request_id" | "product_id" | "description" | "quantity" | "unit" | "estimated_unit_price"
+      >;
+      education_procurement_goods_receipts: EducationDatabaseTable<
+        EducationProcurementGoodsReceipt,
+        "org_id" | "branch_id" | "purchase_id" | "received_by"
+      >;
+      education_procurement_goods_receipt_items: EducationDatabaseTable<
+        EducationProcurementGoodsReceiptItem,
+        "org_id" | "receipt_id" | "purchase_item_id" | "product_id" | "quantity_received"
+      >;
+      education_procurement_supplier_invoices: EducationDatabaseTable<
+        EducationProcurementSupplierInvoice,
+        "org_id" | "branch_id" | "purchase_id" | "supplier_id" | "invoice_number" | "invoice_date" | "total" | "recorded_by"
+      >;
+      education_procurement_supplier_invoice_items: EducationDatabaseTable<
+        EducationProcurementSupplierInvoiceItem,
+        "org_id" | "invoice_id" | "purchase_item_id" | "product_id" | "quantity" | "unit_price" | "line_total"
+      >;
+      education_procurement_supplier_invoice_payments: EducationDatabaseTable<
+        EducationProcurementSupplierInvoicePayment,
+        "org_id" | "invoice_id" | "purchase_id" | "request_key" | "amount" | "bank_account_id" | "bank_transaction_id" | "recorded_by"
       >;
       education_institution_settings: EducationDatabaseTable<
         EducationInstitutionSettings,
@@ -7282,6 +7408,70 @@ export interface Database {
           p_actor_id: string;
         };
         Returns: number;
+      };
+      education_procurement_create_request: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_supplier_id: string;
+          p_title: string;
+          p_justification: string;
+          p_needed_by: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_procurement_submit_request: {
+        Args: { p_org_id: string; p_request_id: string };
+        Returns: string;
+      };
+      education_procurement_review_request: {
+        Args: { p_org_id: string; p_request_id: string; p_decision: string; p_note?: string | null };
+        Returns: string;
+      };
+      education_procurement_receive_goods: {
+        Args: {
+          p_org_id: string;
+          p_purchase_id: string;
+          p_delivery_reference: string | null;
+          p_notes: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_procurement_record_supplier_invoice: {
+        Args: {
+          p_org_id: string;
+          p_purchase_id: string;
+          p_invoice_number: string;
+          p_invoice_date: string;
+          p_due_date: string | null;
+          p_tax_amount: number;
+          p_discount_amount: number;
+          p_shipping_amount: number;
+          p_total: number;
+          p_notes: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_procurement_review_supplier_invoice: {
+        Args: { p_org_id: string; p_invoice_id: string; p_decision: string; p_note?: string | null };
+        Returns: string;
+      };
+      education_procurement_void_disputed_invoice: {
+        Args: { p_org_id: string; p_invoice_id: string; p_note: string };
+        Returns: string;
+      };
+      education_procurement_record_supplier_payment: {
+        Args: {
+          p_org_id: string;
+          p_invoice_id: string;
+          p_bank_account_id: string;
+          p_amount: number;
+          p_request_key: string;
+        };
+        Returns: string;
       };
       transfer_bank_funds: {
         Args: {

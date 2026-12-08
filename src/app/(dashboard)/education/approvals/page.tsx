@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowLeft, ArrowRight, BookOpen, ChevronDown, GraduationCap, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronDown, GraduationCap, ShoppingBag, Users, Wallet, type LucideIcon } from "lucide-react";
 import { getAccessibleEducationCampuses } from "@/lib/education/access";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
 import { canTabPermission } from "@/lib/rbac/permissions";
@@ -13,9 +13,13 @@ import {
   transitionEducationStudentTransfer,
   updateEducationAdmissionStatus,
 } from "../actions";
+import {
+  reviewEducationProcurementRequestFromForm,
+  reviewEducationSupplierInvoiceFromForm,
+} from "../procurement/actions";
 
 const APPROVALS_PAGE_SIZE = 500;
-type ApprovalKind = "admissions" | "expenses" | "fee_structures" | "leave" | "transfers";
+type ApprovalKind = "admissions" | "expenses" | "fee_structures" | "leave" | "transfers" | "procurement_requests" | "procurement_invoices";
 type ApprovalItem = {
   id: string;
   title: string;
@@ -61,6 +65,8 @@ export default async function EducationApprovalsPage({
     canViewLibrary,
     canViewFeeStructures,
     canApproveFeeStructures,
+    canViewProcurement,
+    canApproveProcurement,
     { campuses },
   ] = await Promise.all([
     canTabPermission("education_admissions", "admissions", "applications", "edit"),
@@ -75,6 +81,8 @@ export default async function EducationApprovalsPage({
     canTabPermission("education_library", "library", "circulation", "view"),
     canTabPermission("education_finance", "finance", "charges", "view"),
     canTabPermission("education_finance", "finance", "charges", "approve"),
+    canTabPermission("education_procurement", "procurement", "approvals", "view"),
+    canTabPermission("education_procurement", "procurement", "approvals", "approve"),
     getAccessibleEducationCampuses(context.orgId, context.userId),
   ]);
   const branchIds = campuses.map((campus) => campus.id);
@@ -83,9 +91,10 @@ export default async function EducationApprovalsPage({
   const canReviewLeave = canViewLeave && canApproveLeave;
   const canReviewTransfers = canViewTransfers && canEditTransfers && canApproveTransfers && branchIds.length > 1;
   const canReviewFeeStructures = canViewFeeStructures && canApproveFeeStructures;
+  const canReviewProcurement = canViewProcurement && canApproveProcurement;
 
   if (!canReviewAdmissions && !canReviewExpenses && !canReviewLeave
-    && !canReviewTransfers && !canReviewFeeStructures && !canViewLibrary) {
+    && !canReviewTransfers && !canReviewFeeStructures && !canReviewProcurement && !canViewLibrary) {
     redirect("/dashboard?accessDenied=think-education.approvals");
   }
 
@@ -139,6 +148,28 @@ export default async function EducationApprovalsPage({
     version: number;
     effective_start: string;
     effective_end: string | null;
+  }> = [];
+  const procurementRequestRows: Array<{
+    id: string;
+    branch_id: string;
+    request_number: number;
+    supplier_id: string;
+    title: string;
+    justification: string;
+    needed_by: string | null;
+    created_at: string;
+  }> = [];
+  const procurementInvoiceRows: Array<{
+    id: string;
+    branch_id: string;
+    purchase_id: string;
+    supplier_id: string;
+    invoice_number: string;
+    invoice_date: string;
+    due_date: string | null;
+    total: number;
+    match_status: string;
+    created_at: string;
   }> = [];
   const loadAdmissions = async () => {
     if (!canReviewAdmissions || !branchIds.length) return;
@@ -210,6 +241,25 @@ export default async function EducationApprovalsPage({
       if (page.length < APPROVALS_PAGE_SIZE) return;
     }
   };
+  const loadProcurementApprovals = async () => {
+    if (!canReviewProcurement || !branchIds.length) return;
+    const [requests, invoices] = await Promise.all([
+      supabase.from("education_procurement_requests")
+        .select("id, branch_id, request_number, supplier_id, title, justification, needed_by, created_at")
+        .eq("org_id", context.orgId).in("branch_id", branchIds).eq("status", "pending_approval")
+        .neq("requested_by", context.userId)
+        .order("created_at", { ascending: true }).limit(APPROVALS_PAGE_SIZE),
+      supabase.from("education_procurement_supplier_invoices")
+        .select("id, branch_id, purchase_id, supplier_id, invoice_number, invoice_date, due_date, total, match_status, created_at")
+        .eq("org_id", context.orgId).in("branch_id", branchIds).eq("status", "pending_review")
+        .neq("recorded_by", context.userId)
+        .order("created_at", { ascending: true }).limit(APPROVALS_PAGE_SIZE),
+    ]);
+    if (requests.error) throw new Error(`Could not load procurement requests awaiting review: ${requests.error.message}`);
+    if (invoices.error) throw new Error(`Could not load supplier invoices awaiting review: ${invoices.error.message}`);
+    procurementRequestRows.push(...(requests.data ?? []));
+    procurementInvoiceRows.push(...(invoices.data ?? []));
+  };
   const [libraryResult] = await Promise.all([
     canViewLibrary && branchIds.length
       ? supabase.from("education_library_loans")
@@ -223,6 +273,7 @@ export default async function EducationApprovalsPage({
     loadLeave(),
     loadTransfers(),
     loadFeeStructures(),
+    loadProcurementApprovals(),
   ]);
   if (libraryResult.error) throw new Error(`Could not load overdue library loans: ${libraryResult.error.message}`);
   const admissionIds = admissionRows.map((row) => row.id);
@@ -300,6 +351,16 @@ export default async function EducationApprovalsPage({
   if (feeYearsError) throw new Error(`Could not load academic years for fee structure approvals: ${feeYearsError.message}`);
   const feeClassNameById = new Map((feeClasses ?? []).map((classroom) => [classroom.id, classroom.name]));
   const feeYearNameById = new Map((feeYears ?? []).map((year) => [year.id, year.name]));
+  const procurementSupplierIds = Array.from(new Set([
+    ...procurementRequestRows.map((row) => row.supplier_id),
+    ...procurementInvoiceRows.map((row) => row.supplier_id),
+  ]));
+  const { data: procurementSuppliers, error: procurementSuppliersError } = procurementSupplierIds.length
+    ? await supabase.from("suppliers").select("id, name")
+      .eq("org_id", context.orgId).in("id", procurementSupplierIds)
+    : { data: [], error: null };
+  if (procurementSuppliersError) throw new Error(`Could not load procurement supplier names: ${procurementSuppliersError.message}`);
+  const procurementSupplierById = new Map((procurementSuppliers ?? []).map((supplier) => [supplier.id, supplier.name]));
   const approvals: ApprovalQueue[] = [
     ...(canReviewAdmissions ? [{
       kind: "admissions" as const,
@@ -346,6 +407,34 @@ export default async function EducationApprovalsPage({
         };
       }),
     }] : []),
+    ...(canReviewProcurement ? [{
+      kind: "procurement_requests" as const,
+      label: "Procurement requisitions awaiting approval",
+      description: "Approve a campus requisition to create its shared purchase order, or reject it with a recorded reason.",
+      count: procurementRequestRows.length,
+      icon: ShoppingBag,
+      iconClass: "text-blue-700",
+      items: procurementRequestRows.map((row) => ({
+        id: row.id,
+        title: `REQ-${row.request_number} · ${row.title}`,
+        detail: `${campusNameById.get(row.branch_id) ?? "Campus"} · ${procurementSupplierById.get(row.supplier_id) ?? "Supplier"} · Needed by ${row.needed_by ?? "Not specified"} · ${row.justification}`,
+        reviewHref: "/education/procurement#requests",
+      })),
+    }] : []),
+    ...(canReviewProcurement ? [{
+      kind: "procurement_invoices" as const,
+      label: "Supplier invoices awaiting approval",
+      description: "Review supplier invoices that passed quantity, price, receipt, and total matching.",
+      count: procurementInvoiceRows.length,
+      icon: ShoppingBag,
+      iconClass: "text-indigo-700",
+      items: procurementInvoiceRows.map((row) => ({
+        id: row.id,
+        title: `Invoice ${row.invoice_number} · ${procurementSupplierById.get(row.supplier_id) ?? "Supplier"}`,
+        detail: `${campusNameById.get(row.branch_id) ?? "Campus"} · PO ${row.purchase_id} · ${row.total} · Dated ${row.invoice_date} · Due ${row.due_date ?? "Not specified"} · Match ${row.match_status.replaceAll("_", " ")}`,
+        reviewHref: "/education/procurement#invoices",
+      })),
+    }] : []),
     ...(canReviewLeave ? [{
       kind: "leave" as const,
       label: "Staff leave awaiting approval",
@@ -386,7 +475,12 @@ export default async function EducationApprovalsPage({
     })),
   }] : [];
   const feeStructureDecision = getParam(params, "feeStructureReviewed");
-  const successMessage = feeStructureDecision === "approved"
+  const procurementDecision = getParam(params, "procurementReviewed");
+  const successMessage = procurementDecision === "approved"
+    ? "Procurement item approved."
+    : procurementDecision === "rejected"
+      ? "Procurement item rejected with a recorded reason."
+      : feeStructureDecision === "approved"
     ? "Fee structure approved. It can now be published from Class Fee Structures."
     : feeStructureDecision === "rejected"
       ? "Fee structure rejected with a recorded reason."
@@ -412,8 +506,9 @@ export default async function EducationApprovalsPage({
     capacity: "The selected class has reached capacity.",
     class: "The selected class is no longer active at this campus.",
     workflow: "This fee structure is no longer awaiting review.",
+    procurement: "The procurement decision could not be saved. Refresh the queue and try again.",
   };
-  const errorMessage = approvalErrorMessages[getParam(params, "feeStructureError") || actionError] ?? null;
+  const errorMessage = approvalErrorMessages[getParam(params, "feeStructureError") || getParam(params, "procurementError") || actionError] ?? null;
 
   return <main className="mx-auto max-w-[1200px] space-y-5 p-4 md:p-6">
     <header>
@@ -541,6 +636,38 @@ export default async function EducationApprovalsPage({
                     <input type="hidden" name="transfer_id" value={item.id} />
                     <input type="hidden" name="status" value="rejected" />
                     <input type="hidden" name="return_to" value="approvals" />
+                    <button type="submit" className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Reject</button>
+                  </form>
+                </div>}
+                {kind === "procurement_requests" && <div className="mt-3 flex flex-wrap items-end gap-2">
+                  {item.reviewHref && <Link href={item.reviewHref} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Review requisition</Link>}
+                  <form action={reviewEducationProcurementRequestFromForm}>
+                    <input type="hidden" name="request_id" value={item.id} />
+                    <input type="hidden" name="decision" value="approved" />
+                    <button type="submit" className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Approve &amp; create PO</button>
+                  </form>
+                  <form action={reviewEducationProcurementRequestFromForm} className="flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="request_id" value={item.id} />
+                    <input type="hidden" name="decision" value="rejected" />
+                    <label className="text-xs font-medium text-slate-600">Rejection reason
+                      <input required name="note" minLength={3} maxLength={2000} className="mt-1 block w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <button type="submit" className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Reject</button>
+                  </form>
+                </div>}
+                {kind === "procurement_invoices" && <div className="mt-3 flex flex-wrap items-end gap-2">
+                  {item.reviewHref && <Link href={item.reviewHref} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Review invoice</Link>}
+                  <form action={reviewEducationSupplierInvoiceFromForm}>
+                    <input type="hidden" name="invoice_id" value={item.id} />
+                    <input type="hidden" name="decision" value="approved" />
+                    <button type="submit" className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Approve invoice</button>
+                  </form>
+                  <form action={reviewEducationSupplierInvoiceFromForm} className="flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="invoice_id" value={item.id} />
+                    <input type="hidden" name="decision" value="rejected" />
+                    <label className="text-xs font-medium text-slate-600">Rejection reason
+                      <input required name="note" minLength={3} maxLength={2000} className="mt-1 block w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    </label>
                     <button type="submit" className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Reject</button>
                   </form>
                 </div>}

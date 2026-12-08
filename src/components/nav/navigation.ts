@@ -61,6 +61,7 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Library", href: "/education/library", icon: List, section: "Campus Operations" },
       { label: "Transport", href: "/education/transport", icon: Truck, section: "Campus Operations" },
       { label: "Inventory List", href: "/education/inventory", icon: Package, section: "Campus Operations" },
+      { label: "Procurement & Suppliers", href: "/education/procurement", icon: ShoppingBag, section: "Campus Operations" },
       { label: "Fees & Finance", href: "/education/finance", icon: Wallet, section: "Finance" },
       { label: "Class Fee Structures", href: "/education/finance/structures", icon: BookOpen, section: "Finance", alwaysVisible: true },
       { label: "Fee Categories", href: "/education/finance/categories", icon: Tag, section: "Finance" },
