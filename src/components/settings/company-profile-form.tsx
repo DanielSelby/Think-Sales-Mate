@@ -1,14 +1,17 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { Upload, Save, Facebook, Twitter, Linkedin, Youtube, X, Stamp, PenTool } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Upload, Save, Facebook, Twitter, Linkedin, Youtube, X, Stamp, PenTool, Image as ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { SalesInvoiceTemplate } from "@/lib/sales/invoice-format";
 import {
   saveCompanyProfile,
   uploadCompanyLogo,
   uploadCompanyStamp,
   uploadCompanySignature,
+  uploadCustomerPortalHero,
 } from "@/app/(dashboard)/settings/company/actions";
 import type { Database } from "@/types/database";
 
@@ -106,6 +109,7 @@ function AssetUploader({
 }
 
 export function CompanyProfileForm({ profile, canManage }: { profile: CompanyProfileRow | null; canManage: boolean }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -113,12 +117,19 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
   const [logoUrl, setLogoUrl] = useState(profile?.logo_url ?? null);
   const [stampUrl, setStampUrl] = useState(profile?.stamp_url ?? null);
   const [signatureUrl, setSignatureUrl] = useState(profile?.signature_url ?? null);
+  const [portalHeroUrl, setPortalHeroUrl] = useState(profile?.customer_portal_hero_url ?? null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingStamp, setUploadingStamp] = useState(false);
   const [uploadingSignature, setUploadingSignature] = useState(false);
+  const [uploadingPortalHero, setUploadingPortalHero] = useState(false);
 
   const [description, setDescription] = useState(profile?.description ?? "");
   const [showLogo, setShowLogo] = useState(profile?.show_logo_on_invoices ?? true);
+  const [showContactOnInvoices, setShowContactOnInvoices] = useState(profile?.show_contact_on_invoices ?? true);
+  const [salesInvoiceTemplate, setSalesInvoiceTemplate] = useState<SalesInvoiceTemplate>(profile?.sales_invoice_template ?? "standard");
+  const [invoiceSlogan, setInvoiceSlogan] = useState(profile?.invoice_slogan ?? "");
+  const [invoiceThankYouMessage, setInvoiceThankYouMessage] = useState(profile?.invoice_thank_you_message ?? "");
+  const [invoiceTermsAndConditions, setInvoiceTermsAndConditions] = useState(profile?.invoice_terms_and_conditions ?? "");
   const [showInfo, setShowInfo] = useState(profile?.show_info_on_receipts ?? true);
   const [enableBarcode, setEnableBarcode] = useState(profile?.enable_barcode_on_documents ?? false);
 
@@ -130,7 +141,10 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
     startTransition(async () => {
       const result = await uploadCompanyLogo(formData);
       if (result?.error) setError(result.error);
-      else if (result?.logoUrl) setLogoUrl(result.logoUrl);
+      else if (result?.logoUrl) {
+        setLogoUrl(result.logoUrl);
+        router.refresh();
+      }
       setUploadingLogo(false);
     });
   }
@@ -161,6 +175,22 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
     });
   }
 
+  function handlePortalHeroChange(file: File) {
+    setError(null);
+    setUploadingPortalHero(true);
+    const formData = new FormData();
+    formData.append("hero", file);
+    startTransition(async () => {
+      const result = await uploadCustomerPortalHero(formData);
+      if (result?.error) setError(result.error);
+      else if (result?.heroUrl) {
+        setPortalHeroUrl(result.heroUrl);
+        router.refresh();
+      }
+      setUploadingPortalHero(false);
+    });
+  }
+
   function handleSubmit(formData: FormData) {
     setError(null);
     setSaved(false);
@@ -179,6 +209,8 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
         industry: String(formData.get("industry") ?? ""),
         businessEmail,
         businessPhone: String(formData.get("business_phone") ?? ""),
+        whatsappBusinessNumber: String(formData.get("whatsapp_business_number") ?? ""),
+        customerPortalWhatsAppMessage: String(formData.get("customer_portal_whatsapp_message") ?? ""),
         website: String(formData.get("website") ?? ""),
         tin: String(formData.get("tin") ?? ""),
         description,
@@ -195,6 +227,11 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
         contactPhone: String(formData.get("contact_phone") ?? ""),
         defaultSalesTaxPercent: Number(formData.get("default_sales_tax") ?? 0),
         showLogoOnInvoices: showLogo,
+        showContactOnInvoices,
+        salesInvoiceTemplate,
+        invoiceSlogan,
+        invoiceThankYouMessage,
+        invoiceTermsAndConditions,
         showInfoOnReceipts: showInfo,
         enableBarcodeOnDocuments: enableBarcode,
         facebookUrl: String(formData.get("facebook_url") ?? ""),
@@ -249,6 +286,16 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
                 icon={Upload}
                 onUpload={handleLogoChange}
                 uploading={uploadingLogo}
+                canManage={canManage}
+              />
+
+              <AssetUploader
+                label="Customer portal hero artwork"
+                hint="JPG, PNG or WebP. Recommended exact dimensions: 1600 × 598 px. Maximum size 8MB."
+                url={portalHeroUrl}
+                icon={ImageIcon}
+                onUpload={handlePortalHeroChange}
+                uploading={uploadingPortalHero}
                 canManage={canManage}
               />
 
@@ -326,6 +373,36 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
           </div>
 
           <div className={cardClass}>
+            <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Customer portal WhatsApp</h2>
+            <p className="mt-1 text-xs text-ledger-500 dark:text-ledger-400">
+              Customers can open a direct WhatsApp chat from your storefront and checkout.
+            </p>
+            <div className="mt-4 space-y-4">
+              <Field
+                label="WhatsApp Business number (with country code)"
+                name="whatsapp_business_number"
+                type="tel"
+                defaultValue={profile?.whatsapp_business_number ?? ""}
+                disabled={!canManage}
+              />
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-ledger-500 dark:text-ledger-400">Prefilled chat message</span>
+                <textarea
+                  name="customer_portal_whatsapp_message"
+                  defaultValue={profile?.customer_portal_whatsapp_message ?? ""}
+                  maxLength={300}
+                  rows={3}
+                  disabled={!canManage}
+                  placeholder="Hello, I have a question about your products."
+                  className="w-full rounded-md border border-ledger-200 bg-white px-3 py-2 text-sm disabled:opacity-60 dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                />
+                <span className="mt-1 block text-[11px] text-ledger-400">Up to 300 characters. Leave blank to use the default greeting.</span>
+              </label>
+              <p className="text-[11px] text-ledger-400">Enter the full international number, for example +15551234567. The number is saved in WhatsApp link format without punctuation.</p>
+            </div>
+          </div>
+
+          <div className={cardClass}>
             <h2 className="text-sm font-semibold text-ink-900 dark:text-white">
               Social media links <span className="font-normal text-ledger-400">(optional)</span>
             </h2>
@@ -359,6 +436,48 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
             <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Business settings</h2>
             <div className="mt-4 space-y-3">
               <div>
+                <label htmlFor="sales-invoice-template" className="text-xs font-medium text-ledger-500 dark:text-ledger-400">Sales invoice design</label>
+                <select
+                  id="sales-invoice-template"
+                  value={salesInvoiceTemplate}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setSalesInvoiceTemplate(value === "think-sales" || value === "retail" ? value : "standard");
+                  }}
+                  disabled={!canManage}
+                  className="mt-1 h-10 w-full rounded-md border border-ledger-200 bg-white px-3 text-sm disabled:opacity-60 dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                >
+                  <option value="standard">Standard</option>
+                  <option value="think-sales">Modern branded</option>
+                  <option value="retail">Retail POS</option>
+                </select>
+                <p className="mt-1 text-[11px] text-ledger-400">Choose the A4 sales invoice design used across the organization. Thermal printer output keeps its compact receipt layout.</p>
+              </div>
+              <TextAreaField
+                label="Invoice slogan"
+                value={invoiceSlogan}
+                onChange={setInvoiceSlogan}
+                placeholder="Your business slogan"
+                disabled={!canManage}
+                rows={2}
+              />
+              <TextAreaField
+                label="Invoice thank-you message"
+                value={invoiceThankYouMessage}
+                onChange={setInvoiceThankYouMessage}
+                placeholder="Your support drives our success."
+                disabled={!canManage}
+                rows={2}
+              />
+              <TextAreaField
+                label="Invoice terms and conditions"
+                value={invoiceTermsAndConditions}
+                onChange={setInvoiceTermsAndConditions}
+                placeholder="Enter terms and conditions shown below invoice notes"
+                disabled={!canManage}
+                rows={4}
+              />
+              <div>
                 <label className="text-xs font-medium text-ledger-500 dark:text-ledger-400">Default sales tax</label>
                 <div className="mt-1 flex items-center rounded-md border border-ledger-200 dark:border-ledger-700">
                   <input
@@ -381,6 +500,13 @@ export function CompanyProfileForm({ profile, canManage }: { profile: CompanyPro
                 description="Display company logo on all invoices"
                 checked={showLogo}
                 onChange={setShowLogo}
+                disabled={!canManage}
+              />
+              <ToggleRow
+                label="Show organization contacts on invoices"
+                description="Print the organization phone, email, and website at the bottom of invoices"
+                checked={showContactOnInvoices}
+                onChange={setShowContactOnInvoices}
                 disabled={!canManage}
               />
               <ToggleRow
@@ -427,6 +553,36 @@ function Field({
       </label>
       <Input id={name} name={name} type={type} required={required} defaultValue={defaultValue} disabled={disabled} />
     </div>
+  );
+}
+
+function TextAreaField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  rows,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  disabled?: boolean;
+  rows: number;
+}) {
+  return (
+    <label className="block text-xs font-medium text-ledger-500 dark:text-ledger-400">
+      {label}
+      <textarea
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        disabled={disabled}
+        rows={rows}
+        className="mt-1 block w-full rounded-md border border-ledger-200 bg-white px-3 py-2 text-sm font-normal text-ink-900 placeholder:text-ledger-300 disabled:opacity-60 dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+      />
+    </label>
   );
 }
 

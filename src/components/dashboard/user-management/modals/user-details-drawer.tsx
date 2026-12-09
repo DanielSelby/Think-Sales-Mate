@@ -13,8 +13,6 @@ import {
   KeyRound,
   CheckCircle2,
   AlertTriangle,
-  Smartphone,
-  Laptop,
   Globe,
   FileText,
   Lock,
@@ -35,6 +33,8 @@ interface UserDetailsDrawerProps {
   onClose: () => void;
   user: ManagedUser | null;
   roleDef?: RoleDefinition;
+  canManage: boolean;
+  onResetPermissions: (user: ManagedUser) => Promise<{ error?: string }>;
   auditLogs: AuditLogEntry[];
   onEdit: (user: ManagedUser) => void;
   onResetPassword: (user: ManagedUser) => void;
@@ -46,12 +46,16 @@ export function UserDetailsDrawer({
   onClose,
   user,
   roleDef,
+  canManage,
+  onResetPermissions,
   auditLogs,
   onEdit,
   onResetPassword,
   onToggleStatus
 }: UserDetailsDrawerProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "performance" | "branches" | "permissions" | "security" | "activity">("overview");
+  const [isResettingPermissions, setIsResettingPermissions] = useState(false);
+  const [permissionResetError, setPermissionResetError] = useState<string | null>(null);
 
   if (!isOpen || !user) return null;
 
@@ -95,6 +99,7 @@ export function UserDetailsDrawer({
   const effectiveApprovalPermissions = user.role === "owner"
     ? ownerApprovalPermissions
     : user.approvalPermissions;
+  const hasCustomPermissionOverride = user.accessPermissions?.permissions_mode === "custom";
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-slate-950/50 backdrop-blur-sm animate-in fade-in duration-200">
@@ -191,7 +196,7 @@ export function UserDetailsDrawer({
 
                   <div className="rounded-xl border border-ledger-100 bg-slate-50/50 p-3 dark:border-ledger-800 dark:bg-slate-800/40">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-ledger-400">Primary Branch</span>
-                    <p className="mt-1 text-xs font-bold text-ink-900 dark:text-white truncate">{user.locationName || "Head Office"}</p>
+                    <p className="mt-1 text-xs font-bold text-ink-900 dark:text-white truncate">{user.branchScope === "all" ? "All branches" : user.locationName || "Unassigned"}</p>
                   </div>
 
                   <div className="rounded-xl border border-ledger-100 bg-slate-50/50 p-3 dark:border-ledger-800 dark:bg-slate-800/40">
@@ -362,8 +367,8 @@ export function UserDetailsDrawer({
                     <div className="flex items-center gap-3">
                       <Building2 className="h-5 w-5 text-blue-600" />
                       <div>
-                        <p className="text-xs font-bold text-ink-900 dark:text-white">{user.locationName || "Head Office"}</p>
-                        <p className="text-[11px] text-ledger-400">Default POS terminal, sales register & inventory view</p>
+                        <p className="text-xs font-bold text-ink-900 dark:text-white">{user.branchScope === "all" ? "All branches" : user.locationName || "Unassigned"}</p>
+                        <p className="text-[11px] text-ledger-400">{user.branchScope === "all" ? "Can access every organization branch" : "Default POS terminal, sales register & inventory view"}</p>
                       </div>
                     </div>
                     <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">Default</span>
@@ -372,10 +377,12 @@ export function UserDetailsDrawer({
 
                 <div className="rounded-xl border border-ledger-100 bg-white p-4 dark:border-ledger-800 dark:bg-slate-900 space-y-3">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-ledger-400">
-                    Assigned Secondary Branches ({user.secondaryBranchNames?.length || 0})
+                    {user.branchScope === "all" ? "Branch Access" : `Assigned Secondary Branches (${user.secondaryBranchNames?.length || 0})`}
                   </span>
 
-                  {user.secondaryBranchNames && user.secondaryBranchNames.length > 0 ? (
+                  {user.branchScope === "all" ? (
+                    <p className="text-xs text-ledger-500 dark:text-ledger-300">This user has access to all organization branches.</p>
+                  ) : user.secondaryBranchNames && user.secondaryBranchNames.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {user.secondaryBranchNames.map((branchName, idx) => (
                         <div key={idx} className="flex items-center gap-2.5 p-2.5 rounded-lg border border-ledger-100 dark:border-ledger-800 bg-slate-50/50 dark:bg-slate-800/40 text-xs">
@@ -415,6 +422,42 @@ export function UserDetailsDrawer({
             {/* PERMISSIONS TAB */}
             {activeTab === "permissions" && (
               <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950/30">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300">
+                      Action permissions
+                    </h3>
+                    <p className="mt-1 text-xs text-blue-700 dark:text-blue-200">
+                      {hasCustomPermissionOverride
+                        ? "This member uses a custom permission override instead of inheriting the role template."
+                        : "This member inherits the latest saved permissions for their role."}
+                    </p>
+                  </div>
+                  {hasCustomPermissionOverride && canManage && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isResettingPermissions}
+                      onClick={async () => {
+                        setPermissionResetError(null);
+                        setIsResettingPermissions(true);
+                        try {
+                          const result = await onResetPermissions(user);
+                          if (result.error) setPermissionResetError(result.error);
+                        } catch (error) {
+                          setPermissionResetError(error instanceof Error ? error.message : "Could not reset permissions.");
+                        } finally {
+                          setIsResettingPermissions(false);
+                        }
+                      }}
+                    >
+                      {isResettingPermissions ? "Resetting..." : "Use role permissions"}
+                    </Button>
+                  )}
+                  {permissionResetError && (
+                    <p role="alert" className="w-full text-xs text-red-700 dark:text-red-300">{permissionResetError}</p>
+                  )}
+                </div>
                 <div className="rounded-xl border border-ledger-100 bg-white p-4 dark:border-ledger-800 dark:bg-slate-900 space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-ledger-400">Approval Authorities</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -471,32 +514,11 @@ export function UserDetailsDrawer({
             {/* SECURITY TAB */}
             {activeTab === "security" && (
               <div className="space-y-4">
-                <div className="rounded-xl border border-ledger-100 bg-white p-4 dark:border-ledger-800 dark:bg-slate-900 space-y-3">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-ledger-400">Active Sessions & Devices</h3>
-                  <div className="space-y-2">
-                    {[
-                      { device: "Chrome 124 on Windows 11", ip: "102.176.94.12", location: "Accra, Ghana", current: true, time: "Active now" },
-                      { device: "Safari 17.4 on iOS 17 (iPhone 15)", ip: "154.160.22.41", location: "Kumasi, Ghana", current: false, time: "2 hours ago" }
-                    ].map((s, idx) => (
-                      <div key={idx} className="flex items-center justify-between p-3 rounded-lg border border-ledger-100 dark:border-ledger-800 bg-slate-50/50 dark:bg-slate-800/40 text-xs">
-                        <div className="flex items-center gap-3">
-                          {s.device.includes("iPhone") ? <Smartphone className="h-4 w-4 text-blue-600" /> : <Laptop className="h-4 w-4 text-blue-600" />}
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <p className="font-bold text-ink-900 dark:text-white">{s.device}</p>
-                              {s.current && <span className="rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">This Device</span>}
-                            </div>
-                            <p className="text-[11px] text-ledger-400 font-mono">{s.ip} • {s.location} • {s.time}</p>
-                          </div>
-                        </div>
-                        {!s.current && (
-                          <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700 text-xs h-7">
-                            Revoke
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">Session details unavailable</h3>
+                  <p className="mt-2 text-xs leading-5 text-ledger-600 dark:text-ledger-300">
+                    Device, IP address, location, and session revocation are not available from the current authentication integration.
+                  </p>
                 </div>
               </div>
             )}

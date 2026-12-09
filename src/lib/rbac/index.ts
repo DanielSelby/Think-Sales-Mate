@@ -1,4 +1,6 @@
 export type MemberRole = "owner" | "admin" | "manager" | "staff" | "viewer";
+export type PermissionAction = "view" | "create" | "edit" | "delete" | "approve" | "import" | "export" | "print";
+export type PermissionMatrix = Record<string, PermissionAction[]>;
 
 const ROLE_RANK: Record<MemberRole, number> = {
   owner: 4,
@@ -55,6 +57,7 @@ export const CAPABILITIES = {
   "projects.create": "staff",
   "projects.manage": "manager",
   "reports.view": "viewer",
+  "reports.export": "staff",
   "ai.view": "viewer",
   "ai.generate": "manager",
   "orders.view_all": "admin",
@@ -64,6 +67,11 @@ export const CAPABILITIES = {
   "orders.reject": "manager",
   "orders.edit": "staff",
   "orders.convert_to_sale": "staff",
+  "messaging.view": "viewer",
+  "messaging.create": "staff",
+  "messaging.submit": "staff",
+  "messaging.approve": "manager",
+  "messaging.send": "manager",
 } as const satisfies Record<string, MemberRole>;
 
 export type Capability = keyof typeof CAPABILITIES;

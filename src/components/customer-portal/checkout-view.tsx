@@ -8,24 +8,30 @@ import { formatCurrency } from "@/lib/sales/format";
 import { useCart } from "@/components/customer-portal/cart-context";
 import { placeOrder, uploadVoiceNote, type StorefrontLocation } from "@/app/order/[orgSlug]/actions";
 import { cn } from "@/lib/utils";
+import { RefreshButton } from "@/components/refresh-button";
+import { WhatsAppContactLink } from "@/components/customer-portal/whatsapp-contact-link";
 
 interface CheckoutViewProps {
   orgSlug: string;
+  storefrontPath: string;
   orgId: string;
   orgName: string;
+  branchSlug?: string;
+  fixedBranchLocationId?: string;
+  branchName?: string;
+  customerPortalHeroUrl: string | null;
+  whatsappBusinessNumber: string | null;
+  customerPortalWhatsAppMessage: string | null;
   currency: string;
   showPrices: boolean;
   allowSelectDelivery: boolean;
+  standardDeliveryFee: number;
+  expressDeliveryFee: number;
+  pickupDeliveryFee: number;
   allowNotes: boolean;
   allowLocationSelection: boolean;
   locations: StorefrontLocation[];
 }
-
-const DELIVERY_OPTIONS = [
-  { label: "Standard Delivery", fee: 5 },
-  { label: "Express Delivery", fee: 15 },
-  { label: "Pickup / In-Store Collection", fee: 0 },
-];
 
 function formatSeconds(totalSeconds: number) {
   const m = Math.floor(totalSeconds / 60);
@@ -35,11 +41,21 @@ function formatSeconds(totalSeconds: number) {
 
 export function CheckoutView({
   orgSlug,
+  storefrontPath,
   orgId,
   orgName,
+  branchSlug,
+  fixedBranchLocationId,
+  branchName,
+  customerPortalHeroUrl,
+  whatsappBusinessNumber,
+  customerPortalWhatsAppMessage,
   currency,
   showPrices,
   allowSelectDelivery,
+  standardDeliveryFee,
+  expressDeliveryFee,
+  pickupDeliveryFee,
   allowNotes,
   allowLocationSelection,
   locations,
@@ -50,7 +66,12 @@ export function CheckoutView({
   const [phone, setPhone] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [address, setAddress] = React.useState("");
-  const [deliveryOption, setDeliveryOption] = React.useState(DELIVERY_OPTIONS[0].label);
+  const deliveryOptions = React.useMemo(() => [
+    { label: "Standard Delivery", fee: standardDeliveryFee },
+    { label: "Express Delivery", fee: expressDeliveryFee },
+    { label: "Pickup / In-Store Collection", fee: pickupDeliveryFee },
+  ], [standardDeliveryFee, expressDeliveryFee, pickupDeliveryFee]);
+  const [deliveryOption, setDeliveryOption] = React.useState("Standard Delivery");
   const [notes, setNotes] = React.useState("");
   const [message, setMessage] = React.useState("");
   const [selectedLocationId, setSelectedLocationId] = React.useState<string>(locations[0]?.id ?? "");
@@ -71,7 +92,7 @@ export function CheckoutView({
   const playbackAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const mediaStreamRef = React.useRef<MediaStream | null>(null);
 
-  const deliveryFee = DELIVERY_OPTIONS.find((d) => d.label === deliveryOption)?.fee ?? 0;
+  const deliveryFee = deliveryOptions.find((d) => d.label === deliveryOption)?.fee ?? standardDeliveryFee;
   const total = cart.subtotal + (allowSelectDelivery ? deliveryFee : 0);
 
   const filteredLocations = React.useMemo(() => {
@@ -201,9 +222,9 @@ export function CheckoutView({
         guestEmail: email ? email.trim() : null,
         deliveryAddress: address,
         deliveryOption: allowSelectDelivery ? deliveryOption : null,
-        deliveryFee: allowSelectDelivery ? deliveryFee : 0,
         notes: combinedNotes,voiceNoteUrl,
-        locationId: allowLocationSelection ? selectedLocationId || null : null,
+        locationId: branchSlug ? fixedBranchLocationId ?? null : allowLocationSelection ? selectedLocationId || null : null,
+        branchSlug: branchSlug ?? null,
         items: cart.items.map((i) => ({
           productId: i.productId,
           productName: i.name,
@@ -218,29 +239,43 @@ export function CheckoutView({
       }
 
       cart.clear();
+      if (result.accessToken) window.localStorage.setItem(`thinksales-last-order-${orgSlug}`, result.accessToken);
       router.push(`/order/${orgSlug}/track/${result.accessToken}`);
     });
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 pb-24 pt-6">
+    <div className="relative min-h-screen overflow-hidden bg-[#f7fbf8] px-4 pb-24 pt-6 dark:bg-ink-950">
+      <div className="pointer-events-none absolute -left-32 top-[-150px] h-[330px] w-[330px] rounded-full border-[24px] border-[#dff3e6] opacity-90 shadow-[inset_-18px_-12px_30px_rgba(255,255,255,0.8)] dark:border-emerald-950/60" />
+      <div className="pointer-events-none absolute -bottom-44 -right-36 h-[390px] w-[390px] rounded-full border-[26px] border-[#dff3e6] opacity-90 shadow-[inset_18px_12px_30px_rgba(255,255,255,0.8)] dark:border-emerald-950/60" />
+      <div className="relative z-10 mx-auto max-w-6xl">
       <Link
-        href={`/order/${orgSlug}`}
-        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-ledger-600 hover:text-ink-900 dark:text-ledger-300 dark:hover:text-white"
+        href={storefrontPath}
+        className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-ledger-600 hover:text-ink-900 dark:text-ledger-300 dark:hover:text-white"
       >
         <ArrowLeft className="h-4 w-4" /> Back to Storefront
       </Link>
+      <WhatsAppContactLink
+        phoneNumber={whatsappBusinessNumber}
+        message={customerPortalWhatsAppMessage}
+        className="mb-4 ml-4 inline-flex items-center gap-2 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#1ebe5d]"
+      />
 
-      <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 border-b border-ledger-100 pb-4 dark:border-ledger-800">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-ink-900 dark:text-white">
+      <div className="relative mb-7 min-h-[230px] overflow-hidden rounded-2xl border border-[#dceee2] bg-[#eaf7ee] shadow-[0_18px_45px_rgba(36,108,72,0.1)]">
+        <img src={customerPortalHeroUrl ?? "/customer-portal-hero.jpeg"} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right" />
+        <div className="relative z-10 max-w-[620px] px-7 py-8 sm:px-10 sm:py-10">
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#258252]">Welcome to {orgName}</p>
+          <h1 className="mt-2 font-display text-3xl font-extrabold tracking-tight text-ink-900 sm:text-4xl dark:text-white">
             Checkout &amp; Order Review
           </h1>
-          <p className="mt-0.5 text-xs text-ledger-500">{orgName} Storefront</p>
+          <p className="mt-2 max-w-lg text-sm text-ledger-600 dark:text-ledger-300">Please provide your details and review your order before submitting.</p>
         </div>
-        <span className="rounded-full bg-signal-soft px-3 py-1 text-xs font-semibold text-signal dark:bg-signal/10">
-          {cart.items.length} {cart.items.length === 1 ? "Item" : "Items"} in Cart
-        </span>
+        <div className="absolute right-5 top-5 z-10 flex items-center gap-2">
+          <RefreshButton className="bg-white/80 text-ledger-500 hover:bg-white dark:bg-ink-900/70 dark:text-ledger-300" />
+          <span className="rounded-full border border-white/80 bg-white/85 px-3 py-1 text-xs font-semibold text-signal shadow-sm dark:bg-ink-900/80">
+            {cart.items.length} {cart.items.length === 1 ? "Item" : "Items"} in Cart
+          </span>
+        </div>
       </div>
 
       {cart.items.length === 0 ? (
@@ -249,7 +284,7 @@ export function CheckoutView({
           <p className="mt-3 text-base font-semibold text-ink-900 dark:text-white">Your cart is currently empty</p>
           <p className="mt-1 text-xs text-ledger-400">Add products from our catalog to proceed with checkout.</p>
           <Link
-            href={`/order/${orgSlug}`}
+            href={storefrontPath}
             className="mt-5 inline-flex items-center justify-center rounded-lg bg-signal px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-signal/90"
           >
             Browse Products
@@ -259,6 +294,12 @@ export function CheckoutView({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left / Main form column */}
           <div className="space-y-6 lg:col-span-7">
+            {branchName && (
+              <div className="flex items-center gap-2 rounded-xl border border-signal/20 bg-signal/5 px-4 py-3 text-sm text-ink-800 dark:text-white">
+                <MapPin className="h-4 w-4 text-signal" />
+                Your order will be fulfilled by <strong>{branchName}</strong>.
+              </div>
+            )}
             {/* 1. Branch / Location Selection (Shown only when enabled) */}
             {allowLocationSelection && (
               <div className="rounded-xl border border-ledger-200 bg-white p-5 shadow-sm dark:border-ledger-700 dark:bg-ink-900">
@@ -449,7 +490,7 @@ export function CheckoutView({
                     onChange={(e) => setDeliveryOption(e.target.value)}
                     className="h-9 w-full rounded-md border border-ledger-200 bg-white px-3 text-xs text-ink-900 focus:outline-none focus:ring-1 focus:ring-signal dark:border-ledger-700 dark:bg-ink-800 dark:text-white"
                   >
-                    {DELIVERY_OPTIONS.map((d) => (
+                    {deliveryOptions.map((d) => (
                       <option key={d.label} value={d.label}>
                         {d.label} {showPrices ? `(${formatCurrency(d.fee, currency)})` : ""}
                       </option>
@@ -543,6 +584,9 @@ export function CheckoutView({
                     <span className="text-ink-900 dark:text-white">Estimated Total</span>
                     <span className="font-mono text-signal">{formatCurrency(total, currency)}</span>
                   </div>
+                  <p className="text-[11px] text-ledger-400">
+                    Tax, if applicable, will be confirmed by the store during order review.
+                  </p>
                 </div>
               ) : (
                 <div className="flex items-start gap-2 rounded-lg bg-amber-soft p-3 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
@@ -566,12 +610,13 @@ export function CheckoutView({
               </button>
 
               <p className="text-center text-[11px] text-ledger-400">
-                Your order will be instantly submitted for review, stock reservation, and branch dispatch.
+                Your order will be submitted for review. Stock and fulfillment details are confirmed by the store.
               </p>
             </div>
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

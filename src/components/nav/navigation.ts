@@ -1,0 +1,218 @@
+import {
+  LayoutDashboard, ShoppingCart, Boxes, Users, Contact,
+  Wallet, Landmark, Receipt, Package, FolderKanban,
+  BarChart3, Settings, Sparkles, TrendingUp,
+  ChevronLeft, ChevronRight, ChevronDown,
+  Truck, ClipboardEdit, Users2, FileText, Tag,
+  PlusCircle, List, ShoppingBag, LayoutGrid, CalendarClock, Layers, Upload, Clock3,
+  Inbox, MessageSquare, DollarSign, GitMerge, ClipboardCheck, ShieldCheck, ShieldAlert,
+  Star, Building2, UserPlus, GraduationCap, PackageCheck, Network, WifiOff, Route, Barcode,
+  Utensils,
+} from "lucide-react";
+
+export interface NavChild {
+  label: string;
+  href: string;
+  icon?: React.ComponentType<{ className?: string }>;
+  restaurantIntegration?: boolean;
+}
+
+export interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  status: "live" | "soon";
+  children?: NavChild[];
+}
+
+export const NAV_ITEMS: NavItem[] = [
+  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, status: "live" },
+  { label: "Approval Center", href: "/approvals", icon: ClipboardCheck, status: "live" },
+  {
+    label: "Restaurant", href: "/restaurant", icon: Utensils, status: "live",
+    children: [
+      { label: "Restaurant Dashboard", href: "/restaurant/dashboard", icon: LayoutDashboard },
+      { label: "Close of Day", href: "/restaurant/close-day", icon: ClipboardCheck },
+      { label: "Orders & Kitchen", href: "/restaurant", icon: ClipboardCheck },
+      { label: "Kitchen Display", href: "/restaurant?view=kitchen", icon: Utensils },
+      { label: "Restaurant POS", href: "/restaurant/pos", icon: ShoppingCart },
+      { label: "Menu Management", href: "/restaurant?view=menu", icon: List },
+      { label: "Online Ordering", href: "/restaurant?view=online-ordering", icon: ShoppingBag },
+      { label: "Reservations", href: "/restaurant?view=reservations", icon: CalendarClock },
+      { label: "Catering & Events", href: "/restaurant?view=catering", icon: CalendarClock },
+      { label: "Reports & Analytics", href: "/restaurant?view=reports", icon: BarChart3 },
+      { label: "Ingredients & Recipes", href: "/restaurant?view=ingredients", icon: Layers },
+      { label: "Packaged Item Stock", href: "/restaurant/packaged-items", icon: Package },
+      { label: "Dining Tables", href: "/restaurant?view=tables", icon: Building2 },
+      { label: "End Of Day Accounts", href: "/banking/cash-closing?tab=today", icon: ClipboardCheck, restaurantIntegration: true },
+      { label: "Expenses", href: "/expenses", icon: Tag, restaurantIntegration: true },
+      { label: "Accounting & Restaurant Ledger", href: "/accounting/restaurant-ledger", icon: Wallet, restaurantIntegration: true },
+      { label: "Purchases & Suppliers", href: "/restaurant?view=ingredients", icon: Truck, restaurantIntegration: true },
+      { label: "HRM & Payroll", href: "/hrm", icon: Users, restaurantIntegration: true },
+      { label: "Assets", href: "/assets", icon: Package, restaurantIntegration: true },
+      { label: "Fraud & Anomaly Detection", href: "/fraud", icon: ShieldAlert, restaurantIntegration: true },
+      { label: "Communication", href: "/communication", icon: MessageSquare, restaurantIntegration: true },
+      { label: "User Management", href: "/settings/organization", icon: Users2, restaurantIntegration: true },
+      { label: "Restaurant Settings", href: "/settings", icon: Settings, restaurantIntegration: true },
+    ],
+  },
+  {
+    label: "POS", href: "/pos", icon: ShoppingCart, status: "live",
+    children: [
+      { label: "Register", href: "/pos", icon: ShoppingCart },
+      { label: "List POS Sales", href: "/pos/list", icon: List },
+    ],
+  },
+  {
+    label: "Sales", href: "/sales", icon: Receipt, status: "live",
+    children: [
+      { label: "All Sales", href: "/sales/all", icon: List },
+      { label: "New Sale", href: "/sales/new", icon: PlusCircle },
+      { label: "Drafts & Quotations List", href: "/sales/drafts", icon: Clock3 },
+    ],
+  },
+  {
+    label: "Orders", href: "/orders", icon: Inbox, status: "live",
+    children: [
+      { label: "Order Tracker", href: "/orders?view=tracker", icon: List },
+      { label: "Order List", href: "/orders?view=list", icon: List },
+      { label: "Customer Order Settings", href: "/settings/customer-ordering", icon: Settings },
+    ],
+  },
+  {
+    label: "Purchases", href: "/purchases", icon: ShoppingBag, status: "live",
+    children: [
+      { label: "All Purchases", href: "/purchases", icon: List },
+      { label: "Add Purchase", href: "/purchases/new", icon: PlusCircle },
+      { label: "Suppliers", href: "/purchases/suppliers", icon: Truck },
+      { label: "Purchase Returns", href: "/purchases/returns/new", icon: FileText },
+    ],
+  },
+  {
+    label: "Products", href: "/inventory", icon: Boxes, status: "live",
+    children: [
+      { label: "All Products", href: "/inventory", icon: List },
+      { label: "Print Barcode Labels", href: "/inventory/barcode-labels", icon: Barcode },
+      { label: "Product Categories", href: "/inventory/categories", icon: LayoutGrid },
+      { label: "Inventory Intelligence", href: "/inventory/intelligence", icon: BarChart3 },
+      { label: "Return Products Management", href: "/inventory/return-products", icon: PackageCheck },
+      { label: "New Branch Return", href: "/inventory/return-products/new", icon: PlusCircle },
+      { label: "Add Product", href: "/inventory/new", icon: PlusCircle },
+      { label: "Import Products", href: "/inventory/import", icon: Upload },
+      { label: "Price Management", href: "/inventory/prices", icon: DollarSign },
+      { label: "Duplicate Review Center", href: "/inventory/duplicates", icon: ClipboardCheck },
+    ],
+  },
+  {
+    label: "Stock Transfer", href: "/inventory/transfers", icon: Truck, status: "live",
+    children: [
+      { label: "New Stock Transfer", href: "/inventory/transfers/new", icon: PlusCircle },
+      { label: "Stock Transfer Details", href: "/inventory/transfers", icon: List },
+      { label: "Branch Stock Request", href: "/inventory/stock-requests", icon: ClipboardEdit },
+      { label: "Request History", href: "/inventory/stock-requests/history", icon: FileText },
+    ],
+  },
+  {
+    label: "Stock Adjustment", href: "/inventory/adjustments?mode=adjustment", icon: ClipboardEdit, status: "live",
+    children: [
+      { label: "Stock Adjustment", href: "/inventory/adjustments?mode=adjustment", icon: ClipboardEdit },
+      { label: "Stock Taking", href: "/inventory/stock-taking", icon: Layers },
+      { label: "Adjustment History", href: "/inventory/history", icon: FileText },
+    ],
+  },
+  { label: "CRM", href: "/crm", icon: Contact, status: "live" },
+  { label: "Route Sales", href: "/route-sales", icon: Route, status: "live" },
+  {
+    label: "Expenses", href: "/expenses", icon: Tag, status: "live",
+    children: [
+      { label: "All Expenses", href: "/expenses", icon: List },
+      { label: "Add Expense", href: "/expenses/new", icon: PlusCircle },
+      { label: "Expense Categories", href: "/expenses/categories", icon: LayoutGrid },
+    ],
+  },
+  {
+    label: "HRM & Payroll", href: "/hrm", icon: Users, status: "live",
+    children: [
+      { label: "Dashboard", href: "/hrm", icon: LayoutDashboard },
+      { label: "Employees", href: "/hrm/employees", icon: Users2 },
+      { label: "Attendance", href: "/hrm/attendance", icon: CalendarClock },
+      { label: "Leave Management", href: "/hrm/leave", icon: ClipboardEdit },
+      { label: "Payroll", href: "/hrm/payroll", icon: Wallet },
+      { label: "Performance Reviews", href: "/hrm/performance-reviews", icon: Star },
+      { label: "Departments", href: "/hrm/departments", icon: Building2 },
+      { label: "Recruitment", href: "/hrm/recruitment", icon: UserPlus },
+      { label: "Training & Development", href: "/hrm/training", icon: GraduationCap },
+      { label: "Asset Assignment", href: "/hrm/asset-assignment", icon: PackageCheck },
+      { label: "Discipline & Incidents", href: "/hrm/discipline", icon: ShieldAlert },
+      { label: "Organization Chart", href: "/hrm/organization-chart", icon: Network },
+      { label: "Reports & Analytics", href: "/hrm/reports", icon: BarChart3 },
+    ],
+  },
+  {
+    label: "Accounting", href: "/accounting", icon: Wallet, status: "live",
+    children: [
+      { label: "Overview", href: "/accounting?tab=overview", icon: LayoutDashboard },
+      { label: "Restaurant General Ledger", href: "/accounting/restaurant-ledger", icon: Utensils },
+      { label: "Chart of Accounts", href: "/accounting?tab=coa", icon: List },
+      { label: "Journal Entries", href: "/accounting?tab=journal", icon: FileText },
+      { label: "Bank Reconciliation", href: "/accounting?tab=reconciliation", icon: Landmark },
+      { label: "Bank Accounts", href: "/banking", icon: Landmark },
+      { label: "Customer Credit Management", href: "/accounting?tab=receivables", icon: Receipt },
+      { label: "Accounts Payable", href: "/accounting?tab=payables", icon: ShoppingBag },
+      { label: "Reports", href: "/accounting?tab=reports", icon: BarChart3 },
+    ],
+  },
+  { label: "End Of Day Accounts", href: "/banking/cash-closing", icon: ClipboardCheck, status: "live" },
+  { label: "Assets", href: "/assets", icon: Package, status: "live" },
+  { label: "Projects", href: "/projects", icon: FolderKanban, status: "live" },
+  {
+    label: "Business Report", href: "/reports", icon: BarChart3, status: "live",
+    children: [
+      { label: "Business Report Overview", href: "/reports", icon: BarChart3 },
+      { label: "Branch Performance", href: "/reports/branch-performance", icon: BarChart3 },
+      { label: "Sales Forecasting", href: "/reports/forecasting", icon: TrendingUp },
+    ],
+  },
+  { label: "Audit Center", href: "/audit", icon: ShieldCheck, status: "live" },
+  { label: "Fraud & Anomaly Detection", href: "/fraud", icon: ShieldAlert, status: "live" },
+  { label: "ThinkSales Ai Agent", href: "/ai", icon: Sparkles, status: "live" },
+  {
+    label: "Communication",
+    href: "/customer-messaging",
+    icon: MessageSquare,
+    status: "live",
+    children: [
+      { label: "Customer Engagement", href: "/customer-messaging", icon: MessageSquare },
+      { label: "Internal Communication", href: "/communication", icon: MessageSquare },
+    ],
+  },
+  { label: "User Management", href: "/settings/organization", icon: Users2, status: "live" },
+  { label: "Offline Center", href: "/offline", icon: WifiOff, status: "live" },
+];
+
+export const SETTINGS_CHILDREN: NavChild[] = [
+  { label: "Overview", href: "/settings" },
+  { label: "Company", href: "/settings/company" },
+  { label: "Users", href: "/settings/organization" },
+  { label: "Team", href: "/settings/team" },
+  { label: "Locations", href: "/settings/locations" },
+  { label: "Currencies", href: "/settings/currencies" },
+  { label: "Customer Ordering", href: "/settings/customer-ordering" },
+];
+
+// Feature Access keeps some business-facing names that differ from the
+// navigation labels. Normalize those names before applying organization access.
+export const FEATURE_ACCESS_MODULE_ALIASES: Record<string, string[]> = {
+  Orders: ["Customer Ordering"],
+  "User Management": ["Users"],
+};
+
+export function getCanonicalFeatureModule(module: string) {
+  const separator = module.indexOf(":");
+  const moduleName = separator === -1 ? module : module.slice(0, separator);
+  const suffix = separator === -1 ? "" : module.slice(separator);
+  const canonical = Object.entries(FEATURE_ACCESS_MODULE_ALIASES).find(([, aliases]) => aliases.includes(moduleName))?.[0] ?? moduleName;
+  return `${canonical}${suffix}`;
+}
+
+export { ChevronLeft, ChevronRight, ChevronDown };

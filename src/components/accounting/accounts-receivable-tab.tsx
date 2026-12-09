@@ -16,17 +16,29 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
+import { formatCurrencyAmount } from "@/lib/currency";
 import type { AccountsReceivableItem } from "@/types/accounting";
+import { recordCustomerCreditPayment, sendCustomerReminder as persistCustomerReminder } from "@/app/(dashboard)/accounting/actions";
+import { useRouter } from "next/navigation";
+import type { BankAccountItem } from "@/types/accounting";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 
-export function AccountsReceivableTab() {
+export function AccountsReceivableTab({
+  initialReceivables = [],
+  initialBranchOptions = [],
+  initialBankAccounts = [],
+}: {
+  initialReceivables?: AccountsReceivableItem[];
+  initialBranchOptions?: { id: string; name: string }[];
+  initialBankAccounts?: BankAccountItem[];
+}) {
   const {
-    receivables,
-    bankAccounts,
     currentCurrency,
+    currencyConfig,
     currentBranch,
-    recordCustomerPayment,
-    sendCustomerReminder,
   } = useAccountingStore();
+  const router = useRouter();
+  const receivables = initialReceivables;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [agingFilter, setAgingFilter] = useState<string>("all");
@@ -36,7 +48,9 @@ export function AccountsReceivableTab() {
   const [paymentTarget, setPaymentTarget] = useState<AccountsReceivableItem | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState("Bank Transfer");
-  const [paymentBankId, setPaymentBankId] = useState(bankAccounts[1]?.id || bankAccounts[0]?.id || "");
+  const [paymentBankId, setPaymentBankId] = useState(initialBankAccounts[0]?.id ?? "");
+  const [receivingLocationId, setReceivingLocationId] = useState("");
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
 
   const [reminderTarget, setReminderTarget] = useState<AccountsReceivableItem | null>(null);
   const [reminderMessage, setReminderMessage] = useState("");
@@ -53,32 +67,62 @@ export function AccountsReceivableTab() {
   });
 
   const totalOutstanding = receivables.reduce((sum, r) => sum + r.outstandingAmount, 0);
+  const money = (value: number) => formatCurrencyAmount(value, currencyConfig);
 
   const handleOpenPayment = (item: AccountsReceivableItem) => {
     setPaymentTarget(item);
     setPaymentAmount(item.outstandingAmount);
     setPaymentMethod("Bank Transfer");
-    setPaymentBankId(bankAccounts[1]?.id || bankAccounts[0]?.id || "");
+    setPaymentBankId(initialBankAccounts[0]?.id ?? "");
+    setReceivingLocationId(
+      item.locationId && initialBranchOptions.some((branch) => branch.id === item.locationId)
+        ? item.locationId
+        : initialBranchOptions.find((branch) => branch.name === currentBranch)?.id ?? ""
+    );
   };
 
-  const handleConfirmPayment = (e: React.FormEvent) => {
+  const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentTarget || paymentAmount <= 0) return;
-    recordCustomerPayment(paymentTarget.id, paymentAmount, paymentMethod, paymentBankId);
+    const result = await recordCustomerCreditPayment({
+      invoiceId: paymentTarget.invoiceNumber,
+      customerId: paymentTarget.customerId,
+      amount: paymentAmount,
+      paymentMethod,
+      locationId: receivingLocationId || null,
+      bankAccountId: paymentBankId || null,
+    });
+    if (!result.ok) {
+      setFeedback({ kind: "error", message: result.error ?? "Could not record this customer payment." });
+      return;
+    }
     setPaymentTarget(null);
+    setFeedback({ kind: "success", message: "Customer payment recorded." });
+    router.refresh();
   };
 
   const handleOpenReminder = (item: AccountsReceivableItem) => {
     setReminderTarget(item);
     setReminderMessage(
-      `Dear ${item.customerName},\n\nThis is a friendly reminder that invoice ${item.invoiceNumber} with an outstanding balance of ${currentCurrency} ${item.outstandingAmount.toLocaleString()} was due on ${item.dueDate}. Please let us know if you have any questions.\n\nBest regards,\nThinkSales Pro Accounts Team`
+      `Dear ${item.customerName},\n\nThis is a friendly reminder that invoice ${item.invoiceNumber} with an outstanding balance of ${money(item.outstandingAmount)} was due on ${item.dueDate}. Please let us know if you have any questions.\n\nBest regards,\nThinkSales Pro Accounts Team`
     );
   };
 
   const handleSendReminder = () => {
     if (!reminderTarget) return;
-    sendCustomerReminder(reminderTarget.id, reminderMessage);
-    setReminderTarget(null);
+    void persistCustomerReminder({
+      invoiceId: reminderTarget.invoiceNumber,
+      customerName: reminderTarget.customerName,
+      message: reminderMessage,
+    }).then((result) => {
+      if (!result.ok) {
+        setFeedback({ kind: "error", message: result.error ?? "Could not send the customer reminder." });
+        return;
+      }
+      setReminderTarget(null);
+      setFeedback({ kind: "success", message: "Customer reminder sent." });
+      router.refresh();
+    });
   };
 
   const handleExportExcel = () => {
@@ -103,44 +147,45 @@ export function AccountsReceivableTab() {
 
   return (
     <div className="space-y-6">
+      {feedback && <TransactionFeedback kind={feedback.kind} message={feedback.message} onClose={() => setFeedback(null)} />}
       {/* ── Aging Cards Summary (Current, 1-30, 31-60, 61-90, 120+) ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 dark:border-emerald-950/40 dark:bg-emerald-950/20">
           <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Current (0-30 Days)</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 42,500.00
+            {money(receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding <= 0).reduce((sum, r) => sum + r.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">62% of receivables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding <= 0).reduce((sum, r) => sum + r.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of receivables</p>
         </div>
 
         <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4 dark:border-amber-950/40 dark:bg-amber-950/20">
           <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">1 - 30 Days Past</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 18,200.00
+            {money(receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding > 0 && r.daysOutstanding <= 30).reduce((sum, r) => sum + r.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">27% of receivables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding > 0 && r.daysOutstanding <= 30).reduce((sum, r) => sum + r.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of receivables</p>
         </div>
 
         <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4 dark:border-rose-950/40 dark:bg-rose-950/20">
           <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">31 - 60 Days Past</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 5,400.00
+            {money(receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding > 30 && r.daysOutstanding <= 60).reduce((sum, r) => sum + r.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">8% of receivables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding > 30 && r.daysOutstanding <= 60).reduce((sum, r) => sum + r.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of receivables</p>
         </div>
 
         <div className="rounded-2xl border border-rose-200 bg-rose-100/50 p-4 dark:border-rose-900/60 dark:bg-rose-950/40">
           <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">61 - 90 Days Past</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 2,320.00
+            {money(receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding > 60).reduce((sum, r) => sum + r.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">3% of receivables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((receivables.filter((r) => r.outstandingAmount > 0 && r.daysOutstanding > 60).reduce((sum, r) => sum + r.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of receivables</p>
         </div>
 
         <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4 dark:border-blue-950/40 dark:bg-blue-950/20">
           <p className="text-xs font-semibold text-blue-700 dark:text-blue-400">Total Outstanding</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} {totalOutstanding.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+            {money(totalOutstanding)}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">{receivables.length} invoices pending</p>
         </div>
@@ -210,10 +255,10 @@ export function AccountsReceivableTab() {
                   <td className="px-4 py-3 text-slate-500">{item.issueDate}</td>
                   <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-300">{item.dueDate}</td>
                   <td className="px-4 py-3 text-right font-display text-slate-700 dark:text-slate-300">
-                    {item.totalAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {money(item.totalAmount)}
                   </td>
                   <td className="px-4 py-3 text-right font-display font-bold text-slate-900 dark:text-white">
-                    {item.outstandingAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {money(item.outstandingAmount)}
                   </td>
                   <td className="px-4 py-3 text-center font-mono font-semibold">
                     <span className={item.daysOutstanding > 30 ? "text-rose-600" : "text-slate-600"}>
@@ -295,7 +340,7 @@ export function AccountsReceivableTab() {
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Total outstanding: {currentCurrency} {paymentTarget.outstandingAmount.toLocaleString()}
+                  Total outstanding: {money(paymentTarget.outstandingAmount)}
                 </p>
               </div>
 
@@ -303,14 +348,39 @@ export function AccountsReceivableTab() {
                 <label className="font-medium text-slate-700 dark:text-slate-300">Payment Method</label>
                 <select
                   value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  onChange={(e) => {
+                    const method = e.target.value;
+                    setPaymentMethod(method);
+                    if (method === "Cash") setPaymentBankId("");
+                    else if (!paymentBankId) setPaymentBankId(initialBankAccounts[0]?.id ?? "");
+                  }}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
                 >
                   <option value="Bank Transfer">Bank Transfer</option>
                   <option value="Cash">Cash</option>
-                  <option value="Mobile Money">Mobile Money (MTN / Telecel)</option>
+                  <option value="MoMo">MoMo (MTN / Telecel)</option>
                   <option value="Cheque">Cheque</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="font-medium text-slate-700 dark:text-slate-300">Received At Branch</label>
+                <select
+                  value={receivingLocationId}
+                  onChange={(e) => setReceivingLocationId(e.target.value)}
+                  required={initialBranchOptions.length > 0}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="">No branch / direct account payment</option>
+                  {initialBranchOptions.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.name}{branch.id === paymentTarget.locationId ? " (invoice branch)" : ""}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Invoice branch: {paymentTarget.branch}. Payment will reduce this invoice regardless of where it was received.
+                </p>
               </div>
 
               <div>
@@ -320,7 +390,8 @@ export function AccountsReceivableTab() {
                   onChange={(e) => setPaymentBankId(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
                 >
-                  {bankAccounts.map((b) => (
+                  <option value="">No bank account (cash or other)</option>
+                  {initialBankAccounts.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name} ({b.bankName})
                     </option>
@@ -427,7 +498,7 @@ export function AccountsReceivableTab() {
                 <div>
                   <p className="text-slate-400">Total Outstanding Balance</p>
                   <p className="font-display text-xl font-bold text-blue-600 dark:text-blue-400">
-                    {currentCurrency} {statementTarget.outstandingAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {money(statementTarget.outstandingAmount)}
                   </p>
                 </div>
                 <div className="text-right">
@@ -450,9 +521,9 @@ export function AccountsReceivableTab() {
                   <tr>
                     <td className="p-2.5">{statementTarget.issueDate}</td>
                     <td className="p-2.5 font-mono font-bold text-blue-600">{statementTarget.invoiceNumber}</td>
-                    <td className="p-2.5 text-right font-mono">{statementTarget.totalAmount.toLocaleString()}</td>
-                    <td className="p-2.5 text-right font-mono text-emerald-600">{statementTarget.paidAmount.toLocaleString()}</td>
-                    <td className="p-2.5 text-right font-mono font-bold">{statementTarget.outstandingAmount.toLocaleString()}</td>
+                    <td className="p-2.5 text-right font-mono">{money(statementTarget.totalAmount)}</td>
+                    <td className="p-2.5 text-right font-mono text-emerald-600">{money(statementTarget.paidAmount)}</td>
+                    <td className="p-2.5 text-right font-mono font-bold">{money(statementTarget.outstandingAmount)}</td>
                   </tr>
                 </tbody>
               </table>

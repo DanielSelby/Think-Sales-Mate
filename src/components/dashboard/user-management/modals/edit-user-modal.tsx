@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Pencil, Shield, Building2, Lock, UserCheck, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEPARTMENTS } from "../constants";
 import type { ManagedUser, RoleDefinition, UserBranch, UserStatus } from "../types";
+import { isSuperAdminRole } from "@/lib/organizations/member-access";
 
 interface EditUserModalProps {
   isOpen: boolean;
@@ -16,6 +17,38 @@ interface EditUserModalProps {
   onUpdateUser: (userId: string, updates: Partial<ManagedUser>) => void;
 }
 
+function createInitialFormData(user: ManagedUser | null, branches: UserBranch[]) {
+  const role = String(user?.role ?? "sales_officer");
+  const isSuperAdmin = isSuperAdminRole(role);
+  const branchScope: "all" | "assigned" | "single" = isSuperAdmin
+    ? "all"
+    : user?.branchScope || (user?.secondaryBranches?.length ? "assigned" : "single");
+  return {
+    fullName: user?.fullName || user?.name || "",
+    email: user?.email || "",
+    phone: user?.phone || "",
+    avatar: null as File | null,
+    avatarPreview: user?.avatarUrl || "",
+    employeeId: user?.employeeId || "",
+    role,
+    status: (user?.status as UserStatus) || "active",
+    department: user?.department || "Sales & Marketing",
+    locationId: isSuperAdmin ? "" : user?.locationId || branches[0]?.id || "",
+    secondaryBranches: isSuperAdmin ? [] : user?.secondaryBranches || [],
+    branchScope,
+    canViewOtherTransactions: user?.canViewOtherTransactions !== false,
+    canCheckCrossBranchStock: user?.canCheckCrossBranchStock === true,
+    approvalStockTransfers: Boolean(user?.approvalPermissions?.stockTransfers),
+    approvalPurchases: Boolean(user?.approvalPermissions?.purchases),
+    approvalExpenses: Boolean(user?.approvalPermissions?.expenses),
+    approvalPriceUpdates: Boolean(user?.approvalPermissions?.priceUpdates),
+    approvalStockAdjustments: Boolean(user?.approvalPermissions?.stockAdjustments),
+    maxExpenseLimit: String(user?.approvalPermissions?.maxExpenseAmount || 10000),
+    maxPurchaseLimit: String(user?.approvalPermissions?.maxPurchaseAmount || 25000),
+    priceGroups: user?.priceGroups ?? ["retail", "wholesale", "vip", "special"],
+  };
+}
+
 export function EditUserModal({
   isOpen,
   onClose,
@@ -24,58 +57,11 @@ export function EditUserModal({
   branches,
   onUpdateUser
 }: EditUserModalProps) {
-  const [formData, setFormData] = useState({
-    fullName: "",
-    email: "",
-    phone: "",
-    employeeId: "",
-    role: "sales_officer",
-    status: "active" as UserStatus,
-    department: "Sales & Marketing",
-    locationId: "b-head",
-    secondaryBranches: [] as string[],
-    branchScope: "single" as "all" | "assigned" | "single",
-    canViewOtherTransactions: true,
-    canCheckCrossBranchStock: false,
-    twoFactorEnabled: false,
-    approvalStockTransfers: false,
-    approvalPurchases: false,
-    approvalExpenses: false,
-    approvalPriceUpdates: false,
-    approvalStockAdjustments: false,
-    maxExpenseLimit: "10000",
-    maxPurchaseLimit: "25000"
-  });
+  const [formData, setFormData] = useState(() => createInitialFormData(user, branches));
 
   const [activeTab, setActiveTab] = useState<"details" | "branches" | "approvals">("details");
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      setFormData({
-        fullName: user.fullName || user.name || "",
-        email: user.email || "",
-        phone: user.phone || "",
-        employeeId: user.employeeId || "",
-        role: String(user.role),
-        status: (user.status as UserStatus) || "active",
-        department: user.department || "Sales & Marketing",
-        locationId: user.locationId || branches[0]?.id || "b-head",
-        secondaryBranches: user.secondaryBranches || [],
-        branchScope: user.branchScope || (user.secondaryBranches?.length ? "assigned" : "single"),
-        canViewOtherTransactions: user.canViewOtherTransactions !== false,
-        canCheckCrossBranchStock: user.canCheckCrossBranchStock === true,
-        twoFactorEnabled: Boolean(user.twoFactorEnabled),
-        approvalStockTransfers: Boolean(user.approvalPermissions?.stockTransfers),
-        approvalPurchases: Boolean(user.approvalPermissions?.purchases),
-        approvalExpenses: Boolean(user.approvalPermissions?.expenses),
-        approvalPriceUpdates: Boolean(user.approvalPermissions?.priceUpdates),
-        approvalStockAdjustments: Boolean(user.approvalPermissions?.stockAdjustments),
-        maxExpenseLimit: String(user.approvalPermissions?.maxExpenseAmount || 10000),
-        maxPurchaseLimit: String(user.approvalPermissions?.maxPurchaseAmount || 25000)
-      });
-    }
-  }, [user, branches]);
+  const isSuperAdmin = isSuperAdminRole(formData.role);
 
   if (!isOpen || !user) return null;
 
@@ -88,8 +74,14 @@ export function EditUserModal({
           ? prev.secondaryBranches.filter((id) => id !== branchId)
           : [...prev.secondaryBranches, branchId]
       };
+
     });
   };
+
+  const togglePriceGroup = (group: "retail" | "wholesale" | "vip" | "special") => setFormData((prev) => ({
+    ...prev,
+    priceGroups: prev.priceGroups.includes(group) ? prev.priceGroups.filter((item) => item !== group) : [...prev.priceGroups, group],
+  }));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,19 +99,20 @@ export function EditUserModal({
       fullName: formData.fullName,
       email: formData.email.trim().toLowerCase(),
       phone: formData.phone,
+      avatar: formData.avatar,
+      avatarUrl: formData.avatarPreview || null,
       employeeId: formData.employeeId,
       role: formData.role,
       roleLabel: selectedRole?.name ?? "Sales Associate",
       status: formData.status,
       department: formData.department,
-      locationId: formData.locationId,
-      locationName: selectedBranch?.name ?? "Head Office",
-      secondaryBranches: formData.secondaryBranches,
-      secondaryBranchNames: secondaryNames,
-      branchScope: formData.branchScope,
-      canViewOtherTransactions: formData.canViewOtherTransactions,
-      canCheckCrossBranchStock: formData.canCheckCrossBranchStock,
-      twoFactorEnabled: formData.twoFactorEnabled,
+      locationId: isSuperAdmin ? null : formData.locationId || null,
+      locationName: isSuperAdmin ? "All branches" : selectedBranch?.name ?? null,
+      secondaryBranches: isSuperAdmin ? [] : formData.secondaryBranches,
+      secondaryBranchNames: isSuperAdmin ? [] : secondaryNames,
+      branchScope: isSuperAdmin ? "all" : formData.branchScope,
+      canViewOtherTransactions: isSuperAdmin || formData.canViewOtherTransactions,
+      canCheckCrossBranchStock: isSuperAdmin || formData.canCheckCrossBranchStock,
       approvalPermissions: {
         stockTransfers: formData.approvalStockTransfers,
         purchases: formData.approvalPurchases,
@@ -128,7 +121,8 @@ export function EditUserModal({
         stockAdjustments: formData.approvalStockAdjustments,
         maxExpenseAmount: Number(formData.maxExpenseLimit) || 0,
         maxPurchaseAmount: Number(formData.maxPurchaseLimit) || 0
-      }
+      },
+      priceGroups: formData.priceGroups as ("retail" | "wholesale" | "vip" | "special")[]
     };
 
     setTimeout(() => {
@@ -192,6 +186,37 @@ export function EditUserModal({
             {activeTab === "details" && (
               <div className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-ink-900 dark:text-white mb-1">
+                      Profile Photo
+                    </label>
+                    <div className="flex items-center gap-3 rounded-xl border border-dashed border-ledger-200 bg-ledger-50 p-3 dark:border-ledger-700 dark:bg-slate-800/50">
+                      <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                        {formData.avatarPreview ? (
+                          <img src={formData.avatarPreview} alt="Selected profile" className="h-full w-full object-cover" />
+                        ) : (
+                          (formData.fullName || "U").split(" ").map((part) => part[0]).slice(0, 2).join("")
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <Input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="h-9 text-xs"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0] ?? null;
+                            if (!file) return;
+                            setFormData((prev) => ({
+                              ...prev,
+                              avatar: file,
+                              avatarPreview: URL.createObjectURL(file),
+                            }));
+                          }}
+                        />
+                        <p className="mt-1 text-[10px] text-ledger-400">PNG, JPEG, or WebP up to 5MB.</p>
+                      </div>
+                    </div>
+                  </div>
                   <div>
                     <label className="block text-xs font-semibold text-ink-900 dark:text-white mb-1">
                       Full Name
@@ -265,7 +290,17 @@ export function EditUserModal({
                     </label>
                     <select
                       value={formData.role}
-                      onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+                      onChange={(e) => {
+                        const role = e.target.value;
+                        const nextIsSuperAdmin = isSuperAdminRole(role);
+                        setFormData((current) => ({
+                          ...current,
+                          role,
+                          branchScope: nextIsSuperAdmin ? "all" : isSuperAdminRole(current.role) ? "single" : current.branchScope,
+                          locationId: nextIsSuperAdmin ? "" : current.locationId || branches[0]?.id || "",
+                          secondaryBranches: nextIsSuperAdmin ? [] : current.secondaryBranches,
+                        }));
+                      }}
                       className="h-9 w-full rounded-md border border-ledger-200 bg-white px-3 text-xs dark:border-ledger-700 dark:bg-slate-900 dark:text-white"
                     >
                       {roles.map((r) => (
@@ -294,19 +329,9 @@ export function EditUserModal({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-ledger-100 dark:border-ledger-800">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.twoFactorEnabled}
-                      onChange={(e) => setFormData({ ...formData, twoFactorEnabled: e.target.checked })}
-                      className="h-4 w-4 rounded border-ledger-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-xs text-ink-900 dark:text-white font-medium">
-                      Require Two-Factor Authentication (2FA) for this account
-                    </span>
-                  </label>
-                </div>
+                <p className="border-t border-ledger-100 pt-3 text-xs text-ledger-500 dark:border-ledger-800 dark:text-ledger-400">
+                  Two-factor enrollment is managed by the authentication provider and cannot be changed from this form.
+                </p>
               </div>
             )}
 
@@ -316,17 +341,23 @@ export function EditUserModal({
                   <label className="block text-xs font-semibold text-ink-900 dark:text-white mb-1">
                     Primary Home Branch
                   </label>
-                  <select
-                    value={formData.locationId}
-                    onChange={(e) => setFormData({ ...formData, locationId: e.target.value })}
-                    className="h-9 w-full rounded-md border border-ledger-200 bg-white px-3 text-xs font-medium dark:border-ledger-700 dark:bg-slate-900 dark:text-white"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} {b.isMain ? "(Head Office)" : ""}
-                      </option>
-                    ))}
-                  </select>
+                  {isSuperAdmin ? (
+                    <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">
+                      Super admins automatically have access to all branches.
+                    </p>
+                  ) : (
+                    <select
+                      value={formData.locationId}
+                      onChange={(e) => setFormData({ ...formData, locationId: e.target.value })}
+                      className="h-9 w-full rounded-md border border-ledger-200 bg-white px-3 text-xs font-medium dark:border-ledger-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div>
@@ -342,12 +373,21 @@ export function EditUserModal({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setFormData({ ...formData, branchScope: opt.id as any })}
+                        disabled={isSuperAdmin && opt.id !== "all"}
+                        onClick={() => {
+                          if (isSuperAdmin && opt.id !== "all") return;
+                          setFormData((current) => ({
+                            ...current,
+                            branchScope: opt.id as "all" | "assigned" | "single",
+                            ...(opt.id !== "all" && !current.locationId ? { locationId: branches[0]?.id || "" } : {}),
+                            ...(opt.id === "all" ? { secondaryBranches: [] } : {}),
+                          }));
+                        }}
                         className={`rounded-xl border p-2.5 text-left transition-all ${
                           formData.branchScope === opt.id
                             ? "border-blue-600 bg-blue-50/50 dark:border-blue-500 dark:bg-blue-950/40"
                             : "border-ledger-200 hover:border-ledger-300 dark:border-ledger-700"
-                        }`}
+                        } ${isSuperAdmin && opt.id !== "all" ? "cursor-not-allowed opacity-50" : ""}`}
                       >
                         <p className="text-xs font-semibold text-ink-900 dark:text-white">{opt.title}</p>
                         <p className="text-[10px] text-ledger-400">{opt.desc}</p>
@@ -455,6 +495,20 @@ export function EditUserModal({
             {activeTab === "approvals" && (
               <div className="space-y-4">
                 <div className="space-y-2">
+                  <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-3 dark:border-blue-900 dark:bg-blue-950/20">
+                    <p className="text-xs font-semibold text-ink-900 dark:text-white">Allowed Price Groups</p>
+                    <p className="mb-2 text-[11px] text-ledger-400">Choose which prices this user can select during transactions.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        ["retail", "Retail"], ["wholesale", "Wholesale"], ["vip", "VIP"], ["special", "S.P"]
+                      ].map(([key, label]) => (
+                        <label key={key} className="flex items-center gap-1.5 rounded border border-ledger-200 px-2 py-1 text-xs dark:border-ledger-700">
+                          <input type="checkbox" checked={formData.priceGroups.includes(key as "retail" | "wholesale" | "vip" | "special")} onChange={() => togglePriceGroup(key as "retail" | "wholesale" | "vip" | "special")} />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                   {[
                     { key: "approvalStockTransfers", label: "Approve Stock Transfers", desc: "Authorize inter-branch stock movements" },
                     { key: "approvalPurchases", label: "Approve Purchase Orders", desc: "Sign off vendor orders and purchase bills" },

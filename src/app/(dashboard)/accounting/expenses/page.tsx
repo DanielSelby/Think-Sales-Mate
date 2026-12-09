@@ -6,11 +6,13 @@ import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/rbac";
 import { Button } from "@/components/ui/button";
 import { ExpensesTable, type ExpenseRow } from "@/components/accounting/expenses-table";
+import { getOrganizationCurrencyConfig } from "@/lib/currency/settings";
 
 export default async function ExpensesPage() {
   const activeOrgId = await (await cookies()).get("active_org_id")?.value;
   const context = await getCurrentOrgContext(activeOrgId);
   if (!context) return null;
+  const currencyConfig = await getOrganizationCurrencyConfig();
 
   const supabase = await createClient();
   let query = supabase
@@ -41,7 +43,7 @@ export default async function ExpensesPage() {
   const canManage = can(context.role, "accounting.manage");
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="accounting-page mx-auto max-w-4xl space-y-6">
       <div>
         <Link href="/accounting" className="inline-flex items-center gap-1 text-sm text-ledger-500 hover:text-ink-900 dark:hover:text-white">
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -60,7 +62,7 @@ export default async function ExpensesPage() {
         </div>
       </div>
 
-      <ExpensesTable expenses={expenses} canManage={canManage} currency={context.currency} />
+      <ExpensesTable expenses={expenses} canManage={canManage} currencyConfig={currencyConfig} />
     </div>
   );
 }

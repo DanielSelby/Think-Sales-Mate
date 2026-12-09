@@ -3,7 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
+import { canUseLocation } from "@/lib/organizations/location-access";
+import { canPermission } from "@/lib/rbac/permissions";
 import { formatExpenseNumber } from "@/lib/expenses/format";
+import { recordAuditEvent } from "@/lib/audit/record-audit-event";
+import { postOperationalJournal, resolveOperationalAccounts } from "@/lib/accounting/post-operational-journal";
 
 export interface ExpenseItemInput {
   description: string;
@@ -20,6 +24,7 @@ export interface CreateExpenseInput {
   locationId: string | null;
   paymentMethod: string | null;
   paymentAccount: string | null;
+  paymentAccountId: string | null;
   transactionReference: string | null;
   currency: string;
   referenceNumber: string | null;
@@ -77,6 +82,27 @@ export async function createExpense(input: CreateExpenseInput): Promise<CreateEx
 
   const context = await getCurrentOrgContext();
   if (!context) return { ok: false, error: "No active organization." };
+  if (!(await canPermission("expenses", "create"))) {
+    return { ok: false, error: "You do not have permission to create expenses." };
+  }
+
+  if (!canUseLocation(context, input.locationId)) {
+    return { ok: false, error: "You are not assigned to this branch." };
+  }
+  if (input.paymentAccountId) {
+    const { data: account, error: accountError } = await supabase
+      .from("bank_accounts")
+      .select("id")
+      .eq("id", input.paymentAccountId)
+      .eq("org_id", context.orgId)
+      .maybeSingle();
+    if (accountError || !account) {
+      return { ok: false, error: accountError?.message ?? "Select a valid payment account." };
+    }
+  }
+  if (input.paymentStatus === "paid" && !input.paymentAccountId) {
+    return { ok: false, error: "Select the bank account used to pay this expense." };
+  }
 
   const status = input.action === "draft" ? "pending_approval" : input.approvalRequired ? "pending_approval" : "approved";
 
@@ -90,6 +116,8 @@ export async function createExpense(input: CreateExpenseInput): Promise<CreateEx
       amount: total,
       expense_date: input.expenseDate,
       payment_method: input.paymentMethod,
+      payment_account: input.paymentAccount || null,
+      payment_account_id: input.paymentAccountId || null,
       status,
       payment_status: input.paymentStatus,
       paid_on: input.paymentStatus === "paid" ? (input.paidOn ?? input.expenseDate) : null,
@@ -135,17 +163,66 @@ export async function createExpense(input: CreateExpenseInput): Promise<CreateEx
     return { ok: false, error: itemsError.message };
   }
 
-  await supabase.from("audit_logs").insert({
-    org_id: context.orgId,
-    actor_id: user.id,
+  const audit = await recordAuditEvent(supabase, {
+    orgId: context.orgId,
+    actorId: user.id,
     action: input.action === "draft" ? "expense.created" : "expense.submitted",
-    entity_type: "expenses",
-    entity_id: data.id,
-    metadata: { expense_number: data.expense_number, amount: total, category: input.category },
+    entityType: "expenses",
+    entityId: data.id,
+    module: "Expenses",
+    description: input.action === "draft" ? "Created an expense draft" : "Submitted an expense for approval",
+    branchId: input.locationId,
+    newValues: { expense_number: data.expense_number, amount: total, category: input.category, status: input.action === "draft" ? "draft" : "submitted" },
   });
+  if (audit.error) return { ok: false, error: audit.error };
 
   revalidatePath("/expenses");
+  if (input.paymentStatus === "paid") revalidatePath("/banking");
   return { ok: true, expenseId: data.id, expenseNumber: formatExpenseNumber(data.expense_number) };
+}
+
+export async function uploadExpenseAttachment(expenseId: string, file: File): Promise<SimpleResult> {
+  if (!file || file.size === 0) return { ok: false, error: "Attachment is empty." };
+  if (file.size > 5 * 1024 * 1024) return { ok: false, error: "Attachments must be 5MB or smaller." };
+  if (!["application/pdf", "image/jpeg", "image/png"].includes(file.type)) {
+    return { ok: false, error: "Only PDF, JPG, and PNG attachments are supported." };
+  }
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "You must be signed in." };
+  const context = await getCurrentOrgContext();
+  if (!context) return { ok: false, error: "No active organization." };
+
+  const { data: expense } = await supabase
+    .from("expenses")
+    .select("id, org_id")
+    .eq("id", expenseId)
+    .eq("org_id", context.orgId)
+    .single();
+  if (!expense) return { ok: false, error: "Expense not found." };
+
+  const path = `${context.orgId}/${expenseId}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+  const { error: uploadError } = await supabase.storage.from("expense-attachments").upload(path, file, {
+    contentType: file.type,
+    upsert: false,
+  });
+  if (uploadError) return { ok: false, error: uploadError.message };
+
+  const { error: insertError } = await (supabase as any).from("expense_attachments").insert({
+    expense_id: expenseId,
+    org_id: context.orgId,
+    storage_path: path,
+    file_name: file.name,
+    content_type: file.type,
+    file_size: file.size,
+    uploaded_by: user.id,
+  });
+  if (insertError) {
+    await supabase.storage.from("expense-attachments").remove([path]);
+    return { ok: false, error: insertError.message };
+  }
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +241,7 @@ export interface UpdateExpenseInput {
   locationId: string | null;
   paymentMethod: string | null;
   paymentAccount: string | null;
+  paymentAccountId: string | null;
   transactionReference: string | null;
   currency: string;
   referenceNumber: string | null;
@@ -206,11 +284,29 @@ export async function updateExpense(expenseId: string, input: UpdateExpenseInput
 
   const { data: existing, error: fetchError } = await supabase
     .from("expenses")
-    .select("id, org_id")
+    .select("id, org_id, location_id, amount, payment_status, payment_account_id")
     .eq("id", expenseId)
     .eq("org_id", context.orgId)
     .single();
   if (fetchError || !existing) return { ok: false, error: "Expense not found." };
+  if (!canUseLocation(context, existing.location_id) || !canUseLocation(context, input.locationId)) {
+    return { ok: false, error: "Expense not found." };
+  }
+  if (input.paymentAccountId) {
+    const { data: account, error: accountError } = await supabase
+      .from("bank_accounts")
+      .select("id")
+      .eq("id", input.paymentAccountId)
+      .eq("org_id", context.orgId)
+      .maybeSingle();
+    if (accountError || !account) {
+      return { ok: false, error: accountError?.message ?? "Select a valid payment account." };
+    }
+  }
+  if (existing.payment_status === "paid" &&
+      (total !== Number(existing.amount) || input.paymentAccountId !== existing.payment_account_id)) {
+    return { ok: false, error: "A paid expense's amount and payment account cannot be changed." };
+  }
 
   const { error: updateError } = await supabase
     .from("expenses")
@@ -221,6 +317,8 @@ export async function updateExpense(expenseId: string, input: UpdateExpenseInput
       amount: total,
       expense_date: input.expenseDate,
       payment_method: input.paymentMethod,
+      payment_account: input.paymentAccount || null,
+      payment_account_id: input.paymentAccountId || null,
       department: input.department,
       location_id: input.locationId,
       due_date: input.dueDate,
@@ -271,6 +369,7 @@ export async function updateExpense(expenseId: string, input: UpdateExpenseInput
 
   revalidatePath("/expenses");
   revalidatePath(`/expenses/${expenseId}`);
+  revalidatePath("/banking");
   return { ok: true };
 }
 
@@ -423,6 +522,7 @@ export async function approveExpense(expenseId: string): Promise<SimpleResult> {
 
   await logExpenseAction(expense.org_id, user.id, "expense.approved", expenseId, { expense_number: expense.expense_number });
   revalidatePath("/expenses");
+  revalidatePath("/banking");
   return { ok: true };
 }
 
@@ -447,15 +547,44 @@ export async function markExpensePaid(expenseId: string, paidOn?: string): Promi
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
-  const { data: expense, error: fetchError } = await supabase.from("expenses").select("org_id, expense_number, status").eq("id", expenseId).single();
+  const { data: expense, error: fetchError } = await supabase
+    .from("expenses")
+    .select("org_id, expense_number, status, amount, expense_date, location_id, payment_account_id")
+    .eq("id", expenseId)
+    .single();
   if (fetchError || !expense) return { ok: false, error: "Expense not found." };
   if (expense.status !== "approved") return { ok: false, error: "Only approved expenses can be marked as paid." };
+  if (!expense.payment_account_id) {
+    return { ok: false, error: "Edit this expense and select its payment account before marking it as paid." };
+  }
 
   const { error } = await supabase.from("expenses").update({ payment_status: "paid", paid_on: paidOn ?? new Date().toISOString().slice(0, 10) }).eq("id", expenseId);
   if (error) return { ok: false, error: error.message };
 
+  const accounts = await resolveOperationalAccounts(supabase, expense.org_id, "expense");
+  if (accounts.error) {
+    console.error("Automatic expense journal was not posted:", accounts.error);
+  } else if (accounts.debitAccountId && accounts.creditAccountId) {
+    const journal = await postOperationalJournal(supabase, {
+      orgId: expense.org_id,
+      actorId: user.id,
+      sourceModule: "expenses",
+      sourceId: expenseId,
+      date: paidOn ?? new Date().toISOString().slice(0, 10),
+      locationId: expense.location_id,
+      reference: String(expense.expense_number),
+      description: `Paid expense #${expense.expense_number}`,
+      lines: [
+        { account_id: accounts.debitAccountId, description: "Expense payment", debit: Number(expense.amount), credit: 0 },
+        { account_id: accounts.creditAccountId, description: "Expense payable", debit: 0, credit: Number(expense.amount) },
+      ],
+    });
+    if (journal.error) console.error("Automatic expense journal was not posted:", journal.error);
+  }
+
   await logExpenseAction(expense.org_id, user.id, "expense.paid", expenseId, { expense_number: expense.expense_number });
   revalidatePath("/expenses");
+  revalidatePath("/banking");
   return { ok: true };
 }
 

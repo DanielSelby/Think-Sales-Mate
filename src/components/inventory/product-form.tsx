@@ -8,12 +8,16 @@ import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { uploadProductImage } from "@/app/(dashboard)/inventory/actions";
+import { findProductDuplicates } from "@/app/(dashboard)/inventory/duplicate-actions";
+import type { ProductDuplicateMatch } from "@/lib/inventory/duplicate-products";
+import { MobileScannerPairing } from "@/components/pos/mobile-scanner-pairing";
 
 export interface ProductFormValues {
   sku?: string;
   name?: string;
   description?: string | null;
   category?: string | null;
+  product_category_id?: string | null;
   brand?: string | null;
   supplier?: string | null;
   barcode?: string | null;
@@ -43,6 +47,12 @@ export interface ProductFormValues {
 export interface ProductFormLocation {
   id: string;
   name: string;
+}
+
+export interface ProductFormCategory {
+  id: string;
+  name: string;
+  status: "active" | "inactive";
 }
 
 const UNITS = ["pcs", "box", "kg", "g", "l", "ml", "m", "pack", "dozen"];
@@ -110,21 +120,33 @@ export function ProductForm({
   categories = [],
   brands = [],
   error,
-  submitLabel
+  submitLabel,
+  prefilledName,
+  mobileScannerEnabled = false,
 }: {
   action: (formData: FormData) => void;
   initialValues?: ProductFormValues;
   locations: ProductFormLocation[];
-  categories?: string[];
+  categories?: ProductFormCategory[];
   brands?: string[];
   error?: string;
   submitLabel: string;
+  prefilledName?: string;
+  mobileScannerEnabled?: boolean;
 }) {
   const isEdit = !!initialValues?.sku;
   const [skuPreview] = React.useState(() => initialValues?.sku ?? makeSkuPreview());
 
   const [locationId, setLocationId] = React.useState(initialValues?.location_id ?? "");
+  const [locationIds, setLocationIds] = React.useState<string[]>(
+    initialValues?.location_id ? [initialValues.location_id] : []
+  );
   const [productType, setProductType] = React.useState(initialValues?.product_type ?? "standard");
+  const [selectedCategoryId, setSelectedCategoryId] = React.useState(
+    initialValues?.product_category_id
+      ?? categories.find((category) => category.name === initialValues?.category)?.id
+      ?? ""
+  );
   const [isService, setIsService] = React.useState(initialValues?.product_type === "service");
 
   const [trackExpiry, setTrackExpiry] = React.useState(!!initialValues?.expiry_date);
@@ -139,7 +161,19 @@ export function ProductForm({
   const [uploading, setUploading] = React.useState(false);
   const [imageError, setImageError] = React.useState<string | null>(null);
   const [imageUrlInput, setImageUrlInput] = React.useState("");
+  const [productName, setProductName] = React.useState(initialValues?.name ?? prefilledName ?? "");
+  const [barcode, setBarcode] = React.useState(initialValues?.barcode ?? "");
+  const [duplicateMatches, setDuplicateMatches] = React.useState<ProductDuplicateMatch[]>([]);
+  const [duplicateChecking, setDuplicateChecking] = React.useState(false);
+  const [duplicateOverride, setDuplicateOverride] = React.useState(false);
+  const [showDuplicateModal, setShowDuplicateModal] = React.useState(false);
+  const formRef = React.useRef<HTMLFormElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  function handlePhoneBarcode(scannedBarcode: string) {
+    setBarcode(scannedBarcode);
+    return null;
+  }
 
   const [tags, setTags] = React.useState<string[]>(initialValues?.tags ?? []);
   const [tagInput, setTagInput] = React.useState("");
@@ -207,8 +241,31 @@ export function ProductForm({
     setTags((prev) => prev.filter((x) => x !== t));
   }
 
+  React.useEffect(() => {
+    if (isEdit || productName.trim().length < 3) return;
+    const timer = window.setTimeout(async () => {
+      setDuplicateChecking(true);
+      const result = await findProductDuplicates(productName);
+      setDuplicateMatches(result.matches);
+      setDuplicateChecking(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [isEdit, productName]);
+
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    if (!isEdit && duplicateMatches.some((match) => match.exact) && !duplicateOverride) {
+      event.preventDefault();
+      setShowDuplicateModal(true);
+    }
+  }
+
   return (
-    <form action={action} className="space-y-4">
+    <form ref={formRef} action={action} onSubmit={handleSubmit} className="space-y-4">
+      <input type="hidden" name="duplicate_override" value={duplicateOverride ? "true" : "false"} />
+      <input type="hidden" name="product_category_id" value={selectedCategoryId} />
+      {!isEdit && locationIds.map((selectedLocationId) => (
+        <input key={selectedLocationId} type="hidden" name="location_ids" value={selectedLocationId} />
+      ))}
       {error && <p className="rounded-md bg-alert-soft px-3 py-2 text-sm text-alert">{error}</p>}
       {imageError && <p className="rounded-md bg-alert-soft px-3 py-2 text-sm text-alert">{imageError}</p>}
 
@@ -219,12 +276,37 @@ export function ProductForm({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5 sm:col-span-2">
                 <FieldLabel htmlFor="name">Product Name *</FieldLabel>
-                <Input id="name" name="name" required defaultValue={initialValues?.name} placeholder="Enter product name" />
+                <Input id="name" name="name" required value={productName} onChange={(event) => {
+                  setProductName(event.target.value);
+                  setDuplicateOverride(false);
+                  if (isEdit || event.target.value.trim().length < 3) {
+                    setDuplicateMatches([]);
+                    setDuplicateChecking(false);
+                  }
+                }} placeholder="Enter product name" />
+                {!isEdit && (duplicateChecking || duplicateMatches.length > 0) && <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900 dark:bg-amber-950/30">
+                  <div className="flex items-center justify-between"><p className="text-xs font-bold text-amber-800 dark:text-amber-300">{duplicateChecking ? "Checking for similar products…" : "Possible matches found"}</p>{duplicateMatches.length > 0 && <span className="text-[10px] text-amber-700">{duplicateMatches.length} result{duplicateMatches.length === 1 ? "" : "s"}</span>}</div>
+                  <div className="mt-2 space-y-2">{duplicateMatches.slice(0, 3).map((match) => <div key={match.id} className="flex items-center justify-between gap-2 rounded-lg bg-white p-2 text-xs shadow-sm dark:bg-ink-900"><div className="min-w-0"><p className="truncate font-semibold text-ink-900 dark:text-white">{match.name}</p><p className="text-ledger-400">{match.sku} · {match.locations.join(", ") || "No location"}</p></div><span className={`shrink-0 rounded-full px-2 py-1 font-bold ${match.exact ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{match.score}%</span></div>)}</div>
+                </div>}
               </div>
               <div className="space-y-1.5">
                 <FieldLabel htmlFor="category">Category</FieldLabel>
-                <Input id="category" name="category" list="category-options" defaultValue={initialValues?.category ?? ""} placeholder="Select category" />
-                <datalist id="category-options">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+                <Select
+                  id="category"
+                  name="category"
+                  value={categories.find((category) => category.id === selectedCategoryId)?.name ?? ""}
+                  onChange={(event) => {
+                    const selected = categories.find((category) => category.name === event.target.value);
+                    setSelectedCategoryId(selected?.id ?? "");
+                  }}
+                >
+                  <option value="">Uncategorized</option>
+                  {categories.filter((category) => category.status === "active" || category.id === selectedCategoryId).map((category) => (
+                    <option key={category.id} value={category.name}>
+                      {category.name}{category.status === "inactive" ? " (Inactive — current product)" : ""}
+                    </option>
+                  ))}
+                </Select>
               </div>
 
               <div className="space-y-1.5">
@@ -238,8 +320,27 @@ export function ProductForm({
                 <p className="text-xs text-signal">{isEdit ? "SKU can't be changed after creation." : "SKU will be generated automatically"}</p>
               </div>
               <div className="space-y-1.5">
-                <FieldLabel htmlFor="barcode" optional>Barcode</FieldLabel>
-                <Input id="barcode" name="barcode" defaultValue={initialValues?.barcode ?? ""} placeholder="Enter barcode" />
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel htmlFor="barcode" optional>Barcode</FieldLabel>
+                  {!isEdit && (
+                    <MobileScannerPairing
+                      enabled={mobileScannerEnabled}
+                      sourceModule="inventory"
+                      locationId={locationId}
+                      locationName={locations.find((location) => location.id === locationId)?.name ?? "Default location"}
+                      disabled={!locationId}
+                      onBarcode={handlePhoneBarcode}
+                    />
+                  )}
+                </div>
+                <Input id="barcode" name="barcode" value={barcode} onChange={(event) => setBarcode(event.target.value)} placeholder="Enter barcode" />
+                {!isEdit && (
+                  <p className="text-xs text-ledger-500">
+                    {mobileScannerEnabled && !locationId
+                      ? "Select a default location before connecting the phone scanner."
+                      : "Connect the phone scanner and scan the barcode printed on the manufacturer's packaging to fill this field."}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -272,10 +373,52 @@ export function ProductForm({
               </div>
               <div className="space-y-1.5">
                 <FieldLabel htmlFor="location_id">Default Location *</FieldLabel>
-                <Select id="location_id" name="location_id" required value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+                <Select
+                  id="location_id"
+                  name="location_id"
+                  required
+                  value={locationId}
+                  onChange={(e) => {
+                    setLocationId(e.target.value);
+                    setLocationIds((current) => [e.target.value, ...current.filter((id) => id !== e.target.value)]);
+                  }}
+                >
                   <option value="" disabled>Select location</option>
                   {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
                 </Select>
+                {!isEdit && (
+                  <>
+                    <p className="mt-2 text-[11px] text-ledger-500 dark:text-ledger-400">
+                      Select additional branches where this product should be available.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {locations.map((loc) => {
+                        const selected = locationIds.includes(loc.id);
+                        const isDefault = locationId === loc.id;
+                        return (
+                          <button
+                            key={loc.id}
+                            type="button"
+                            onClick={() => {
+                              if (isDefault) return;
+                              setLocationIds((current) => selected
+                                ? current.filter((id) => id !== loc.id)
+                                : [...current, loc.id]);
+                            }}
+                            className={cn(
+                              "rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition",
+                              selected
+                                ? "border-blue-600 bg-blue-600 text-white"
+                                : "border-ledger-200 bg-white text-ledger-600 hover:border-blue-300 dark:border-ledger-700 dark:bg-ink-800 dark:text-ledger-300"
+                            )}
+                          >
+                            {selected ? "✓ " : ""}{loc.name}{isDefault ? " (default)" : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -451,8 +594,9 @@ export function ProductForm({
             </div>
             <div className={cn("space-y-4", !trackInventory && "opacity-50")}>
               <div className="space-y-1.5">
-                <FieldLabel htmlFor="stock_quantity">Initial Stock</FieldLabel>
+                <FieldLabel htmlFor="stock_quantity">{isEdit ? "Stock at Default Location" : "Initial Stock"}</FieldLabel>
                 <Input id="stock_quantity" name="stock_quantity" type="number" min="0" disabled={!trackInventory} defaultValue={initialValues?.stock_quantity ?? 0} placeholder="Enter initial stock" />
+                {isEdit && <p className="text-xs text-ledger-400">Enter the absolute quantity for this product&apos;s default location; other locations are not included.</p>}
               </div>
               <div className="space-y-1.5">
                 <FieldLabel htmlFor="low_stock_threshold">Reorder Level</FieldLabel>
@@ -473,8 +617,14 @@ export function ProductForm({
 
       <div className="flex flex-wrap justify-end gap-2 border-t border-ledger-100 pt-4 dark:border-ledger-700">
         <Button type="button" variant="outline" onClick={() => history.back()}>Cancel</Button>
-        <Button type="submit">{submitLabel}</Button>
+        <Button
+          type="submit"
+          className={isEdit ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-emerald-600 text-white hover:bg-emerald-700"}
+        >
+          {isEdit ? "Update Product" : submitLabel}
+        </Button>
       </div>
+      {showDuplicateModal && <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/40 p-4"><div className="w-full max-w-lg rounded-2xl border border-amber-200 bg-white p-5 shadow-xl dark:border-amber-900 dark:bg-ink-900"><div className="flex items-start gap-3"><div className="rounded-xl bg-amber-100 p-2 font-bold text-amber-700">!</div><div><h2 className="font-display text-lg font-bold text-ink-900 dark:text-white">Duplicate Product Detected</h2><p className="mt-1 text-sm text-ledger-500">An existing product has the same normalized name. Review it before creating another record.</p></div></div><div className="mt-4 space-y-2">{duplicateMatches.filter((match) => match.exact).slice(0, 2).map((match) => <div key={match.id} className="rounded-xl border border-ledger-100 p-3 dark:border-ledger-700"><p className="font-semibold">{match.name}</p><p className="text-xs text-ledger-500">{match.sku} · {match.brand ?? "No brand"} · {match.category ?? "No category"} · {match.stockQuantity} in stock</p><p className="mt-1 text-xs text-ledger-400">{match.locations.join(", ") || "No locations assigned"}</p></div>)}</div><div className="mt-5 flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setShowDuplicateModal(false)} className="rounded-xl border border-ledger-200 px-4 py-2 text-sm">Cancel</button><button type="button" onClick={() => { setDuplicateOverride(true); setShowDuplicateModal(false); window.setTimeout(() => formRef.current?.requestSubmit(), 0); }} className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white">Continue Anyway</button></div></div></div>}
     </form>
   );
 }

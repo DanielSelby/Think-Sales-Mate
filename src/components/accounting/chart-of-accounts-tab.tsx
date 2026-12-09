@@ -17,18 +17,21 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
+import { formatCurrencyAmount } from "@/lib/currency";
 import type { AccountingAccount, AccountType } from "@/types/accounting";
+import { mergeAccountingAccounts, saveAccountingAccount, setAccountingAccountStatus } from "@/app/(dashboard)/accounting/actions";
+import { useRouter } from "next/navigation";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 
-export function ChartOfAccountsTab() {
+export function ChartOfAccountsTab({ initialAccounts = [], initialBranches = [] }: { initialAccounts?: AccountingAccount[]; initialBranches?: { id: string; name: string }[] }) {
   const {
-    accounts,
     currentCurrency,
+    currencyConfig,
     currentBranch,
-    addAccount,
-    updateAccount,
-    toggleAccountStatus,
-    mergeAccounts,
   } = useAccountingStore();
+  const accounts = initialAccounts;
+  const router = useRouter();
+  const money = (value: number) => formatCurrencyAmount(value, currencyConfig);
 
   const [selectedType, setSelectedType] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -39,6 +42,8 @@ export function ChartOfAccountsTab() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<AccountingAccount | null>(null);
+  const [accountFeedback, setAccountFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  const [isSavingAccount, setIsSavingAccount] = useState(false);
 
   // Form State for Add / Edit
   const [formData, setFormData] = useState<{
@@ -48,6 +53,7 @@ export function ChartOfAccountsTab() {
     subType: string;
     parentId: string;
     branch: string;
+    branchId: string;
     openingBalance: number;
     description: string;
   }>({
@@ -57,6 +63,7 @@ export function ChartOfAccountsTab() {
     subType: "Current Assets",
     parentId: "",
     branch: "Main Branch",
+    branchId: "",
     openingBalance: 0,
     description: "",
   });
@@ -64,6 +71,30 @@ export function ChartOfAccountsTab() {
   // Merge modal state
   const [mergeSourceId, setMergeSourceId] = useState("");
   const [mergeTargetId, setMergeTargetId] = useState("");
+
+  const handleAccountTypeChange = (type: AccountType) => {
+    const defaultSubType: Record<AccountType, string> = {
+      asset: "Current Assets",
+      liability: "Current Liabilities",
+      equity: "Equity",
+      revenue: "Operating Revenue",
+      cogs: "Cost of Goods Sold",
+      expense: "Operating Expenses",
+    };
+    setFormData((current) => ({ ...current, type, subType: defaultSubType[type] }));
+  };
+
+  const configurePayrollPayable = () => {
+    setFormData((current) => ({
+      ...current,
+      type: "liability",
+      name: "Payroll Payable",
+      subType: "Payroll Payable",
+      branch: "All Locations",
+      branchId: "",
+      description: "Liability for accrued salaries and wages awaiting payment.",
+    }));
+  };
 
   const filteredAccounts = accounts.filter((acc) => {
     const matchesType = selectedType === "all" || acc.type === selectedType;
@@ -83,6 +114,7 @@ export function ChartOfAccountsTab() {
       subType: "Current Assets",
       parentId: "",
       branch: currentBranch || "Main Branch",
+      branchId: initialBranches.find((branch) => branch.name === (currentBranch || "Main Branch"))?.id ?? "",
       openingBalance: 0,
       description: "",
     });
@@ -98,56 +130,88 @@ export function ChartOfAccountsTab() {
       subType: acc.subType || "",
       parentId: acc.parentId || "",
       branch: acc.branch,
+      branchId: initialBranches.find((branch) => branch.name === acc.branch)?.id ?? "",
       openingBalance: 0,
       description: acc.description || "",
     });
     setIsEditModalOpen(true);
   };
 
-  const handleSaveAdd = (e: React.FormEvent) => {
+  const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.code || !formData.name) return;
 
-    addAccount({
-      code: formData.code,
-      name: formData.name,
-      type: formData.type,
-      subType: formData.subType,
-      parentId: formData.parentId || null,
-      branch: formData.branch,
-      currency: currentCurrency,
-      status: "active",
-      description: formData.description,
-      openingBalance: Number(formData.openingBalance) || 0,
-    });
-
-    setIsAddModalOpen(false);
+    setIsSavingAccount(true);
+    try {
+      const result = await saveAccountingAccount({
+        code: formData.code,
+        name: formData.name,
+        type: formData.type,
+        subType: formData.subType,
+        parentId: formData.parentId || null,
+        locationId: formData.branchId || null,
+        currency: useAccountingStore.getState().currentCurrencyCode,
+        description: formData.description,
+      });
+      if (!result.ok) {
+        setAccountFeedback({ kind: "error", message: result.error ?? "The account could not be created." });
+        return;
+      }
+      setIsAddModalOpen(false);
+      setAccountFeedback({ kind: "success", message: "Account created successfully." });
+      router.refresh();
+    } catch (error) {
+      setAccountFeedback({
+        kind: "error",
+        message: error instanceof Error ? error.message : "The account could not be created.",
+      });
+    } finally {
+      setIsSavingAccount(false);
+    }
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAccount) return;
 
-    updateAccount(selectedAccount.id, {
-      code: formData.code,
-      name: formData.name,
-      type: formData.type,
-      subType: formData.subType,
-      parentId: formData.parentId || null,
-      branch: formData.branch,
-      description: formData.description,
-    });
-
-    setIsEditModalOpen(false);
+    setIsSavingAccount(true);
+    try {
+      const result = await saveAccountingAccount({
+        id: selectedAccount.id,
+        code: formData.code,
+        name: formData.name,
+        type: formData.type,
+        subType: formData.subType,
+        parentId: formData.parentId || null,
+        locationId: formData.branchId || null,
+        currency: useAccountingStore.getState().currentCurrencyCode,
+        description: formData.description,
+      });
+      if (!result.ok) {
+        setAccountFeedback({ kind: "error", message: result.error ?? "The account could not be updated." });
+        return;
+      }
+      setIsEditModalOpen(false);
+      setAccountFeedback({ kind: "success", message: "Account updated successfully." });
+      router.refresh();
+    } catch (error) {
+      setAccountFeedback({
+        kind: "error",
+        message: error instanceof Error ? error.message : "The account could not be updated.",
+      });
+    } finally {
+      setIsSavingAccount(false);
+    }
   };
 
-  const handlePerformMerge = () => {
+  const handlePerformMerge = async () => {
     if (!mergeSourceId || !mergeTargetId || mergeSourceId === mergeTargetId) return;
-    const success = mergeAccounts(mergeSourceId, mergeTargetId);
-    if (success) {
+    const result = await mergeAccountingAccounts(mergeSourceId, mergeTargetId);
+    if (result.ok) {
       setIsMergeModalOpen(false);
       setMergeSourceId("");
       setMergeTargetId("");
+      router.refresh();
     }
   };
 
@@ -171,7 +235,7 @@ export function ChartOfAccountsTab() {
   const handleExportCSV = () => {
     const headers = ["Account Code,Account Name,Account Type,Sub Type,Branch,Balance,Currency,Status"];
     const rows = filteredAccounts.map(
-      (a) => `"${a.code}","${a.name}","${a.type}","${a.subType || ""}","${a.branch}",${a.balance},"${currentCurrency}","${a.status}"`
+      (a) => `"${a.code}","${a.name}","${a.type}","${a.subType || ""}","${a.branch}",${a.balance},"${currencyConfig.code || currentCurrency}","${a.status}"`
     );
     const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
     const encodedUri = encodeURI(csvContent);
@@ -199,6 +263,7 @@ export function ChartOfAccountsTab() {
 
   return (
     <div className="space-y-5">
+      {accountFeedback && <TransactionFeedback kind={accountFeedback.kind} message={accountFeedback.message} onClose={() => setAccountFeedback(null)} />}
       {/* ── Header Controls & Actions ── */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
@@ -337,9 +402,7 @@ export function ChartOfAccountsTab() {
                       </td>
                       <td className="px-4 py-3 text-slate-500">{acc.branch}</td>
                       <td className={`px-4 py-3 text-right font-display font-semibold ${acc.balance < 0 ? "text-rose-600" : "text-slate-900 dark:text-white"}`}>
-                        {acc.balance < 0
-                          ? `(${Math.abs(acc.balance).toLocaleString("en-US", { minimumFractionDigits: 2 })})`
-                          : acc.balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        {formatCurrencyAmount(acc.balance, currencyConfig)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span
@@ -363,7 +426,10 @@ export function ChartOfAccountsTab() {
                           </button>
                           <button
                             title={acc.status === "active" ? "Deactivate Account" : "Activate Account"}
-                            onClick={() => toggleAccountStatus(acc.id)}
+                            onClick={async () => {
+                              const result = await setAccountingAccountStatus(acc.id, acc.status !== "active");
+                              if (!result.ok) console.error(result.error);
+                            }}
                             className={`rounded-lg p-1 ${
                               acc.status === "active"
                                 ? "text-slate-400 hover:bg-rose-50 hover:text-rose-600"
@@ -386,9 +452,9 @@ export function ChartOfAccountsTab() {
       {/* ── Add Account Modal ── */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl dark:border-slate-300">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">Add Account</h3>
+              <h3 className="font-display text-base font-bold text-slate-900">Add Account</h3>
               <button onClick={() => setIsAddModalOpen(false)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
                 <X className="h-4 w-4" />
               </button>
@@ -397,22 +463,22 @@ export function ChartOfAccountsTab() {
             <form onSubmit={handleSaveAdd} className="mt-4 space-y-3.5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Account Code *</label>
+                  <label className="font-medium text-slate-700">Account Code *</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. 1030"
                     value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Account Type *</label>
+                  <label className="font-medium text-slate-700">Account Type *</label>
                   <select
                     value={formData.type}
-                    onChange={(e) => setFormData({ ...formData, type: e.target.value as AccountType })}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    onChange={(e) => handleAccountTypeChange(e.target.value as AccountType)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                   >
                     <option value="asset">Asset (1000s)</option>
                     <option value="liability">Liability (2000s)</option>
@@ -425,62 +491,72 @@ export function ChartOfAccountsTab() {
               </div>
 
               <div>
-                <label className="font-medium text-slate-700 dark:text-slate-300">Account Name *</label>
+                <label className="font-medium text-slate-700">Account Name *</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Petty Cash - Kumasi"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                 />
+              </div>
+
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
+                <p className="font-semibold">Setting up payroll?</p>
+                <p className="mt-1 leading-relaxed">Create an active liability account named “Payroll Payable.” Use an unused liability code (typically in the 2000 range) and keep it under All Locations.</p>
+                <button type="button" onClick={configurePayrollPayable} className="mt-2 font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100">
+                  Fill payroll payable details
+                </button>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Sub-Group</label>
+                  <label className="font-medium text-slate-700">Sub-Group</label>
                   <input
                     type="text"
                     placeholder="e.g. Cash & Bank"
                     value={formData.subType}
                     onChange={(e) => setFormData({ ...formData, subType: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                   />
                 </div>
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Branch</label>
+                  <label className="font-medium text-slate-700">Branch</label>
                   <select
-                    value={formData.branch}
-                    onChange={(e) => setFormData({ ...formData, branch: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    value={formData.branchId}
+                    onChange={(e) => {
+                      const branch = initialBranches.find((option) => option.id === e.target.value);
+                      setFormData({ ...formData, branchId: e.target.value, branch: branch?.name ?? "" });
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                   >
-                    <option value="Main Branch">Main Branch</option>
-                    <option value="Kumasi Branch">Kumasi Branch</option>
-                    <option value="Takoradi Branch">Takoradi Branch</option>
+                    <option value="">All Locations</option>
+                    {initialBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="font-medium text-slate-700 dark:text-slate-300">Opening Balance ({currentCurrency})</label>
+                <label className="font-medium text-slate-700">Opening Balance ({currentCurrency})</label>
                 <input
                   type="number"
                   step="0.01"
                   placeholder="0.00"
                   value={formData.openingBalance || ""}
                   onChange={(e) => setFormData({ ...formData, openingBalance: parseFloat(e.target.value) || 0 })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                 />
               </div>
 
               <div>
-                <label className="font-medium text-slate-700 dark:text-slate-300">Description / Memo</label>
+                <label className="font-medium text-slate-700">Description / Memo</label>
                 <textarea
                   rows={2}
                   placeholder="Optional description..."
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                 />
               </div>
 
@@ -494,9 +570,10 @@ export function ChartOfAccountsTab() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm"
+                  disabled={isSavingAccount}
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Create Account
+                  {isSavingAccount ? "Creating..." : "Create Account"}
                 </button>
               </div>
             </form>
@@ -533,7 +610,7 @@ export function ChartOfAccountsTab() {
                   <label className="font-medium text-slate-700 dark:text-slate-300">Account Type *</label>
                   <select
                     value={formData.type}
-                    onChange={(e) => setFormData({ ...formData, type: e.target.value as AccountType })}
+                    onChange={(e) => handleAccountTypeChange(e.target.value as AccountType)}
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
                   >
                     <option value="asset">Asset</option>
@@ -570,13 +647,15 @@ export function ChartOfAccountsTab() {
                 <div>
                   <label className="font-medium text-slate-700 dark:text-slate-300">Branch</label>
                   <select
-                    value={formData.branch}
-                    onChange={(e) => setFormData({ ...formData, branch: e.target.value })}
+                    value={formData.branchId}
+                    onChange={(e) => {
+                      const branch = initialBranches.find((option) => option.id === e.target.value);
+                      setFormData({ ...formData, branchId: e.target.value, branch: branch?.name ?? "" });
+                    }}
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
                   >
-                    <option value="Main Branch">Main Branch</option>
-                    <option value="Kumasi Branch">Kumasi Branch</option>
-                    <option value="Takoradi Branch">Takoradi Branch</option>
+                    <option value="">All Locations</option>
+                    {initialBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                   </select>
                 </div>
               </div>
@@ -601,9 +680,10 @@ export function ChartOfAccountsTab() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm"
+                  disabled={isSavingAccount}
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Save Changes
+                  {isSavingAccount ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>
@@ -640,7 +720,7 @@ export function ChartOfAccountsTab() {
                   <option value="">Select source account...</option>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.code} - {a.name} ({currentCurrency} {a.balance.toLocaleString()})
+                      {a.code} - {a.name} ({money(a.balance)})
                     </option>
                   ))}
                 </select>
@@ -658,7 +738,7 @@ export function ChartOfAccountsTab() {
                     .filter((a) => a.id !== mergeSourceId)
                     .map((a) => (
                       <option key={a.id} value={a.id}>
-                        {a.code} - {a.name} ({currentCurrency} {a.balance.toLocaleString()})
+                        {a.code} - {a.name} ({money(a.balance)})
                       </option>
                     ))}
                 </select>

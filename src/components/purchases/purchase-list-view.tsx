@@ -9,6 +9,7 @@ import {
   AlertTriangle, Wallet, Banknote, X, RefreshCw,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { KpiSummaryCard } from "@/components/charts/kpi-summary-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -17,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { formatCurrency, formatDateTime, PAYMENT_STATUS_LABEL, type PaymentStatus } from "@/lib/sales/format";
 import { PURCHASE_STATUS_LABEL, PURCHASE_STATUS_TONE, formatPurchaseNumber } from "@/lib/purchases/format";
 import { PurchaseRowMenu } from "@/components/purchases/purchase-row-menu";
-import { KpiFlipCard } from "@/components/charts/kpi-flip-card";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 import type { PurchaseStatus } from "@/types/database";
 import { useAppStore, THEMES } from "@/store/useAppStore";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
@@ -102,12 +103,12 @@ const DONUT_COLORS: Record<PurchaseStatus, string> = {
   cancelled: "#b8402f",
 };
 
-const ROWS_PER_PAGE_OPTIONS = [10, 25, 50];
+const ROWS_PER_PAGE_OPTIONS = [10, 50, 100, 500];
 
 export function PurchaseListView({
   purchases, kpis, currency, suppliers, locations, initialLocation = "all", overview, topSuppliers, categories, recentActivity,
 }: PurchaseListViewProps) {
-  const { activeTheme } = useAppStore();
+  const { activeTheme, darkMode } = useAppStore();
   const setBranch = useAccountingStore((state) => state.setBranch);
   const theme = THEMES[activeTheme];
   const searchParams = useSearchParams();
@@ -116,19 +117,16 @@ export function PurchaseListView({
   const [supplier, setSupplier] = React.useState(() => searchParams.get("supplier") ?? "all");
   const [location, setLocation] = React.useState(initialLocation);
   const [paymentStatus, setPaymentStatus] = React.useState<"all" | PaymentStatus>("all");
+  const [showMoreFilters, setShowMoreFilters] = React.useState(false);
+  const [dateFrom, setDateFrom] = React.useState("");
+  const [dateTo, setDateTo] = React.useState("");
   const [selected, setSelected] = React.useState<string[]>([]);
   const [page, setPage] = React.useState(1);
   const [rowsPerPage, setRowsPerPage] = React.useState(10);
   const [notice, setNotice] = React.useState<{ message: string; tone: "success" | "error" } | null>(null);
 
-  React.useEffect(() => {
-    setLocation(initialLocation);
-    setPage(1);
-  }, [initialLocation]);
-
   function showNotice(message: string, tone: "success" | "error" = "success") {
     setNotice({ message, tone });
-    setTimeout(() => setNotice(null), 4000);
   }
 
   const counts = React.useMemo(() => {
@@ -146,6 +144,8 @@ export function PurchaseListView({
       if (supplier !== "all" && p.supplierName !== supplier) return false;
       if (location !== "all" && p.locationName !== location) return false;
       if (paymentStatus !== "all" && p.paymentStatus !== paymentStatus) return false;
+      if (dateFrom && p.date < dateFrom) return false;
+      if (dateTo && p.date > dateTo) return false;
       if (q) {
         const poNumber = formatPurchaseNumber(p.purchaseNumber).toLowerCase();
         const invoiceNumber = (p.invoiceNumber ?? "").toLowerCase();
@@ -158,7 +158,7 @@ export function PurchaseListView({
       }
       return true;
     });
-  }, [purchases, activeTab, supplier, location, paymentStatus, query]);
+  }, [purchases, activeTab, supplier, location, paymentStatus, query, dateFrom, dateTo]);
 
   const filteredKpis = React.useMemo(() => {
     const totalPurchases = filtered.length;
@@ -172,10 +172,36 @@ export function PurchaseListView({
     return { totalPurchases, totalValue, pendingOrders, receivedOrders, overdueDeliveries, outstandingPayments };
   }, [filtered]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
+  const totalPages = rowsPerPage === 0 ? 1 : Math.max(1, Math.ceil(filtered.length / rowsPerPage));
   const clampedPage = Math.min(page, totalPages);
-  const pageRows = filtered.slice((clampedPage - 1) * rowsPerPage, clampedPage * rowsPerPage);
+  const pageRows = rowsPerPage === 0
+    ? filtered
+    : filtered.slice((clampedPage - 1) * rowsPerPage, clampedPage * rowsPerPage);
   const allChecked = pageRows.length > 0 && pageRows.every((r) => selected.includes(r.id));
+
+  function exportCsv() {
+    const header = ["PO Number", "Invoice", "Date", "Supplier", "Location", "Products", "Total", "Payment", "Status", "Created By"];
+    const csv = [header, ...filtered.map((p) => [
+      formatPurchaseNumber(p.purchaseNumber), p.invoiceNumber ?? "", p.date, p.supplierName, p.locationName,
+      p.primaryProductName ?? "", p.total.toFixed(2), PAYMENT_STATUS_LABEL[p.paymentStatus],
+      PURCHASE_STATUS_LABEL[p.status], p.createdByName,
+    ])].map((row) => row.map((value) => `"${String(value).replace(/"/g, "\"\"")}"`).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "purchases.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function printList() {
+    const win = window.open("", "_blank");
+    if (!win) return;
+    win.document.write(`<html><head><title>Purchases</title><style>body{font-family:Arial,sans-serif;padding:24px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:7px;text-align:left;font-size:12px}h1{font-size:20px}.number{text-align:right}</style></head><body><h1>All Purchases</h1><table><thead><tr><th>PO Number</th><th>Date</th><th>Supplier</th><th>Location</th><th>Products</th><th class="number">Total</th><th>Status</th></tr></thead><tbody>${filtered.map((p) => `<tr><td>${formatPurchaseNumber(p.purchaseNumber)}</td><td>${p.date}</td><td>${p.supplierName}</td><td>${p.locationName}</td><td>${p.primaryProductName ?? "—"}${p.itemCount > 1 ? ` +${p.itemCount - 1} more` : ""}</td><td class="number">${formatCurrency(p.total, currency)}</td><td>${PURCHASE_STATUS_LABEL[p.status]}</td></tr>`).join("")}</tbody></table></body></html>`);
+    win.document.close();
+    win.focus();
+    win.print();
+  }
 
   function toggleAll() {
     if (allChecked) setSelected((prev) => prev.filter((id) => !pageRows.some((r) => r.id === id)));
@@ -195,7 +221,7 @@ export function PurchaseListView({
   const maxCategoryTotal = Math.max(1, ...categories.map((c) => c.total));
 
   return (
-    <div className="space-y-4 text-xs">
+    <div className="procurement-page purchase-history-page space-y-4 text-xs">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -204,11 +230,17 @@ export function PurchaseListView({
             {purchases.length} purchase orders across all suppliers
           </p>
         </div>
+        {showMoreFilters && (
+        <div className="purchase-filter-fields mt-3 flex flex-wrap items-end gap-3 border-t border-ledger-100 pt-3 dark:border-ledger-700">
+            <div><label className="mb-1 block text-xs font-medium text-ledger-500">Purchase date from</label><Input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} /></div>
+            <div><label className="mb-1 block text-xs font-medium text-ledger-500">Purchase date to</label><Input type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} /></div>
+          </div>
+        )}
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="md">
+          <Button variant="outline" size="md" onClick={exportCsv}>
             <Download className="h-4 w-4" /> Export
           </Button>
-          <Button variant="outline" size="md" onClick={() => window.print()}>
+          <Button variant="outline" size="md" onClick={printList}>
             <Printer className="h-4 w-4" /> Print
           </Button>
           <Link
@@ -223,19 +255,7 @@ export function PurchaseListView({
         </div>
       </div>
 
-      {notice && (
-        <div
-          className={cn(
-            "flex items-center justify-between gap-2 rounded-md border px-4 py-2.5 text-sm",
-            notice.tone === "success"
-              ? "border-signal/30 bg-signal-soft text-ink-900 dark:bg-signal/10 dark:text-white"
-              : "border-alert/30 bg-alert-soft text-alert"
-          )}
-        >
-          {notice.message}
-          <button onClick={() => setNotice(null)}><X className="h-3.5 w-3.5" /></button>
-        </div>
-      )}
+      {notice && <TransactionFeedback kind={notice.tone} message={notice.message} onClose={() => setNotice(null)} />}
 
       {/* ------------------------------------------------------------- */}
       {/* Main column — KPIs, filters, table now run full width         */}
@@ -243,25 +263,31 @@ export function PurchaseListView({
       <div className="space-y-5">
         {/* KPI cards */}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
-          <KpiFlipCard color="blue" label="Total Purchases" value={`${filteredKpis.totalPurchases}`} icon={<ShoppingBag className="h-full w-full" />} detail="Number of purchase orders matching the current filters." />
-          <KpiFlipCard color="green" label="Total Value" value={formatCurrency(filteredKpis.totalValue, currency)} icon={<Banknote className="h-full w-full" />} detail="Combined total across every purchase order matching the current filters." featured />
-          <KpiFlipCard color="amber" label="Pending Orders" value={`${filteredKpis.pendingOrders}`} icon={<Clock3 className="h-full w-full" />} detail="Orders still in Draft, Ordered, or Partially Received status." />
-          <KpiFlipCard color="green" label="Received Orders" value={`${filteredKpis.receivedOrders}`} icon={<PackageCheck className="h-full w-full" />} detail="Orders fully marked as Received." />
-          <KpiFlipCard color="red" label="Overdue Deliveries" value={`${filteredKpis.overdueDeliveries}`} icon={<AlertTriangle className="h-full w-full" />} detail="Orders past their expected delivery date that haven't been received or cancelled." />
-          <KpiFlipCard color="purple" label="Outstanding Payments" value={formatCurrency(filteredKpis.outstandingPayments, currency)} icon={<Wallet className="h-full w-full" />} detail="Total still owed across these purchase orders." />
+          <KpiSummaryCard icon={<ShoppingBag className="h-5 w-5" />} iconClass="bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400" label="Total Purchases" value={`${filteredKpis.totalPurchases}`} detail="Number of purchase orders matching the current filters." />
+          <KpiSummaryCard icon={<Banknote className="h-5 w-5" />} iconClass="bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400" label="Total Value" value={formatCurrency(filteredKpis.totalValue, currency)} detail="Combined total across every purchase order matching the current filters." />
+          <KpiSummaryCard icon={<Clock3 className="h-5 w-5" />} iconClass="bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400" label="Pending Orders" value={`${filteredKpis.pendingOrders}`} detail="Orders still in Draft, Ordered, or Partially Received status." />
+          <KpiSummaryCard icon={<PackageCheck className="h-5 w-5" />} iconClass="bg-teal-50 text-teal-600 dark:bg-teal-950/40 dark:text-teal-400" label="Received Orders" value={`${filteredKpis.receivedOrders}`} detail="Orders fully marked as Received." />
+          <KpiSummaryCard icon={<AlertTriangle className="h-5 w-5" />} iconClass="bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400" label="Overdue Deliveries" value={`${filteredKpis.overdueDeliveries}`} detail="Orders past their expected delivery date that haven't been received or cancelled." />
+          <KpiSummaryCard icon={<Wallet className="h-5 w-5" />} iconClass="bg-violet-50 text-violet-600 dark:bg-violet-950/40 dark:text-violet-400" label="Outstanding Payments" value={formatCurrency(filteredKpis.outstandingPayments, currency)} detail="Total still owed across these purchase orders." />
         </div>
 
         {/* Filters */}
-        <Card accent="neutral">
+        <Card accent="neutral" className="purchase-filter-panel">
           <CardContent className="pt-5">
-            <div className="flex flex-wrap items-end gap-3">
+            <div className="purchase-filter-fields flex flex-wrap items-end gap-3">
               <div className="relative min-w-[240px] flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ledger-400" />
                 <Input
                   value={query}
                   onChange={(e) => { setQuery(e.target.value); setPage(1); }}
                   placeholder="Search by PO No., supplier, product, or invoice..."
-                  className="pl-9"
+                  className="purchase-search-input pl-9"
+                  style={{
+                    backgroundColor: darkMode ? "#000000" : "#ffffff",
+                    borderColor: darkMode ? "#475569" : "#d1d5db",
+                    borderWidth: 1,
+                    boxShadow: darkMode ? "inset 0 0 0 1px rgba(148, 163, 184, 0.08)" : "inset 0 0 0 1px rgba(15, 23, 42, 0.04)",
+                  }}
                 />
               </div>
               <div className="w-44">
@@ -287,13 +313,13 @@ export function PurchaseListView({
                   <option value="pending">Pending</option>
                 </Select>
               </div>
-              <Button variant="outline" size="md">
+              <Button variant="outline" size="md" onClick={() => setShowMoreFilters((value) => !value)}>
                 <Filter className="h-4 w-4" /> More Filters
               </Button>
               <Button
                 variant="ghost"
                 size="md"
-                onClick={() => { setQuery(""); setSupplier("all"); setLocation("all"); setPaymentStatus("all"); setActiveTab("all"); setPage(1); }}
+                onClick={() => { setQuery(""); setSupplier("all"); setLocation("all"); setPaymentStatus("all"); setDateFrom(""); setDateTo(""); setActiveTab("all"); setPage(1); }}
               >
                 <RefreshCw className="h-4 w-4" /> Clear
               </Button>
@@ -328,34 +354,35 @@ export function PurchaseListView({
               Rows per page
               <Select value={rowsPerPage} onChange={(e) => { setRowsPerPage(Number(e.target.value)); setPage(1); }} className="h-8 w-20">
                 {ROWS_PER_PAGE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+                <option value={0}>All</option>
               </Select>
             </div>
           </div>
         </div>
 
         {/* Table */}
-        <Card accent="neutral" className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-white dark:bg-ink-900">
-                <tr className="border-b border-ledger-100 text-ledger-400 dark:border-ledger-700">
+        <div className="flex h-[65vh] max-h-[760px] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-ledger-100 bg-white shadow-card dark:border-ledger-700 dark:bg-ink-900">
+          <div className="min-h-0 flex-1 overflow-auto">
+            <table className="purchase-history-table w-full text-left text-xs">
+              <thead className="purchase-history-table-head border-b border-ledger-100 bg-ledger-50/70 text-[11px] font-semibold text-ledger-500 dark:border-ledger-700 dark:bg-white/[0.02]">
+                <tr>
                   <th className="w-10 px-4 py-3">
                     <input type="checkbox" checked={allChecked} onChange={toggleAll} className="h-4 w-4 rounded border-ledger-300 accent-signal" />
                   </th>
-                  <th className="px-3 py-3 font-semibold">PO Number</th>
-                  <th className="px-3 py-3 font-semibold">Invoice No.</th>
-                  <th className="px-3 py-3 font-semibold">Date</th>
-                  <th className="px-3 py-3 font-semibold">Supplier</th>
-                  <th className="px-3 py-3 font-semibold">Location</th>
-                  <th className="px-3 py-3 font-semibold">Products</th>
-                  <th className="px-3 py-3 text-right font-semibold">Total Amount</th>
-                  <th className="px-3 py-3 font-semibold">Payment</th>
-                  <th className="px-3 py-3 font-semibold">Status</th>
-                  <th className="px-3 py-3 font-semibold">Created By</th>
-                  <th className="px-3 py-3 pr-4 text-right font-semibold">Actions</th>
+                  <th className="px-4 py-3 min-w-[140px]">PO NUMBER</th>
+                  <th className="px-4 py-3 min-w-[120px]">INVOICE NO.</th>
+                  <th className="px-4 py-3 min-w-[130px]">DATE &amp; TIME</th>
+                  <th className="px-4 py-3 min-w-[150px]">SUPPLIER</th>
+                  <th className="px-4 py-3 min-w-[130px]">LOCATION</th>
+                  <th className="px-4 py-3 min-w-[150px]">PRODUCTS</th>
+                  <th className="px-4 py-3 text-right min-w-[130px]">TOTAL AMOUNT</th>
+                  <th className="px-4 py-3 min-w-[120px]">PAYMENT</th>
+                  <th className="px-4 py-3 min-w-[120px]">STATUS</th>
+                  <th className="px-4 py-3 min-w-[130px]">CREATED BY</th>
+                  <th className="px-4 py-3 text-center w-16">ACTIONS</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ledger-100 dark:divide-ledger-700">
+              <tbody className="divide-y divide-ledger-100 dark:divide-ledger-700/50">
                 {pageRows.length === 0 && (
                   <tr>
                     <td colSpan={12} className="px-4 py-12 text-center text-ledger-400">
@@ -375,39 +402,39 @@ export function PurchaseListView({
                     && new Date(p.expectedDeliveryDate) < new Date()
                     && p.status !== "received" && p.status !== "cancelled";
                   return (
-                    <tr key={p.id} className="hover:bg-ledger-50/60 dark:hover:bg-white/[0.03]">
-                      <td className="px-4 py-3">
+                    <tr key={p.id} className="transition-colors hover:bg-ledger-50/40 dark:hover:bg-white/[0.02]">
+                      <td className="px-4 py-3.5">
                         <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggleRow(p.id)} className="h-4 w-4 rounded border-ledger-300 accent-signal" />
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-4 py-3.5">
                         <Link href={`/purchases/${p.id}`} className="font-mono text-[13px] font-medium text-signal hover:underline">
                           {formatPurchaseNumber(p.purchaseNumber)}
                         </Link>
                         {overdue && <Badge tone="alert" className="ml-2">Overdue</Badge>}
                       </td>
-                      <td className="px-3 py-3 font-mono text-xs text-ledger-500">{p.invoiceNumber ?? "—"}</td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">
+                      <td className="px-4 py-3.5 font-mono text-xs text-ledger-500">{p.invoiceNumber ?? "—"}</td>
+                      <td className="px-4 py-3.5 text-ledger-600 dark:text-ledger-300">
                         {date}<div className="text-xs text-ledger-400">{time}</div>
                       </td>
-                      <td className="px-3 py-3 text-ink-900 dark:text-white">{p.supplierName}</td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{p.locationName}</td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">
+                      <td className="px-4 py-3.5 text-ink-900 dark:text-white">{p.supplierName}</td>
+                      <td className="px-4 py-3.5 text-ledger-600 dark:text-ledger-300">{p.locationName}</td>
+                      <td className="px-4 py-3.5 text-ledger-600 dark:text-ledger-300">
                         {p.primaryProductName ?? "—"}
                         {p.itemCount > 1 && <span className="text-ledger-400"> +{p.itemCount - 1} more</span>}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono font-medium text-ink-900 dark:text-white">
+                      <td className="px-4 py-3.5 text-right font-mono font-medium text-ink-900 dark:text-white">
                         {formatCurrency(p.total, currency)}
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-4 py-3.5">
                         <Badge tone={p.paymentStatus === "paid" ? "signal" : p.paymentStatus === "partially_paid" ? "amber" : "alert"}>
                           {PAYMENT_STATUS_LABEL[p.paymentStatus]}
                         </Badge>
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-4 py-3.5">
                         <Badge tone={PURCHASE_STATUS_TONE[p.status]}>{PURCHASE_STATUS_LABEL[p.status]}</Badge>
                       </td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{p.createdByName}</td>
-                      <td className="px-3 py-3 pr-4">
+                      <td className="px-4 py-3.5 text-ledger-600 dark:text-ledger-300">{p.createdByName}</td>
+                      <td className="px-4 py-3.5">
                         <PurchaseRowMenu
                           purchaseId={p.id}
                           purchaseNumber={p.purchaseNumber}
@@ -429,17 +456,15 @@ export function PurchaseListView({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ledger-100 px-4 py-3 dark:border-ledger-700">
             <p className="text-sm text-ledger-500">
               Showing {pageRows.length === 0 ? 0 : (clampedPage - 1) * rowsPerPage + 1}–
-              {(clampedPage - 1) * rowsPerPage + pageRows.length} of {filtered.length} purchases
+              {rowsPerPage === 0 ? filtered.length : (clampedPage - 1) * rowsPerPage + pageRows.length} of {filtered.length} purchases
             </p>
             <div className="flex items-center gap-1">
-              <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={clampedPage === 1} className="rounded-md border border-ledger-200 p-2 text-ledger-500 hover:bg-ledger-50 disabled:opacity-40 dark:border-ledger-700">‹</button>
-              <span className="px-2 text-sm text-ledger-600 dark:text-ledger-300">Page {clampedPage} of {totalPages}</span>
-              <button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={clampedPage === totalPages} className="rounded-md border border-ledger-200 p-2 text-ledger-500 hover:bg-ledger-50 disabled:opacity-40 dark:border-ledger-700">›</button>
+              {rowsPerPage !== 0 && <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={clampedPage === 1} className="rounded-md border border-ledger-200 p-2 text-ledger-500 hover:bg-ledger-50 disabled:opacity-40 dark:border-ledger-700">‹</button>}
+              {rowsPerPage !== 0 && <><span className="px-2 text-sm text-ledger-600 dark:text-ledger-300">Page {clampedPage} of {totalPages}</span>
+              <button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={clampedPage === totalPages} className="rounded-md border border-ledger-200 p-2 text-ledger-500 hover:bg-ledger-50 disabled:opacity-40 dark:border-ledger-700">›</button></>}
             </div>
           </div>
-        </Card>
-      </div>
-
+        </div>
       {/* ------------------------------------------------------------- */}
       {/* Analytics panel — moved below the table, laid out as a row    */}
       {/* ------------------------------------------------------------- */}
@@ -547,6 +572,7 @@ export function PurchaseListView({
           </CardContent>
         </Card>
       </div>
+    </div>
     </div>
   );
 }

@@ -35,6 +35,10 @@ export interface OrderItemRow {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  retailPrice?: number | null;
+  wholesalePrice?: number | null;
+  vipPrice?: number | null;
+  specialPrice?: number | null;
 }
 
 export interface OrderTimelineRow {
@@ -82,6 +86,7 @@ interface OrderDetailViewProps {
   currency: string;
   locations: { id: string; name: string }[];
   staff: { id: string; name: string }[];
+  allowedPriceGroups: Array<"retail" | "wholesale" | "vip" | "special">;
 }
 
 export function OrderDetailView({
@@ -91,6 +96,7 @@ export function OrderDetailView({
   currency,
   locations,
   staff,
+  allowedPriceGroups,
 }: OrderDetailViewProps) {
   const router = useRouter();
   const { activeTheme } = useAppStore();
@@ -111,6 +117,7 @@ export function OrderDetailView({
   const [rejectionReason, setRejectReason] = React.useState("");
   const [isPending, startTransition] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
+  const [appliedPriceGroup, setAppliedPriceGroup] = React.useState<string | null>(null);
 
   const subtotal = items.reduce((sum, i) => sum + i.lineTotal, 0);
   const total = subtotal + order.deliveryFee;
@@ -132,6 +139,31 @@ export function OrderDetailView({
   function saveItem(item: OrderItemRow) {
     startTransition(async () => {
       await updateOrderItem(order.id, { itemId: item.id, quantity: item.quantity, unitPrice: item.unitPrice });
+      router.refresh();
+    });
+  }
+
+  function applyPrice(group: "retail" | "wholesale" | "vip" | "special") {
+    const updatedItems = items.map((item) => {
+      const retailPrice = item.retailPrice ?? item.unitPrice;
+      const price = group === "retail"
+        ? retailPrice
+        : group === "wholesale"
+          ? item.wholesalePrice ?? retailPrice
+          : group === "vip" ? item.vipPrice ?? retailPrice : item.specialPrice ?? retailPrice;
+      return { ...item, unitPrice: price, lineTotal: item.quantity * price };
+    });
+    setItems(updatedItems);
+    setAppliedPriceGroup(group);
+    startTransition(async () => {
+      const results = await Promise.all(updatedItems.map((item) =>
+        updateOrderItem(order.id, { itemId: item.id, quantity: item.quantity, unitPrice: item.unitPrice })
+      ));
+      const failed = results.find((result) => !result.ok);
+      if (failed && !failed.ok) {
+        setError(failed.error ?? "Could not apply the selected price group.");
+        return;
+      }
       router.refresh();
     });
   }
@@ -237,7 +269,7 @@ export function OrderDetailView({
   const isFinal = order.status === "completed" || order.status === "cancelled";
 
   return (
-    <div className="space-y-6 pb-28 max-w-6xl mx-auto">
+    <div className="orders-page space-y-6 pb-28 max-w-6xl mx-auto">
       {/* Top Breadcrumb & Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -421,6 +453,13 @@ export function OrderDetailView({
         <CardHeader className="pb-2">
           <CardTitle className="normal-case tracking-normal text-sm font-semibold text-ink-900 dark:text-white flex items-center justify-between">
             <span>Order Line Items</span>
+            <span className="flex gap-2">
+              {allowedPriceGroups.includes("wholesale") && <Button type="button" variant="outline" size="sm" disabled={isPending || isFinal} onClick={() => applyPrice("wholesale")}>Apply wholesale price</Button>}
+              {allowedPriceGroups.includes("vip") && <Button type="button" variant="outline" size="sm" disabled={isPending || isFinal} onClick={() => applyPrice("vip")}>Apply VIP price</Button>}
+              {allowedPriceGroups.includes("special") && <Button type="button" variant="outline" size="sm" disabled={isPending || isFinal} onClick={() => applyPrice("special")}>Apply S.P price</Button>}
+              {allowedPriceGroups.includes("retail") && <Button type="button" variant="outline" size="sm" disabled={isPending || isFinal} onClick={() => applyPrice("retail")}>Apply retail price</Button>}
+              {appliedPriceGroup && <span className="self-center text-[11px] text-emerald-600">{appliedPriceGroup === "special" ? "S.P" : appliedPriceGroup} applied</span>}
+            </span>
             {!isFinal && (
               <Button variant="outline" size="sm" onClick={runStockCheck} disabled={checkingStock}>
                 {checkingStock && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />} Check Inventory Stock

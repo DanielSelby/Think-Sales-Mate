@@ -9,12 +9,10 @@ import {
   Boxes,
   AlertTriangle,
   Sparkles,
-  Plus,
   ArrowRight
 } from "lucide-react";
 import type { FinancialSummary, ActivityItem, DateRange } from "@/lib/accounting/metrics";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { KpiFlipCard, type KpiFlipColor } from "@/components/charts/kpi-flip-card";
 import { RevenueExpenseChart } from "@/components/charts/revenue-expense-chart";
 import { RevenueByProductChart } from "@/components/charts/revenue-by-product-chart";
@@ -29,6 +27,10 @@ import { BranchPerformanceCard } from "@/components/charts/branch-performance-ca
 import { DateRangeFilter } from "@/components/charts/date-range-filter";
 import { DashboardFilters, type FilterOption } from "@/components/charts/dashboard-filters";
 import { formatMoney } from "@/lib/currency";
+import { DashboardMotionItem } from "@/components/charts/dashboard-motion-item";
+import { RestaurantFinancialSummary, type RestaurantFinancialSummaryData } from "@/components/restaurant/restaurant-financial-summary";
+import { RestaurantSupplierInvoiceAlert } from "@/components/restaurant/restaurant-supplier-invoice-alert";
+import type { RestaurantSupplierInvoiceAgingRow } from "@/components/restaurant/restaurant-supplier-invoice-aging";
 
 interface Kpi {
   label: string;
@@ -48,7 +50,9 @@ export function DashboardContent({
   recentActivity,
   branches,
   categories,
-  currentRange
+  currentRange,
+  restaurantSummary,
+  restaurantSupplierInvoices = [],
 }: {
   summary: FinancialSummary;
   orgName: string;
@@ -58,6 +62,8 @@ export function DashboardContent({
   branches: FilterOption[];
   categories: FilterOption[];
   currentRange: DateRange;
+  restaurantSummary?: RestaurantFinancialSummaryData;
+  restaurantSupplierInvoices?: RestaurantSupplierInvoiceAgingRow[];
 }) {
   const insightLines = latestInsight
     ? latestInsight.content
@@ -139,8 +145,8 @@ export function DashboardContent({
   ];
 
   return (
-   <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+   <div className="dashboard-motion space-y-6 [&_.rounded-card]:!border-0 [&_.flip-face]:!border-0">
+      <DashboardMotionItem className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-semibold text-ink-900 dark:text-white">{orgName}</h1>
           <p className="mt-1 text-sm text-ledger-500 dark:text-ledger-400">
@@ -150,33 +156,42 @@ export function DashboardContent({
         <div className="flex flex-wrap items-center gap-2">
           <DateRangeFilter from={currentRange.from} to={currentRange.to} />
           <DashboardFilters branches={branches} categories={categories} />
-          <Link href="/sales/new">
-            <Button size="sm">
-              <Plus className="h-4 w-4" />
-              New sale
-            </Button>
-          </Link>
         </div>
-      </div>
+      </DashboardMotionItem>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        {kpis.map((kpi) => (
-          <KpiFlipCard
-            key={kpi.label}
-            color={kpi.color}
-            label={kpi.label}
-            value={kpi.value}
-            icon={kpi.icon}
-            trend={kpi.trend}
-            trendSuffix={kpi.trend ? `vs prior period` : undefined}
-            detail={kpi.detail}
-            featured={kpi.featured}
-          />
+        {kpis.map((kpi, index) => (
+          <DashboardMotionItem key={kpi.label} delay={0.06 + index * 0.055} hover>
+            <KpiFlipCard
+              color={kpi.color}
+              label={kpi.label}
+              value={kpi.value}
+              icon={kpi.icon}
+              trend={kpi.trend}
+              trendSuffix={kpi.trend ? `vs prior period` : undefined}
+              detail={kpi.detail}
+              featured={kpi.featured}
+              borderClassName="border-white dark:border-white"
+            />
+          </DashboardMotionItem>
         ))}
       </div>
 
+      {restaurantSummary && <DashboardMotionItem delay={0.1}>
+        <RestaurantFinancialSummary
+          summary={restaurantSummary}
+          currency={currency}
+          periodLabel={`${currentRange.from} to ${currentRange.to}`}
+          href="/restaurant?view=reports"
+        />
+      </DashboardMotionItem>}
+      {restaurantSupplierInvoices.length > 0 && <DashboardMotionItem delay={0.14}>
+        <RestaurantSupplierInvoiceAlert invoices={restaurantSupplierInvoices} currency={currency} />
+      </DashboardMotionItem>}
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="lg:col-span-1">
+        <DashboardMotionItem className="h-full lg:col-span-1" delay={0.12} hover>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>Sales overview</CardTitle>
           </CardHeader>
@@ -193,8 +208,10 @@ export function DashboardContent({
             />
           </CardContent>
         </Card>
+        </DashboardMotionItem>
 
-        <Card>
+        <DashboardMotionItem className="h-full" delay={0.18} hover>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>Sales by product &amp; category</CardTitle>
           </CardHeader>
@@ -212,59 +229,51 @@ export function DashboardContent({
             )}
           </CardContent>
         </Card>
+        </DashboardMotionItem>
 
-        {/* Branch by Branch Performance Comparison */}
+      </div>
+
+      <DashboardMotionItem delay={0.12} hover>
+        {/* Branch comparison is intentionally full-width and stands alone. */}
         <BranchPerformanceCard
           branches={summary.branchPerformance}
           currency={currency}
         />
+      </DashboardMotionItem>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Business health</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <BusinessHealthCard summary={summary} />
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <DashboardMotionItem className="h-full" delay={0.12} hover>
+          <Card className="h-full">
+            <CardHeader>
+              <CardTitle>Business health</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <BusinessHealthCard summary={summary} />
+            </CardContent>
+          </Card>
+        </DashboardMotionItem>
 
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle>Receivables</CardTitle>
-              <Link href="/accounting/invoices" className="text-xs font-medium text-signal hover:underline">
-                View all
-              </Link>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {summary.outstandingInvoicesCount > 0 ? (
-              <div className="flex h-44 flex-col items-center justify-center gap-1 text-center">
-                <p className="text-2xl font-semibold text-ink-900 dark:text-white">
-                  {formatMoney(summary.outstandingInvoicesTotal, currency)}
-                </p>
-                <p className="text-sm text-ledger-500 dark:text-ledger-400">
-                  {summary.outstandingInvoicesCount} unpaid invoice{summary.outstandingInvoicesCount === 1 ? "" : "s"}
-                </p>
-                <Link
-                  href="/accounting/invoices"
-                  className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-signal hover:underline"
-                >
-                  Follow up
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-            ) : (
-              <div className="flex h-44 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-ledger-200 text-center dark:border-ledger-700">
-                <p className="text-sm text-ledger-400">No outstanding invoices — you&apos;re all caught up.</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <DashboardMotionItem className="h-full" delay={0.18} hover>
+          <Card className="h-full">
+            <CardHeader>
+              <CardTitle>Inventory summary</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <InventorySummaryCard
+                totalProducts={summary.totalActiveProducts}
+                lowStockCount={summary.lowStockCount}
+                outOfStockCount={summary.outOfStockCount}
+                inventoryValue={summary.inventoryValue}
+                currency={currency}
+              />
+            </CardContent>
+          </Card>
+        </DashboardMotionItem>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
+        <DashboardMotionItem className="h-full" delay={0.12} hover>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>Cash flow</CardTitle>
           </CardHeader>
@@ -278,8 +287,10 @@ export function DashboardContent({
             />
           </CardContent>
         </Card>
+        </DashboardMotionItem>
 
-        <Card>
+        <DashboardMotionItem className="h-full" delay={0.18} hover>
+        <Card className="h-full">
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle>Top selling products</CardTitle>
@@ -292,25 +303,12 @@ export function DashboardContent({
             <TopSellingTable products={summary.bestSellers30d} currency={currency} />
           </CardContent>
         </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Inventory summary</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <InventorySummaryCard
-              totalProducts={summary.totalActiveProducts}
-              lowStockCount={summary.lowStockCount}
-              outOfStockCount={summary.outOfStockCount}
-              inventoryValue={summary.inventoryValue}
-              currency={currency}
-            />
-          </CardContent>
-        </Card>
+        </DashboardMotionItem>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
+        <DashboardMotionItem className="h-full" delay={0.12} hover>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>Sales vs expenses vs profit</CardTitle>
           </CardHeader>
@@ -318,8 +316,10 @@ export function DashboardContent({
             <RevenueExpenseChart data={summary.dailySeries30d} currency={currency} />
           </CardContent>
         </Card>
+        </DashboardMotionItem>
 
-        <Card>
+        <DashboardMotionItem className="h-full" delay={0.18} hover>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>Profit overview (cumulative)</CardTitle>
           </CardHeader>
@@ -327,10 +327,12 @@ export function DashboardContent({
             <ProfitOverviewChart data={summary.dailySeries30d} currency={currency} />
           </CardContent>
         </Card>
+        </DashboardMotionItem>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
+        <DashboardMotionItem className="h-full" delay={0.12} hover>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>Recent activity</CardTitle>
           </CardHeader>
@@ -338,8 +340,10 @@ export function DashboardContent({
             <RecentActivityFeed items={recentActivity} currency={currency} />
           </CardContent>
         </Card>
+        </DashboardMotionItem>
 
-        <Card accent="signal">
+        <DashboardMotionItem className="h-full" delay={0.18} hover>
+        <Card accent="signal" className="h-full">
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle>AI insights</CardTitle>
@@ -373,6 +377,7 @@ export function DashboardContent({
             )}
           </CardContent>
         </Card>
+        </DashboardMotionItem>
       </div>
     </div>
   );

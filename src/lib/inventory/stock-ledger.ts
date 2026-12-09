@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { formatMoney } from "@/lib/currency";
 
 export type TransactionType =
   | "Purchase"
@@ -9,8 +10,10 @@ export type TransactionType =
   | "Stock Adjustment"
   | "Purchase Return"
   | "Sales Return"
+  | "Branch Return"
   | "Return"
-  | "Opening Stock";
+  | "Opening Stock"
+  | "Import";
 
 export type ReferenceType =
   | "Invoice"
@@ -19,8 +22,10 @@ export type ReferenceType =
   | "Stock Adjustment"
   | "Sales Return"
   | "Purchase Return"
+  | "Branch Return"
   | "Opening Balance"
-  | "Manual Entry";
+  | "Manual Entry"
+  | "Product Import";
 
 export interface StockMovement {
   id: string;
@@ -89,6 +94,7 @@ export interface ProductDetailsData {
   lowStockThreshold: number;
   isActive: boolean;
   productType: "standard" | "service" | "digital";
+  isImported: boolean;
   hsnCode?: string | null;
   warrantyMonths?: number | null;
   expiryDate?: string | null;
@@ -106,46 +112,46 @@ export interface ProductDetailsData {
  * Format currency with symbol or ISO code
  */
 export function formatLedgerMoney(amount: number, currency: string = "GHS"): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
+  return formatMoney(amount, currency);
 }
 
 /**
  * Calculates running balances chronologically for an array of movements
  */
 export function calculateRunningBalances(
-  movements: StockMovement[],
-  initialOpeningBalance: number = 0
+  movements: StockMovement[]
 ): StockMovement[] {
-  // Sort ascending by date to compute forward balance
-  const sortedAsc = [...movements].sort(
-    (a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()
-  );
+  const byBranch = new Map<string, StockMovement[]>();
+  for (const movement of movements) {
+    const branchKey = movement.branchId ?? movement.branchName;
+    const branchMovements = byBranch.get(branchKey) ?? [];
+    branchMovements.push(movement);
+    byBranch.set(branchKey, branchMovements);
+  }
 
-  let currentBalance = initialOpeningBalance;
+  const withBalances: StockMovement[] = [];
+  for (const branchMovements of byBranch.values()) {
+    const sortedAsc = [...branchMovements].sort((a, b) =>
+      new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()
+      || a.id.localeCompare(b.id)
+    );
+    let currentBalance = 0;
+    for (const movement of sortedAsc) {
+      currentBalance += (movement.inQty ?? 0) - (movement.outQty ?? 0);
+      withBalances.push({ ...movement, runningBalance: currentBalance });
+    }
+  }
 
-  const withBalancesAsc = sortedAsc.map((m) => {
-    const inVal = m.inQty ?? 0;
-    const outVal = m.outQty ?? 0;
-    currentBalance = currentBalance + inVal - outVal;
-
-    return {
-      ...m,
-      runningBalance: currentBalance,
-    };
-  });
-
-  // Return descending (newest first) for ERP ledger display
-  return withBalancesAsc.sort(
-    (a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime()
+  return withBalances.sort((a, b) =>
+    new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime()
+    || b.id.localeCompare(a.id)
   );
 }
 
-/**
- * Computes analytics from movement records
- */
+export function isOpeningBalanceMovement(type: TransactionType): boolean {
+  return type === "Opening Stock";
+}
+
 export function computeLedgerAnalytics(
   movements: StockMovement[],
   unitCost: number,
@@ -158,7 +164,9 @@ export function computeLedgerAnalytics(
   let totalAdjustmentsQty = 0;
 
   for (const m of movements) {
-    if (m.type === "Opening Stock") continue;
+    if (isOpeningBalanceMovement(m.type)) {
+      continue;
+    }
 
     if (m.inQty && m.inQty > 0) {
       totalInQty += m.inQty;
@@ -232,10 +240,10 @@ export function exportMovementsToExcel(
     { Attribute: "Barcode", Value: product.barcode ?? "N/A" },
     { Attribute: "Category", Value: product.category ?? "N/A" },
     { Attribute: "Brand", Value: product.brand ?? "N/A" },
-    { Attribute: "Cost Price", Value: `${product.currency} ${formatLedgerMoney(product.costPrice)}` },
-    { Attribute: "Selling Price", Value: `${product.currency} ${formatLedgerMoney(product.sellingPrice)}` },
+    { Attribute: "Cost Price", Value: formatLedgerMoney(product.costPrice, product.currency) },
+    { Attribute: "Selling Price", Value: formatLedgerMoney(product.sellingPrice, product.currency) },
     { Attribute: "Current Stock", Value: product.stockQuantity },
-    { Attribute: "Total Stock Value", Value: `${product.currency} ${formatLedgerMoney(product.summary.stockValue)}` },
+    { Attribute: "Total Stock Value", Value: formatLedgerMoney(product.summary.stockValue, product.currency) },
     { Attribute: "Export Date", Value: new Date().toLocaleString() },
   ];
   const summarySheet = XLSX.utils.json_to_sheet(summaryRows);

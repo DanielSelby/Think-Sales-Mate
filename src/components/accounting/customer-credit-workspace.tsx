@@ -2,23 +2,22 @@
 
 import { useMemo, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
   BarChart3,
-  BriefcaseBusiness,
   ClipboardList,
   CreditCard,
   FileText,
   FolderOpen,
   History,
   LayoutDashboard,
-  MessageSquare,
   Receipt,
   Send,
   Users,
 } from "lucide-react";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
 import { AccountsReceivableTab } from "./accounts-receivable-tab";
+import { formatMoney } from "@/lib/currency";
+import type { AccountsReceivableItem, BankAccountItem } from "@/types/accounting";
 
 type WorkspaceTab =
   | "overview"
@@ -42,20 +41,17 @@ const TABS: { key: WorkspaceTab; label: string; icon: typeof LayoutDashboard }[]
   { key: "payments", label: "Payments", icon: CreditCard },
   { key: "collections", label: "Collections", icon: Send },
   { key: "statements", label: "Statements", icon: FileText },
-  { key: "activities", label: "CRM Activities", icon: Activity },
-  { key: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
-  { key: "tickets", label: "Support Tickets", icon: MessageSquare },
   { key: "documents", label: "Documents", icon: FolderOpen },
   { key: "audit", label: "Audit Log", icon: ClipboardList },
 ];
 
-const money = (currency: string, value: number) =>
-  `${currency} ${value.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+const money = (currency: string, value: number) => formatMoney(value, currency);
 
-export function CustomerCreditWorkspace() {
+export function CustomerCreditWorkspace({ initialReceivables = [], initialBranchOptions = [], initialBankAccounts = [], initialAuditLogs = [], initialPayments = [], customerCreditLimits = [], customerOutstandingById = {}, customerOutstandingByName = {} }: { initialReceivables?: AccountsReceivableItem[]; initialBranchOptions?: { id: string; name: string }[]; initialBankAccounts?: BankAccountItem[]; initialAuditLogs?: { userName: string; action: string; module: string; createdAt: string }[]; initialPayments?: { id: string; invoiceId: string; amount: number; paymentMethod: string; paymentDate: string; recordedBy: string; receivingBranch: string; invoiceBranch: string }[]; customerCreditLimits?: { customerName: string; creditLimit: number | null }[]; customerOutstandingById?: Record<string, number>; customerOutstandingByName?: Record<string, number> }) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { receivables, currentCurrency, auditLogs } = useAccountingStore();
+  const { receivables: storeReceivables, currentCurrency, currentCurrencyCode } = useAccountingStore();
+  const receivables = initialReceivables;
 
   const totalReceivables = receivables.reduce((sum, item) => sum + item.outstandingAmount, 0);
   const overdue = receivables
@@ -63,31 +59,60 @@ export function CustomerCreditWorkspace() {
     .reduce((sum, item) => sum + item.outstandingAmount, 0);
   const customers = new Set(receivables.map((item) => item.customerName)).size;
   const selected = receivables.find((item) => item.id === selectedId) ?? receivables[0];
+  const creditLimitByName = useMemo(() => new Map(customerCreditLimits.map((customer) => [
+    customer.customerName.trim().toLocaleLowerCase(),
+    customer.creditLimit,
+  ])), [customerCreditLimits]);
+  const selectedCreditLimit = selected
+    ? creditLimitByName.get(selected.customerName.trim().toLocaleLowerCase()) ?? null
+    : null;
   const customerRows = useMemo(() => {
     const map = new Map<string, typeof receivables>();
-    receivables.forEach((item) => map.set(item.customerName, [...(map.get(item.customerName) ?? []), item]));
-    return Array.from(map.entries()).map(([name, items]) => ({
-      name,
+    receivables.forEach((item) => {
+      const key = item.customerId
+        ? `customer:${item.customerId}`
+        : `name:${item.customerName.trim().toLocaleLowerCase()}`;
+      map.set(key, [...(map.get(key) ?? []), item]);
+    });
+    return Array.from(map.values()).map((items) => ({
+      name: items[0].customerName,
       branch: items[0].branch,
-      balance: items.reduce((sum, item) => sum + item.outstandingAmount, 0),
-      creditLimit: items.reduce((sum, item) => sum + item.totalAmount, 0) * 1.5,
+      balance: items[0].customerId
+        ? customerOutstandingById[items[0].customerId] ?? 0
+        : customerOutstandingByName[items[0].customerName.trim().toLocaleLowerCase()] ?? 0,
+      creditLimit: creditLimitByName.get(items[0].customerName.trim().toLocaleLowerCase()) ?? null,
       lastPayment: items[0].issueDate,
       items,
     }));
-  }, [receivables]);
+  }, [receivables, creditLimitByName, customerOutstandingById, customerOutstandingByName]);
 
   return (
     <div className="space-y-5 pb-16">
       <div className="flex flex-col gap-1 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-600">CRM & Accounts Receivable</p>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Customer Credit Management</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">Manage balances, receivables, collections, communications, and customer relationships from one workspace.</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
           {customers} customers · {receivables.length} invoices
         </div>
       </div>
+
+      {selected && (
+        <aside className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4 dark:border-blue-950 dark:bg-blue-950/20">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-blue-600">Selected Customer Profile</p>
+              <h2 className="mt-1 text-sm font-bold text-slate-900 dark:text-white">{selected.customerName}</h2>
+              <p className="text-xs text-slate-500">{selected.branch} · {selected.invoiceNumber}</p>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-right text-xs">
+              <Metric label="Credit Limit" value={selectedCreditLimit == null ? "No limit" : money(currentCurrencyCode, selectedCreditLimit)} />
+              <Metric label="Outstanding" value={money(currentCurrencyCode, selected.outstandingAmount)} />
+              <Metric label="Risk" value={selected.daysOutstanding > 60 ? "High" : selected.daysOutstanding > 0 ? "Medium" : "Low"} />
+            </div>
+          </div>
+        </aside>
+      )}
 
       <nav className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex min-w-max">
@@ -110,10 +135,10 @@ export function CustomerCreditWorkspace() {
       </nav>
 
       {activeTab === "balances" ? (
-        <AccountsReceivableTab />
+        <AccountsReceivableTab initialReceivables={receivables} initialBranchOptions={initialBranchOptions} initialBankAccounts={initialBankAccounts} />
       ) : activeTab === "overview" ? (
         <Overview
-          currency={currentCurrency}
+          currency={currentCurrencyCode}
           totalReceivables={totalReceivables}
           overdue={overdue}
           customers={customers}
@@ -126,30 +151,15 @@ export function CustomerCreditWorkspace() {
       ) : (
         <WorkspaceSection
           tab={activeTab}
-          currency={currentCurrency}
+          currency={currentCurrencyCode}
           receivables={receivables}
-          auditLogs={auditLogs}
+          auditLogs={initialAuditLogs}
+          payments={initialPayments}
           customerRows={customerRows}
           onSelect={setSelectedId}
         />
       )}
 
-      {selected && activeTab !== "balances" && (
-        <aside className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4 dark:border-blue-950 dark:bg-blue-950/20">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-blue-600">Selected Customer Profile</p>
-              <h2 className="mt-1 text-sm font-bold text-slate-900 dark:text-white">{selected.customerName}</h2>
-              <p className="text-xs text-slate-500">{selected.branch} · {selected.invoiceNumber}</p>
-            </div>
-            <div className="grid grid-cols-3 gap-2 text-right text-xs">
-              <Metric label="Credit Limit" value={money(currentCurrency, selected.totalAmount * 1.5)} />
-              <Metric label="Outstanding" value={money(currentCurrency, selected.outstandingAmount)} />
-              <Metric label="Risk" value={selected.daysOutstanding > 60 ? "High" : selected.daysOutstanding > 0 ? "Medium" : "Low"} />
-            </div>
-          </div>
-        </aside>
-      )}
     </div>
   );
 }
@@ -187,26 +197,27 @@ function Overview({ currency, totalReceivables, overdue, customers, receivables,
   );
 }
 
-function WorkspaceSection({ tab, currency, receivables, auditLogs, customerRows, onSelect }: {
+function WorkspaceSection({ tab, currency, receivables, auditLogs, payments, customerRows, onSelect }: {
   tab: WorkspaceTab;
   currency: string;
   receivables: ReturnType<typeof useAccountingStore.getState>["receivables"];
-  auditLogs: ReturnType<typeof useAccountingStore.getState>["auditLogs"];
-  customerRows: { name: string; branch: string; balance: number; creditLimit: number; lastPayment: string; items: typeof receivables }[];
+  auditLogs: { userName: string; action: string; module: string; createdAt: string }[];
+  payments?: { id: string; invoiceId: string; amount: number; paymentMethod: string; paymentDate: string; recordedBy: string; receivingBranch: string; invoiceBranch: string }[];
+  customerRows: { name: string; branch: string; balance: number; creditLimit: number | null; lastPayment: string; items: typeof receivables }[];
   onSelect: (id: string) => void;
 }) {
   const title = TABS.find((item) => item.key === tab)?.label ?? tab;
   if (tab === "audit") return <TableCard title={title} columns={["User", "Action", "Module", "Date & Time"]} rows={auditLogs.map((log) => [log.userName, log.action, log.module, log.createdAt])} />;
   if (tab === "ledger") return <TableCard title={title} columns={["Date", "Reference", "Description", "Debit", "Credit", "Balance", "User"]} rows={receivables.map((r) => [r.issueDate, r.invoiceNumber, `Invoice for ${r.customerName}`, money(currency, r.totalAmount), "—", money(currency, r.outstandingAmount), "System"]) } />;
-  if (tab === "payments") return <TableCard title={title} columns={["Receipt Number", "Customer", "Invoice", "Amount", "Date", "Method", "User"]} rows={receivables.filter((r) => r.paidAmount > 0).map((r) => [`RCPT-${r.id.slice(-6)}`, r.customerName, r.invoiceNumber, money(currency, r.paidAmount), r.issueDate, "Recorded payment", "System"])} />;
-  if (tab === "collections") return <TableCard title={title} columns={["Customer", "Amount Due", "Days Overdue", "Priority", "Assigned Staff", "Last Contact"]} rows={receivables.filter((r) => r.outstandingAmount > 0).sort((a, b) => b.daysOutstanding - a.daysOutstanding).map((r) => [r.customerName, money(currency, r.outstandingAmount), String(r.daysOutstanding), r.daysOutstanding > 60 ? "High" : "Normal", "Unassigned", "Not contacted"])} />;
+  if (tab === "payments") return <TableCard title={title} columns={["Receipt Number", "Invoice", "Invoice Branch", "Received At", "Amount", "Date", "Method", "User"]} rows={(payments ?? []).map((payment) => [`RCPT-${payment.id.slice(-6)}`, payment.invoiceId, payment.invoiceBranch, payment.receivingBranch, money(currency, payment.amount), payment.paymentDate, payment.paymentMethod === "Mobile Money" ? "MoMo" : payment.paymentMethod, payment.recordedBy])} />;
+  if (tab === "collections") return <TableCard title={title} columns={["Customer", "Amount Due", "Days Overdue", "Priority"]} rows={receivables.filter((r) => r.outstandingAmount > 0).sort((a, b) => b.daysOutstanding - a.daysOutstanding).map((r) => [r.customerName, money(currency, r.outstandingAmount), String(r.daysOutstanding), r.daysOutstanding > 60 ? "High" : "Normal"])} />;
   if (tab === "invoices") return <TableCard title={title} columns={["Invoice Number", "Customer", "Invoice Date", "Due Date", "Amount", "Paid Amount", "Balance", "Status"]} rows={receivables.map((r) => [r.invoiceNumber, r.customerName, r.issueDate, r.dueDate, money(currency, r.totalAmount), money(currency, r.paidAmount), money(currency, r.outstandingAmount), r.status])} />;
   if (tab === "statements") return <ActionCard title={title} text="Generate current, monthly, quarterly, annual, or custom-date customer statements from the selected customer profile." actions={["Preview", "Download PDF", "Email", "WhatsApp"]} />;
   if (tab === "activities") return <ActionCard title={title} text="Record calls, meetings, emails, WhatsApp messages, notes, and follow-ups against a customer." actions={["Add Note", "Schedule Meeting", "Log Call", "Create Task"]} />;
   if (tab === "opportunities") return <KanbanCard title={title} stages={["Lead", "Qualified", "Proposal", "Negotiation", "Won", "Lost"]} />;
   if (tab === "tickets") return <TableCard title={title} columns={["Ticket Number", "Customer", "Subject", "Priority", "Assigned User", "Status", "Created Date"]} rows={[]} />;
   if (tab === "documents") return <ActionCard title={title} text="Upload and manage agreements, credit applications, IDs, contracts, statements, and signed invoices." actions={["Upload", "Preview", "Download", "Share"]} />;
-  return <TableCard title={title} columns={["Customer", "Branch", "Credit Limit", "Outstanding Balance", "Available Credit", "Last Payment", "Status", "Actions"]} rows={customerRows.map((r) => [r.name, r.branch, money(currency, r.creditLimit), money(currency, r.balance), money(currency, Math.max(0, r.creditLimit - r.balance)), r.lastPayment, r.balance > r.creditLimit ? "Over Limit" : "On Credit", "View Ledger"])} onRowClick={(index) => onSelect(customerRows[index].items[0].id)} />;
+  return <TableCard title={title} columns={["Customer", "Branch", "Credit Limit", "Outstanding Balance", "Available Credit", "Last Payment", "Status", "Actions"]} rows={customerRows.map((r) => [r.name, r.branch, r.creditLimit == null ? "No limit" : money(currency, r.creditLimit), money(currency, r.balance), r.creditLimit == null ? "—" : money(currency, Math.max(0, r.creditLimit - r.balance)), r.lastPayment, r.creditLimit == null ? "No limit" : r.balance > r.creditLimit ? "Over Limit" : "Within Limit", "View Ledger"])} onRowClick={(index) => onSelect(customerRows[index].items[0].id)} />;
 }
 
 function TableCard({ title, columns, rows, onRowClick }: { title: string; columns: string[]; rows: string[][]; onRowClick?: (index: number) => void }) {

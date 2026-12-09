@@ -4,15 +4,29 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { notifyNewCustomerOrder } from "@/lib/notifications";
 import { isPortalActive } from "@/lib/customer-portal/schedule";
+import { getStorefrontStockQuantity } from "@/lib/customer-portal/branch-catalog";
+import { getPlatformSystemLogo } from "@/lib/supabase/platform-admin";
 
 export interface PortalContext {
   orgId: string;
   orgName: string;
+  organizationPhone: string | null;
+  whatsappBusinessNumber: string | null;
+  customerPortalWhatsAppMessage: string | null;
+  companyLogoUrl: string | null;
+  customerPortalHeroUrl: string | null;
+  systemLogoUrl: string | null;
   currency: string;
   isEnabled: boolean;
+  branchStorefrontsEnabled: boolean;
+  portalTheme: "light" | "dark";
+  portalColorTheme: "green" | "navy" | "teal" | "plum" | "fintech" | "royal" | "harvest" | "eclipse";
   showPrices: boolean;
   accountRequirement: "optional" | "required" | "guest_only";
   allowCustomerSelectDelivery: boolean;
+  standardDeliveryFee: number;
+  expressDeliveryFee: number;
+  pickupDeliveryFee: number;
   allowOrderNotes: boolean;
   allowViewOrderStatus: boolean;
   allowCreateAccount: boolean;
@@ -35,12 +49,22 @@ export async function getPortalContext(orgSlug: string): Promise<PortalContext |
     .eq("slug", orgSlug)
     .maybeSingle();
   if (!org) return null;
+  const [{ data: companyProfile }, systemLogoUrl] = await Promise.all([
+    publicSupabase.from("company_profile").select("business_phone, contact_phone, whatsapp_business_number, customer_portal_whatsapp_message, logo_url, customer_portal_hero_url").eq("org_id", org.id).maybeSingle(),
+    getPlatformSystemLogo().catch(() => null),
+  ]);
 
-  const { data: settings } = await supabase.from("customer_portal_settings").select("*").eq("org_id", org.id).maybeSingle();
+  const { data: settings } = await publicSupabase.from("customer_portal_settings").select("*").eq("org_id", org.id).maybeSingle();
 
   return {
     orgId: org.id,
     orgName: org.name,
+    organizationPhone: companyProfile?.contact_phone || companyProfile?.business_phone || null,
+    whatsappBusinessNumber: companyProfile?.whatsapp_business_number ?? null,
+    customerPortalWhatsAppMessage: companyProfile?.customer_portal_whatsapp_message ?? null,
+    companyLogoUrl: companyProfile?.logo_url ?? null,
+    customerPortalHeroUrl: companyProfile?.customer_portal_hero_url ?? null,
+    systemLogoUrl,
     currency: org.currency,
     isEnabled: isPortalActive({
       isEnabled: settings?.is_enabled ?? false,
@@ -49,9 +73,17 @@ export async function getPortalContext(orgSlug: string): Promise<PortalContext |
       activeUntil: settings?.active_until?.slice(0, 5) ?? "23:59",
       scheduleTimezone: settings?.schedule_timezone ?? "UTC",
     }),
+    branchStorefrontsEnabled: settings?.branch_storefronts_enabled ?? false,
+    portalTheme: settings?.portal_theme === "dark" ? "dark" : "light",
+    portalColorTheme: ["green", "navy", "teal", "plum", "fintech", "royal", "harvest", "eclipse"].includes(settings?.portal_color_theme ?? "")
+      ? settings?.portal_color_theme as PortalContext["portalColorTheme"]
+      : "fintech",
     showPrices: settings?.show_prices_to_customers ?? true,
     accountRequirement: settings?.account_requirement ?? "optional",
     allowCustomerSelectDelivery: settings?.allow_customer_select_delivery ?? true,
+    standardDeliveryFee: settings?.standard_delivery_fee ?? 5,
+    expressDeliveryFee: settings?.express_delivery_fee ?? 15,
+    pickupDeliveryFee: settings?.pickup_delivery_fee ?? 0,
     allowOrderNotes: settings?.allow_order_notes ?? true,
     allowViewOrderStatus: settings?.allow_view_order_status ?? true,
     allowCreateAccount: settings?.allow_create_account ?? true,
@@ -72,13 +104,14 @@ export interface StorefrontLocation {
 }
 
 export async function getStorefrontLocations(orgId: string): Promise<StorefrontLocation[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
     .from("business_locations")
     .select("id, name, city, region, address")
     .eq("org_id", orgId)
     .eq("is_active", true)
     .order("name");
+  if (error) throw new Error(`Unable to load storefront branches: ${error.message}`);
 
   return (data ?? []).map((l) => ({
     id: l.id,
@@ -87,6 +120,54 @@ export async function getStorefrontLocations(orgId: string): Promise<StorefrontL
     region: l.region,
     address: l.address,
   }));
+}
+
+export interface BranchStorefront {
+  id: string;
+  slug: string;
+  name: string;
+  city: string | null;
+  region: string | null;
+  address: string | null;
+}
+
+export async function getBranchStorefront(orgSlug: string, branchSlug: string): Promise<BranchStorefront | null> {
+  const supabase = createAdminClient();
+  const { data: org, error: orgError } = await supabase
+    .from("organizations")
+    .select("id")
+    .eq("slug", orgSlug)
+    .maybeSingle();
+  if (orgError) throw new Error(`Unable to load organization: ${orgError.message}`);
+  if (!org) return null;
+
+  const { data: settings, error: settingsError } = await supabase
+    .from("customer_portal_settings")
+    .select("branch_storefronts_enabled")
+    .eq("org_id", org.id)
+    .maybeSingle();
+  if (settingsError) throw new Error(`Unable to load branch storefront settings: ${settingsError.message}`);
+  if (!settings?.branch_storefronts_enabled) return null;
+
+  const { data: branch, error } = await supabase
+    .from("business_locations")
+    .select("id, customer_portal_slug, name, city, region, address")
+    .eq("org_id", org.id)
+    .eq("customer_portal_slug", branchSlug)
+    .eq("is_active", true)
+    .eq("customer_portal_enabled", true)
+    .maybeSingle();
+  if (error) throw new Error(`Unable to load branch storefront: ${error.message}`);
+  if (!branch?.customer_portal_slug) return null;
+
+  return {
+    id: branch.id,
+    slug: branch.customer_portal_slug,
+    name: branch.name,
+    city: branch.city,
+    region: branch.region,
+    address: branch.address,
+  };
 }
 
 export interface CatalogProduct {
@@ -99,24 +180,76 @@ export interface CatalogProduct {
   imageUrl: string | null;
 }
 
-export async function getCatalog(orgId: string): Promise<CatalogProduct[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
+export async function getCatalog(
+  orgId: string,
+  branchId?: string,
+  branchStorefrontsEnabled = false,
+): Promise<CatalogProduct[]> {
+  const supabase = createAdminClient();
+  const { data: products, error: productsError } = await supabase
     .from("public_product_catalog")
     .select("id, name, category, brand, unit_price, stock_quantity, image_urls")
     .eq("org_id", orgId)
     .order("name");
+  if (productsError) throw new Error(`Unable to load storefront products: ${productsError.message}`);
 
-  return (data ?? []).map((p) => ({
-    id: p.id,
-    name: p.name,
-    category: p.category,
-    brand: p.brand,
-    unitPrice: p.unit_price,
-    stockQuantity: p.stock_quantity,
-    imageUrl: p.image_urls?.[0] ?? null,
-  
-  }));
+  if (!branchId && !branchStorefrontsEnabled) {
+    return (products ?? []).map((product) => ({
+      id: product.id,
+      name: product.name,
+      category: product.category,
+      brand: product.brand,
+      unitPrice: product.unit_price,
+      stockQuantity: Number(product.stock_quantity ?? 0),
+      imageUrl: product.image_urls?.[0] ?? null,
+    }));
+  }
+
+  const { data: locations, error: locationsError } = await supabase
+    .from("business_locations")
+    .select("id, customer_portal_enabled")
+    .eq("org_id", orgId)
+    .eq("is_active", true);
+  if (locationsError) throw new Error(`Unable to load storefront branches: ${locationsError.message}`);
+
+  const activeLocations = locations ?? [];
+  const visibleLocationIds = branchId
+    ? [branchId]
+    : activeLocations.filter((location) => location.customer_portal_enabled).map((location) => location.id);
+  if (!branchId && activeLocations.length > 0 && visibleLocationIds.length === 0) return [];
+
+  const { data: stockLevels, error: stockError } = await supabase
+    .from("product_stock_levels")
+    .select("product_id, location_id, quantity")
+    .eq("org_id", orgId);
+  if (stockError) throw new Error(`Unable to load branch inventory: ${stockError.message}`);
+  const levelsByProduct = new Map<string, Array<{ locationId: string; quantity: number }>>();
+  for (const level of stockLevels ?? []) {
+    const levels = levelsByProduct.get(level.product_id) ?? [];
+    levels.push({ locationId: level.location_id, quantity: Number(level.quantity ?? 0) });
+    levelsByProduct.set(level.product_id, levels);
+  }
+
+  return (products ?? []).flatMap((p) => {
+    const levels = levelsByProduct.get(p.id) ?? [];
+    const stockQuantity = getStorefrontStockQuantity({
+      organizationStock: Number(p.stock_quantity ?? 0),
+      branchId,
+      activeLocationCount: activeLocations.length,
+      visibleLocationIds,
+      stockLevels: levels,
+    });
+    if (stockQuantity === null || ((branchId || activeLocations.length > 0) && stockQuantity <= 0)) return [];
+    return [{
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      brand: p.brand,
+      unitPrice: p.unit_price,
+      stockQuantity,
+      imageUrl: p.image_urls?.[0] ?? null,
+    }];
+  });
 }
 
 export interface UploadVoiceNoteResult {
@@ -173,10 +306,10 @@ export interface PlaceOrderInput {
   guestEmail: string | null;
   deliveryAddress: string;
   deliveryOption: string | null;
-  deliveryFee: number;
   notes: string | null;
   voiceNoteUrl?: string | null;
   locationId?: string | null;
+  branchSlug?: string | null;
   items: CartLineInput[];
 }
 
@@ -188,18 +321,42 @@ export interface PlaceOrderResult {
 }
 
 export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
-  if (!input.guestName.trim() || !input.guestPhone.trim()) return { ok: false, error: "Customer name and phone number are required." };
-  if (!input.deliveryAddress.trim()) return { ok: false, error: "Delivery address is required." };
-  if (input.items.length === 0) return { ok: false, error: "Your cart is empty." };
+  if (!input || !/^[0-9a-f-]{36}$/i.test(input.orgId)) return { ok: false, error: "This store is unavailable." };
+  if (typeof input.guestName !== "string" || !input.guestName.trim() || input.guestName.trim().length > 160) return { ok: false, error: "Enter a valid customer name." };
+  if (typeof input.guestPhone !== "string" || !input.guestPhone.trim() || input.guestPhone.trim().length > 40) return { ok: false, error: "Enter a valid phone number." };
+  if (typeof input.deliveryAddress !== "string" || !input.deliveryAddress.trim() || input.deliveryAddress.trim().length > 1000) return { ok: false, error: "Enter a valid delivery or contact address." };
+  if (input.guestEmail != null && (typeof input.guestEmail !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.guestEmail.trim()) || input.guestEmail.trim().length > 254)) {
+    return { ok: false, error: "Enter a valid email address." };
+  }
+  if (!Array.isArray(input.items) || input.items.length === 0) return { ok: false, error: "Your cart is empty." };
+  if (input.items.length > 100) return { ok: false, error: "Your order contains too many items." };
+  if (input.items.some((item) => !item || typeof item.productId !== "string" || !/^[0-9a-f-]{36}$/i.test(item.productId) || !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > 1_000_000)) {
+    return { ok: false, error: "One or more item quantities are invalid." };
+  }
+  if (input.items.some((item, index) => input.items.findIndex((candidate) => candidate.productId === item.productId) !== index)) {
+    return { ok: false, error: "Your cart contains duplicate items. Please refresh and try again." };
+  }
+  if (input.locationId != null && (typeof input.locationId !== "string" || !/^[0-9a-f-]{36}$/i.test(input.locationId))) {
+    return { ok: false, error: "Choose a valid branch location." };
+  }
+  if (input.deliveryOption != null && typeof input.deliveryOption !== "string") {
+    return { ok: false, error: "Choose a valid delivery method." };
+  }
+  if (input.notes != null && (typeof input.notes !== "string" || input.notes.length > 2000)) return { ok: false, error: "Order notes are too long." };
 
-  const supabase = await createClient();
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "");
+  const voiceNotePrefix = supabaseUrl ? `${supabaseUrl}/storage/v1/object/public/customer-order-attachments/${input.orgId}/` : null;
+  if (input.voiceNoteUrl != null && (typeof input.voiceNoteUrl !== "string" || !voiceNotePrefix || !input.voiceNoteUrl.startsWith(voiceNotePrefix))) {
+    return { ok: false, error: "The voice note attachment is invalid. Please record it again." };
+  }
 
+  const supabase = createAdminClient();
   const [{ data: settings }, { data: org }] = await Promise.all([
     supabase.from("customer_portal_settings").select("*").eq("org_id", input.orgId).maybeSingle(),
     supabase.from("organizations").select("currency").eq("id", input.orgId).maybeSingle(),
   ]);
 
-  if (!settings || !isPortalActive({
+  if (!settings || !org || !isPortalActive({
     isEnabled: settings.is_enabled,
     scheduleEnabled: settings.schedule_enabled ?? false,
     activeFrom: settings.active_from?.slice(0, 5) ?? "00:00",
@@ -207,125 +364,85 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
     scheduleTimezone: settings.schedule_timezone ?? "UTC",
   })) return { ok: false, error: "Ordering is currently unavailable." };
 
-  // If customer location selection is enabled and required, validate location
-  let assignedLocationId: string | null = null;
-  let branchName: string | null = null;
-  if (settings.allow_customer_location_selection && input.locationId) {
-    assignedLocationId = input.locationId;
-    const { data: loc } = await supabase.from("business_locations").select("name").eq("id", input.locationId).maybeSingle();
-    branchName = loc?.name ?? null;
-  }
-
-  // Try to match an existing customer record by phone
-  const { data: existingCustomer } = await supabase
-    .from("customers")
-    .select("id")
-    .eq("org_id", input.orgId)
-    .eq("phone", input.guestPhone.trim())
-    .maybeSingle();
-
-  const subtotal = input.items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
-  const total = subtotal + Math.max(0, input.deliveryFee);
-
-  // Generate formatted order number
-  const today = new Date();
-  const dateStr = `${today.getFullYear().toString().slice(-2)}${(today.getMonth() + 1).toString().padStart(2, "0")}${today.getDate().toString().padStart(2, "0")}`;
-  const randomSuffix = Math.floor(100 + Math.random() * 900);
-  const orderNumber = `ORD-${dateStr}-${randomSuffix}`;
-
-    const baseOrderPayload = {
-    org_id: input.orgId,
-    order_number: orderNumber,
-    customer_id: existingCustomer?.id ?? null,
-    guest_name: input.guestName.trim(),
-    guest_phone: input.guestPhone.trim(),
-    guest_email: input.guestEmail?.trim() || null,
-    delivery_address: input.deliveryAddress.trim(),
-    delivery_option: input.deliveryOption,
-    delivery_fee: Math.max(0, input.deliveryFee),
-    notes: input.notes?.trim() || null,
-    subtotal,
-    total,
-    status: "new" as const,
-    payment_status: "unpaid" as const,
-    delivery_status: "not_shipped" as const,
-    location_id: assignedLocationId,
-  };
-
-  let order: { id: string; order_number: string; access_token: string } | null = null;
-  let orderError: { message: string } | null = null;
-
-  if (input.voiceNoteUrl) {
-    const attempt = await supabase
-      .from("customer_orders")
-      .insert({ ...baseOrderPayload, voice_note_url: input.voiceNoteUrl })
-      .select("id, order_number, access_token")
-      .single();
-
-    if (attempt.error && /voice_note_url/i.test(attempt.error.message)) {
-      const fallback = await supabase
-        .from("customer_orders")
-        .insert(baseOrderPayload)
-        .select("id, order_number, access_token")
-        .single();
-      order = fallback.data;
-      orderError = fallback.error;
-    } else {
-      order = attempt.data;
-      orderError = attempt.error;
+  let branchStorefront = false;
+  let locationId = settings.allow_customer_location_selection ? input.locationId || null : null;
+  if (input.branchSlug) {
+    if (!settings.branch_storefronts_enabled) {
+      return { ok: false, error: "Branch storefronts are currently disabled." };
     }
-  } else {
-    const attempt = await supabase
-      .from("customer_orders")
-      .insert(baseOrderPayload)
-      .select("id, order_number, access_token")
-      .single();
-    order = attempt.data;
-    orderError = attempt.error;
+    if (typeof input.branchSlug !== "string" || input.branchSlug.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.branchSlug)) {
+      return { ok: false, error: "This branch storefront is unavailable." };
+    }
+    const { data: branch, error: branchError } = await supabase
+      .from("business_locations")
+      .select("id")
+      .eq("org_id", input.orgId)
+      .eq("customer_portal_slug", input.branchSlug)
+      .eq("is_active", true)
+      .eq("customer_portal_enabled", true)
+      .maybeSingle();
+    if (branchError) return { ok: false, error: branchError.message };
+    if (!branch || (input.locationId && input.locationId !== branch.id)) {
+      return { ok: false, error: "This branch storefront is unavailable." };
+    }
+    branchStorefront = true;
+    locationId = branch.id;
+  } else if (locationId) {
+    const { data: branch, error: branchError } = await supabase
+      .from("business_locations")
+      .select("id")
+      .eq("id", locationId)
+      .eq("org_id", input.orgId)
+      .eq("is_active", true)
+      .eq("customer_portal_enabled", true)
+      .maybeSingle();
+    if (branchError) return { ok: false, error: branchError.message };
+    if (!branch) return { ok: false, error: "Choose an available branch location." };
   }
 
-  if (orderError || !order) return { ok: false, error: orderError?.message ?? "Couldn't create order." };
+  const orderArgs = {
+    p_org_id: input.orgId,
+    p_guest_name: input.guestName.trim(),
+    p_guest_phone: input.guestPhone.trim(),
+    p_guest_email: input.guestEmail?.trim() || null,
+    p_delivery_address: input.deliveryAddress.trim(),
+    p_delivery_option: settings.allow_customer_select_delivery ? input.deliveryOption : null,
+    p_location_id: settings.allow_customer_location_selection ? locationId : null,
+    p_notes: input.notes?.trim() || null,
+    p_voice_note_url: input.voiceNoteUrl || null,
+    p_items: input.items.map(({ productId, quantity }) => ({ product_id: productId, quantity })),
+  };
+  const { data: orders, error } = branchStorefront
+    ? await supabase.rpc("place_customer_portal_order_for_branch", {
+        p_org_id: input.orgId,
+        p_branch_slug: input.branchSlug ?? "",
+        p_guest_name: orderArgs.p_guest_name,
+        p_guest_phone: orderArgs.p_guest_phone,
+        p_guest_email: orderArgs.p_guest_email,
+        p_delivery_address: orderArgs.p_delivery_address,
+        p_delivery_option: orderArgs.p_delivery_option,
+        p_notes: orderArgs.p_notes,
+        p_voice_note_url: orderArgs.p_voice_note_url,
+        p_items: orderArgs.p_items,
+      })
+    : await supabase.rpc("place_customer_portal_order", orderArgs);
 
-  const { error: itemsError } = await supabase.from("customer_order_items").insert(
-    input.items.map((i) => ({
-      order_id: order.id,
-      org_id: input.orgId,
-      product_id: i.productId,
-      product_name: i.productName,
-      quantity: i.quantity,
-      unit_price: i.unitPrice,
-      line_total: i.quantity * i.unitPrice,
-    }))
-  );
-  if (itemsError) {
-    await supabase.from("customer_orders").delete().eq("id", order.id);
-    return { ok: false, error: itemsError.message };
-  }
+  const order = orders?.[0];
+  if (error || !order) return { ok: false, error: error?.message ?? "Couldn't create order." };
 
-  // Create initial timeline event
-  await supabase.from("customer_order_timeline").insert({
-    order_id: order.id,
-    org_id: input.orgId,
-    title: "Order Created",
-    actor_name: input.guestName.trim(),
-    status: "completed",
-    notes: assignedLocationId ? `Submitted with branch selection: ${branchName}` : "Submitted to Admin review queue",
-  });
-
-  // Trigger notifications
   await notifyNewCustomerOrder({
     orgId: input.orgId,
-    orderId: order.id,
+    orderId: order.order_id,
     orderNumber: order.order_number,
     customerName: input.guestName.trim(),
-    total,
+    total: order.total,
     currency: org?.currency ?? "GHS",
-    locationId: assignedLocationId,
-    branchName,
+    locationId,
+    branchName: order.branch_name,
     customerPhone: input.guestPhone.trim(),
     customerEmail: input.guestEmail?.trim() || null,
-    sendEmail: settings?.send_email_notifications,
-    sendWhatsApp: settings?.send_whatsapp_notifications,
+    sendEmail: settings.send_email_notifications,
+    sendWhatsApp: settings.send_whatsapp_notifications,
   });
 
   return { ok: true, orderNumber: order.order_number, accessToken: order.access_token };

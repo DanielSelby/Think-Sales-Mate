@@ -51,6 +51,24 @@ export const THEMES = {
     sidebar: { background: "#95b8a0", text: "#0E2A1F", textMuted: "rgba(14,42,31,0.6)", activeBackground: "rgba(27,67,50,0.18)", activeText: "#1b4332", borderColor: "rgba(14,42,31,0.12)", hoverBackground: "rgba(14,42,31,0.08)" },
     topbar: { background: "#1b4332", text: "#FFFFFF" },
   },
+  orangeBlack: {
+    name: "Orange & Black",
+    colors: { primary: "#171717", primaryMid: "#262626", primaryLight: "#404040", primaryPale: "#fff4e8", accent: "#f97316", accentLight: "rgba(249,115,22,0.16)", background: "#f7f7f7", surface: "#FFFFFF", text: "#171717", textMuted: "#57534e" },
+    sidebar: { background: "#111111", text: "#FFFFFF", textMuted: "rgba(255,255,255,0.62)", activeBackground: "rgba(249,115,22,0.18)", activeText: "#fb923c", borderColor: "rgba(255,255,255,0.10)", hoverBackground: "rgba(255,255,255,0.08)" },
+    topbar: { background: "#111111", text: "#FFFFFF" },
+  },
+  emberOnyx: {
+    name: "Ember & Onyx",
+    colors: { primary: "#f97316", primaryMid: "#ea580c", primaryLight: "#fb923c", primaryPale: "#fff4e8", accent: "#171717", accentLight: "rgba(23,23,23,0.12)", background: "#f7f7f7", surface: "#FFFFFF", text: "#171717", textMuted: "#57534e" },
+    sidebar: { background: "#111111", text: "#FFFFFF", textMuted: "rgba(255,255,255,0.62)", activeBackground: "rgba(249,115,22,0.18)", activeText: "#fb923c", borderColor: "rgba(255,255,255,0.10)", hoverBackground: "rgba(255,255,255,0.08)" },
+    topbar: { background: "#111111", text: "#FFFFFF" },
+  },
+  greenWhite: {
+    name: "Green & White",
+    colors: { primary: "#047857", primaryMid: "#065f46", primaryLight: "#059669", primaryPale: "#ecfdf5", accent: "#FFFFFF", accentLight: "rgba(255,255,255,0.18)", background: "#f7fffa", surface: "#FFFFFF", text: "#064e3b", textMuted: "#4b6b5c" },
+    sidebar: { background: "#047857", text: "#FFFFFF", textMuted: "rgba(255,255,255,0.68)", activeBackground: "rgba(255,255,255,0.18)", activeText: "#FFFFFF", borderColor: "rgba(255,255,255,0.14)", hoverBackground: "rgba(255,255,255,0.10)" },
+    topbar: { background: "#047857", text: "#FFFFFF" },
+  },
 } as const;
 
 export type ThemeKey = keyof typeof THEMES;
@@ -63,6 +81,9 @@ interface AppState {
   setActiveOrgId:    (orgId: string) => void;
   activeTheme:       ThemeKey;
   setTheme:          (theme: ThemeKey) => void;
+  darkMode:          boolean;
+  setDarkMode:       (enabled: boolean) => void;
+  toggleDarkMode:    () => void;
   commandBarOpen:    boolean;
   setCommandBarOpen: (open: boolean) => void;
 }
@@ -75,11 +96,29 @@ export const useAppStore = create<AppState>()(
       setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
       activeOrgId:       null,
       setActiveOrgId:    (orgId) => set({ activeOrgId: orgId }),
-      activeTheme:       "fintech",
+      activeTheme:       "green",
       setTheme:          (theme) => set({ activeTheme: theme }),
+      darkMode:          false,
+      setDarkMode:       (enabled) => set((state) => state.darkMode === enabled
+        ? state
+        : { darkMode: enabled, activeTheme: enabled ? "royal" : "green" }),
+      toggleDarkMode:    () => set((state) => {
+        const darkMode = !state.darkMode;
+        return { darkMode, activeTheme: darkMode ? "royal" : "green" };
+      }),
       commandBarOpen:    false,
       setCommandBarOpen: (open) => set({ commandBarOpen: open }),
     }),
-    { name: "salesmate-ui" }
+    {
+      name: "salesmate-ui",
+      version: 1,
+      migrate: (persistedState, version) => {
+        const state = persistedState as Partial<AppState>;
+        if (version === 0 && state.activeTheme === "fintech") {
+          return { ...state, activeTheme: state.darkMode ? "royal" : "green" } as AppState;
+        }
+        return state as AppState;
+      },
+    }
   )
 );

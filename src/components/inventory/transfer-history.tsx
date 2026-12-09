@@ -48,6 +48,7 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useAppAlert } from "@/components/ui/app-alert-provider";
 import { formatCurrency } from "@/lib/sales/format";
 import {
   updateTransferStatus,
@@ -115,6 +116,7 @@ export function TransferHistory({
   locations = [],
   products = [],
   canManage = true,
+  canDelete = false,
   currency = "GHS",
 }: {
   transfers?: TransferRow[];
@@ -122,9 +124,11 @@ export function TransferHistory({
   locations?: TransferFilterLocation[];
   products?: TransferFilterProduct[];
   canManage?: boolean;
+  canDelete?: boolean;
   currency?: string;
 }) {
   const router = useRouter();
+  const showAlert = useAppAlert();
   const [isPending, startTransition] = useTransition();
 
   // Tab filter: "all" | "completed" | "pending" | "cancelled"
@@ -164,7 +168,10 @@ export function TransferHistory({
       if (notificationRef.current && !notificationRef.current.contains(e.target as Node)) {
         setShowNotifications(false);
       }
-      if (actionMenuTransferId) {
+      const target = e.target;
+      const clickedTransferAction = target instanceof Element
+        && Boolean(target.closest("[data-transfer-action-menu], [data-transfer-action-trigger]"));
+      if (actionMenuTransferId && !clickedTransferAction) {
         setActionMenuTransferId(null);
       }
     };
@@ -172,18 +179,36 @@ export function TransferHistory({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [actionMenuTransferId]);
 
-  // Fetch real line items when a transfer detail drawer is opened
+  function openTransferDetails(transfer: TransferRow) {
+    setSelectedTransferForDetail(transfer);
+    setDetailItems(null);
+    setIsLoadingItems(true);
+  }
+
+  function closeTransferDetails() {
+    setSelectedTransferForDetail(null);
+    setDetailItems(null);
+    setIsLoadingItems(false);
+  }
+
   useEffect(() => {
-    if (selectedTransferForDetail) {
-      setIsLoadingItems(true);
-      getTransferItems(selectedTransferForDetail.id)
-        .then((items) => {
-          setDetailItems(items || []);
-        })
-        .finally(() => setIsLoadingItems(false));
-    } else {
-      setDetailItems(null);
-    }
+    if (!selectedTransferForDetail) return;
+    let cancelled = false;
+    getTransferItems(selectedTransferForDetail.id)
+      .then((items) => {
+        if (cancelled) return;
+        setDetailItems(items || []);
+        setIsLoadingItems(false);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error("Failed to load transfer line items:", error);
+        setDetailItems([]);
+        setIsLoadingItems(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedTransferForDetail]);
 
   // ── Real KPI Calculations directly from database records ─────────────────
@@ -257,16 +282,21 @@ export function TransferHistory({
 
   // Real Status Update Action
   const handleUpdateStatus = (transferId: string, newStatus: TransferStatus) => {
+    setActionMenuTransferId(null);
     startTransition(async () => {
-      const res = await updateTransferStatus(transferId, newStatus);
-      if (res?.error) {
-        alert(res.error);
-      } else {
-        setToastMessage(`Transfer status updated to ${newStatus.replace("_", " ")}.`);
-        setTimeout(() => setToastMessage(null), 3000);
-        router.refresh();
+      try {
+        const res = await updateTransferStatus(transferId, newStatus);
+        if (res?.error) {
+          void showAlert(res.error);
+          return;
+        }
+        setToastMessage(
+          res.warning ?? `Transfer status updated to ${newStatus.replace("_", " ")}.`
+        );
+        window.setTimeout(() => window.location.reload(), 300);
+      } catch (error) {
+        void showAlert(error instanceof Error ? error.message : "Could not update transfer status.");
       }
-      setActionMenuTransferId(null);
     });
   };
 
@@ -276,7 +306,7 @@ export function TransferHistory({
     startTransition(async () => {
       const res = await deleteTransfer(transferId);
       if (res?.error) {
-        alert(res.error);
+        void showAlert(res.error);
       } else {
         setToastMessage("Transfer successfully deleted and inventory restored.");
         setTimeout(() => setToastMessage(null), 3000);
@@ -335,7 +365,7 @@ export function TransferHistory({
   }, [transfers]);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-150 pb-16">
+    <div className="transfer-history-page space-y-6 animate-in fade-in duration-150 pb-16">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-5 right-5 z-50 flex items-center gap-3 rounded-2xl bg-emerald-700 px-5 py-3.5 text-white shadow-2xl animate-in slide-in-from-top-4">
@@ -396,7 +426,7 @@ export function TransferHistory({
                       <div
                         key={t.id}
                         onClick={() => {
-                          setSelectedTransferForDetail(t);
+                          openTransferDetails(t);
                           setShowNotifications(false);
                         }}
                         className="cursor-pointer rounded-xl bg-emerald-50/50 p-2.5 text-xs transition-colors hover:bg-emerald-100/60 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/60"
@@ -619,7 +649,7 @@ export function TransferHistory({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="h-10 w-full rounded-xl border border-ledger-200 bg-white pl-10 pr-4 text-xs text-ink-900 placeholder:text-ledger-400 shadow-xs focus:border-emerald-600 focus:outline-hidden dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
+              className="transfer-history-filter-control h-10 w-full rounded-xl border border-ledger-200 bg-white pl-10 pr-4 text-xs text-ink-900 placeholder:text-ledger-400 shadow-xs focus:border-emerald-600 focus:outline-hidden dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
             />
           </div>
 
@@ -631,7 +661,7 @@ export function TransferHistory({
                 setSelectedStatus(e.target.value);
                 setCurrentPage(1);
               }}
-              className="h-10 w-full appearance-none rounded-xl border border-ledger-200 bg-white px-3 pr-8 text-xs font-semibold text-ink-900 shadow-xs focus:border-emerald-600 focus:outline-hidden dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
+              className="transfer-history-filter-control h-10 w-full appearance-none rounded-xl border border-ledger-200 bg-white px-3 pr-8 text-xs font-semibold text-ink-900 shadow-xs focus:border-emerald-600 focus:outline-hidden dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
             >
               <option value="all">All Status</option>
               <option value="completed">Completed</option>
@@ -650,7 +680,7 @@ export function TransferHistory({
                 setSelectedLocation(e.target.value);
                 setCurrentPage(1);
               }}
-              className="h-10 w-full appearance-none rounded-xl border border-ledger-200 bg-white px-3 pr-8 text-xs font-semibold text-ink-900 shadow-xs focus:border-emerald-600 focus:outline-hidden dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
+              className="transfer-history-filter-control h-10 w-full appearance-none rounded-xl border border-ledger-200 bg-white px-3 pr-8 text-xs font-semibold text-ink-900 shadow-xs focus:border-emerald-600 focus:outline-hidden dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
             >
               <option value="all">All Locations</option>
               {locations.map((loc) => (
@@ -663,7 +693,7 @@ export function TransferHistory({
           </div>
 
           {/* 4. Date Range */}
-          <div className="lg:col-span-2 flex items-center gap-1 rounded-xl border border-ledger-200 bg-white px-2 py-1 shadow-xs dark:border-ledger-700 dark:bg-ink-950">
+          <div className="transfer-history-date-range lg:col-span-2 flex items-center gap-1 rounded-xl border border-ledger-200 bg-white px-2 py-1 shadow-xs dark:border-ledger-700 dark:bg-ink-950">
             <Calendar className="h-3.5 w-3.5 text-ledger-400 shrink-0" />
             <input
               type="date"
@@ -695,7 +725,7 @@ export function TransferHistory({
                 setCurrentPage(1);
               }}
               title="Reset Filters"
-              className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-ledger-200 bg-white px-3 text-xs font-semibold text-ink-900 shadow-xs hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
+              className="transfer-history-filter-control flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-ledger-200 bg-white px-3 text-xs font-semibold text-ink-900 shadow-xs hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-950 dark:text-white"
             >
               <RotateCcw className="h-3.5 w-3.5 text-ledger-400" />
               <span className="hidden sm:inline">Reset</span>
@@ -719,7 +749,7 @@ export function TransferHistory({
                 <th className="px-4 py-3 text-center min-w-[90px]">QUANTITY</th>
                 <th className="px-4 py-3 min-w-[110px]">STATUS</th>
                 <th className="px-4 py-3 min-w-[160px]">REQUESTED BY</th>
-                <th className="px-4 py-3 text-center w-16">ACTIONS</th>
+                <th className="px-4 py-3 text-center min-w-[90px]">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ledger-100 dark:divide-ledger-700/50">
@@ -785,7 +815,7 @@ export function TransferHistory({
                           <div>
                             <button
                               type="button"
-                              onClick={() => setSelectedTransferForDetail(row)}
+                              onClick={() => openTransferDetails(row)}
                               className="font-bold text-xs font-mono text-ink-900 hover:text-emerald-700 dark:text-white dark:hover:text-emerald-400 text-left"
                             >
                               {row.label}
@@ -874,6 +904,22 @@ export function TransferHistory({
                       <td className="px-4 py-3.5 text-center relative">
                         <button
                           type="button"
+                          aria-label={`Print transfer ${row.label}`}
+                          title="Print transfer slip"
+                          onClick={() => {
+                            window.open(
+                              `/inventory/transfers/${encodeURIComponent(row.id)}?print=1`,
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
+                          }}
+                          className="rounded-lg p-1.5 text-ledger-400 hover:bg-ledger-100 hover:text-ink-900 dark:hover:bg-white/[0.06] dark:hover:text-white"
+                        >
+                          <Printer className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          data-transfer-action-trigger
                           onClick={() => setActionMenuTransferId(isMenuOpen ? null : row.id)}
                           className="rounded-lg p-1.5 text-ledger-400 hover:bg-ledger-100 hover:text-ink-900 dark:hover:bg-white/[0.06] dark:hover:text-white"
                         >
@@ -882,11 +928,11 @@ export function TransferHistory({
 
                         {/* Action Popover Menu */}
                         {isMenuOpen && (
-                          <div className="absolute right-4 top-10 z-30 w-48 rounded-2xl border border-ledger-100 bg-white p-1.5 shadow-2xl dark:border-ledger-700 dark:bg-ink-900 animate-in fade-in duration-100 text-left">
+                          <div data-transfer-action-menu className="absolute right-4 top-10 z-30 w-48 rounded-2xl border border-ledger-100 bg-white p-1.5 shadow-2xl dark:border-ledger-700 dark:bg-ink-900 animate-in fade-in duration-100 text-left">
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedTransferForDetail(row);
+                                openTransferDetails(row);
                                 setActionMenuTransferId(null);
                               }}
                               className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-ink-900 hover:bg-ledger-50 dark:text-white dark:hover:bg-white/[0.04]"
@@ -895,36 +941,41 @@ export function TransferHistory({
                               View Items Breakdown
                             </button>
 
-                            {isPendingStatus && (
+                            {isPendingStatus && locations.some((location) => location.id === row.toLocationId) && (
                               <button
                                 type="button"
+                                disabled={isPending}
                                 onClick={() => handleUpdateStatus(row.id, "completed")}
-                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
                               >
                                 <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />
                                 Receive Stock (Complete)
                               </button>
                             )}
 
-                            {isPendingStatus && (
+                            {canManage && isPendingStatus && (
                               <button
                                 type="button"
+                                disabled={isPending}
                                 onClick={() => handleUpdateStatus(row.id, "cancelled")}
-                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
                               >
                                 <PackageX className="h-3.5 w-3.5 text-red-500" />
                                 Cancel Transfer
                               </button>
                             )}
 
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTransfer(row.id)}
-                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 border-t border-ledger-100 dark:border-ledger-700 mt-1 pt-1.5"
-                            >
-                              <Trash2 className="h-3.5 w-3.5 text-red-500" />
-                              Delete Record
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() => handleDeleteTransfer(row.id)}
+                                className="flex w-full items-center gap-2 rounded-xl border-t border-ledger-100 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-ledger-700 dark:text-red-400 dark:hover:bg-red-950/40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                                Delete Record
+                              </button>
+                            )}
                           </div>
                         )}
                       </td>
@@ -1047,7 +1098,7 @@ export function TransferHistory({
 
               <button
                 type="button"
-                onClick={() => setSelectedTransferForDetail(null)}
+                onClick={closeTransferDetails}
                 className="rounded-lg p-1.5 text-ledger-400 hover:bg-ledger-50 dark:hover:bg-white/[0.06]"
               >
                 <X className="h-5 w-5" />
@@ -1152,18 +1203,19 @@ export function TransferHistory({
               </Button>
 
               <div className="flex items-center gap-2">
-                {(selectedTransferForDetail.status === "pending" || selectedTransferForDetail.status === "in_transit") && (
+                {(selectedTransferForDetail.status === "pending" || selectedTransferForDetail.status === "in_transit")
+                  && locations.some((location) => location.id === selectedTransferForDetail.toLocationId) && (
                   <Button
                     type="button"
                     size="sm"
+                    disabled={isPending}
                     onClick={() => {
                       handleUpdateStatus(selectedTransferForDetail.id, "completed");
-                      setSelectedTransferForDetail(null);
                     }}
                     className="gap-1.5 rounded-xl bg-emerald-700 text-xs text-white hover:bg-emerald-800"
                   >
                     <CheckCircle className="h-3.5 w-3.5" />
-                    Receive &amp; Complete
+                    Receive Stock (Complete)
                   </Button>
                 )}
 
@@ -1171,7 +1223,7 @@ export function TransferHistory({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setSelectedTransferForDetail(null)}
+                  onClick={closeTransferDetails}
                   className="rounded-xl text-xs"
                 >
                   Close

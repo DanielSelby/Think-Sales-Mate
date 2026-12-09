@@ -19,6 +19,7 @@ export type PermissionAction =
   | "edit" 
   | "delete" 
   | "approve" 
+  | "import"
   | "export" 
   | "print";
 
@@ -101,6 +102,7 @@ export interface ManagedUser {
   phone: string;
   employeeId: string;
   avatarUrl?: string | null;
+  avatar?: File | null;
   role: RoleType | DbMemberRole | string;
   roleLabel?: string;
   status: UserStatus | DbMemberStatus;
@@ -112,13 +114,14 @@ export interface ManagedUser {
   lastSignInAt: string | null;
   joinedAt: string;
   isSelf: boolean;
-  twoFactorEnabled?: boolean;
+  twoFactorEnabled?: boolean | null;
   approvalPermissions?: ApprovalPermission;
   sessions?: UserSession[];
   branchScope?: "all" | "assigned" | "single";
   canViewOtherTransactions?: boolean;
   canCheckCrossBranchStock?: boolean;
   accessPermissions?: Record<string, unknown>;
+  priceGroups?: Array<"retail" | "wholesale" | "vip" | "special">;
   performance?: UserPerformanceMetrics;
   attentionReason?: "stale" | "failed_logins" | "locked" | "disabled" | "pending_invitation" | null;
 }
@@ -150,6 +153,19 @@ export interface ModulePermissionConfig {
   description: string;
   iconName: string;
   supportedActions: PermissionAction[];
+  pages?: PermissionPageConfig[];
+}
+
+export interface PermissionPageConfig {
+  key: string;
+  name: string;
+  tabs: PermissionTabConfig[];
+}
+
+export interface PermissionTabConfig {
+  key: string;
+  name: string;
+  supportedActions?: PermissionAction[];
 }
 
 export interface FieldChangeDiff {
@@ -223,7 +239,7 @@ export interface InvitationRecord {
   branchName: string;
   invitedBy: string;
   invitedAt: string;
-  expiresAt: string;
+  expiresAt?: string;
   status: "pending" | "accepted" | "expired";
 }
 
@@ -233,9 +249,6 @@ export interface UserFilterState {
   department: string;
   role: string;
   status: string;
-  dateCreated: string;
-  lastActive: string;
-  twoFactorOnly?: boolean;
   multiBranchOnly?: boolean;
   attentionOnly?: boolean;
 }
@@ -244,7 +257,7 @@ export type ActiveTab =
   | "users" 
   | "roles" 
   | "permissions" 
-  | "matrix" 
+  | "action_permissions"
   | "approvals" 
   | "branches" 
   | "audit" 

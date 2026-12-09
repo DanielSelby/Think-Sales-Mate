@@ -25,6 +25,7 @@ import { OverviewTab } from "./overview-tab";
 import { ChartOfAccountsTab } from "./chart-of-accounts-tab";
 import { JournalEntriesTab } from "./journal-entries-tab";
 import { BankReconciliationTab } from "./bank-reconciliation-tab";
+import { BankAccountsTab } from "./bank-accounts-tab";
 import { CustomerCreditWorkspace } from "./customer-credit-workspace";
 import { AccountsPayableTab } from "./accounts-payable-tab";
 import { FixedAssetsTab } from "./fixed-assets-tab";
@@ -33,26 +34,55 @@ import { TaxManagementTab } from "./tax-management-tab";
 import { AccountingSettingsTab } from "./accounting-settings-tab";
 import { AccountingSearchModal } from "./accounting-search-modal";
 import { AuditLogDrawer } from "./audit-log-drawer";
+import { RestaurantFinancialSummary, type RestaurantFinancialSummaryData } from "@/components/restaurant/restaurant-financial-summary";
+import { RestaurantSupplierInvoiceAging, type RestaurantSupplierInvoiceAgingRow } from "@/components/restaurant/restaurant-supplier-invoice-aging";
+import type { AccountsPayableItem } from "@/types/accounting";
+import type { AccountsReceivableItem } from "@/types/accounting";
+import type { LiveFinancialSnapshot } from "./financial-reports-tab";
+import type { AccountingAccount, AccountingSettings, FixedAsset, JournalEntry, TaxFilingSummary, TaxRateConfig } from "@/types/accounting";
+import type { CurrencyConfig } from "@/lib/currency";
 
-export function AccountingDashboard() {
+const TABS = [
+  { key: "overview", label: "Overview", icon: LayoutDashboard },
+  { key: "coa", label: "Chart of Accounts", icon: FolderTree },
+  { key: "journal", label: "Journal Entries", icon: FileEdit },
+  { key: "reconciliation", label: "Bank Reconciliation", icon: Landmark },
+  { key: "banking", label: "Bank Accounts", icon: Landmark },
+  { key: "receivables", label: "Accounts Receivable", icon: Receipt },
+  { key: "payables", label: "Accounts Payable", icon: ShoppingBag },
+  { key: "fixed_assets", label: "Fixed Assets", icon: Package },
+  { key: "reports", label: "Financial Reports", icon: FileSpreadsheet },
+  { key: "tax", label: "Tax Management", icon: Percent },
+  { key: "settings", label: "Settings", icon: Settings },
+];
+
+export function AccountingDashboard({ orgName, visibleTabKeys, initialPayables = [], initialBranches = [], initialBranchOptions = [], initialReceivables = [], customerCreditLimits = [], customerOutstandingById = {}, customerOutstandingByName = {}, initialAuditLogs = [], initialPayments = [], liveFinancialSnapshot, liveAccounts = [], liveJournalEntries = [], liveTaxSummary, liveTaxRates = [], liveTaxFilings = [], liveBankAccounts = [], liveBankTransactions = {}, liveBookTransactions = {}, liveFixedAssets = [], liveAccountingSettings, initialDateFrom, initialDateTo, liveCurrencyConfig, restaurantSummary, restaurantSupplierInvoices = [] }: { orgName: string; visibleTabKeys?: string[]; initialPayables?: AccountsPayableItem[]; initialBranches?: string[]; initialBranchOptions?: { id: string; name: string }[]; initialReceivables?: AccountsReceivableItem[]; customerCreditLimits?: { customerName: string; creditLimit: number | null }[]; customerOutstandingById?: Record<string, number>; customerOutstandingByName?: Record<string, number>; initialAuditLogs?: { userName: string; action: string; module: string; createdAt: string }[]; initialPayments?: { id: string; invoiceId: string; amount: number; paymentMethod: string; paymentDate: string; recordedBy: string; receivingBranch: string; invoiceBranch: string }[]; liveFinancialSnapshot?: LiveFinancialSnapshot; liveAccounts?: AccountingAccount[]; liveJournalEntries?: JournalEntry[]; liveTaxSummary?: { periodLabel: string; grossSales: number; outputTax: number; inputTax: number }; liveTaxRates?: TaxRateConfig[]; liveTaxFilings?: TaxFilingSummary[]; liveBankAccounts?: import("@/types/accounting").BankAccountItem[]; liveBankTransactions?: Record<string, import("@/types/accounting").BankStatementTransaction[]>; liveBookTransactions?: Record<string, import("@/types/accounting").BankBookTransaction[]>; liveFixedAssets?: FixedAsset[]; liveAccountingSettings?: AccountingSettings; initialDateFrom?: string; initialDateTo?: string; liveCurrencyConfig?: CurrencyConfig; restaurantSummary?: RestaurantFinancialSummaryData; restaurantSupplierInvoices?: RestaurantSupplierInvoiceAgingRow[] }) {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { activeTab, setActiveTab, currentCurrency, currentBranch } = useAccountingStore();
+  const { activeTab, setActiveTab, setCurrencyConfig } = useAccountingStore();
+  const currentCurrency = useAccountingStore((state) => state.currentCurrency);
+  const currentCurrencyCode = useAccountingStore((state) => state.currentCurrencyCode);
 
-  const [dateRangeText, setDateRangeText] = useState("May 1, 2026 - May 31, 2026");
+  const formatDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const [dateRangeText, setDateRangeText] = useState(() => `${formatDate(initialDateFrom ?? new Date().toISOString().slice(0, 10))} - ${formatDate(initialDateTo ?? new Date().toISOString().slice(0, 10))}`);
+  const [customDateFrom, setCustomDateFrom] = useState(initialDateFrom ?? "");
+  const [customDateTo, setCustomDateTo] = useState(initialDateTo ?? "");
   const [isDateMenuOpen, setIsDateMenuOpen] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isAuditDrawerOpen, setIsAuditDrawerOpen] = useState(false);
 
   // Quick Action Modals Trigger States
   const [openNewJournalModal, setOpenNewJournalModal] = useState(false);
-  const [openNewBillModal, setOpenNewBillModal] = useState(false);
+
+  useEffect(() => {
+    if (liveCurrencyConfig) setCurrencyConfig(liveCurrencyConfig.code, liveCurrencyConfig.symbol, liveCurrencyConfig);
+  }, [liveCurrencyConfig, setCurrencyConfig]);
 
   // Sync tab from URL if present
   useEffect(() => {
     const tabParam = searchParams.get("tab");
     if (tabParam && tabParam !== activeTab) {
-      setActiveTab(tabParam as any);
+      if (TABS.some((tab) => tab.key === tabParam)) setActiveTab(tabParam as any);
     }
   }, [searchParams, activeTab, setActiveTab]);
 
@@ -73,31 +103,19 @@ export function AccountingDashboard() {
     router.replace(`/accounting?tab=${tabKey}`, { scroll: false });
   };
 
-  const TABS = [
-    { key: "overview", label: "Overview", icon: LayoutDashboard },
-    { key: "coa", label: "Chart of Accounts", icon: FolderTree },
-    { key: "journal", label: "Journal Entries", icon: FileEdit },
-    { key: "reconciliation", label: "Bank Reconciliation", icon: Landmark },
-    { key: "receivables", label: "Accounts Receivable", icon: Receipt },
-    { key: "payables", label: "Accounts Payable", icon: ShoppingBag },
-    { key: "fixed_assets", label: "Fixed Assets", icon: Package },
-    { key: "reports", label: "Financial Reports", icon: FileSpreadsheet },
-    { key: "tax", label: "Tax Management", icon: Percent },
-    { key: "settings", label: "Settings", icon: Settings },
-  ];
+  const visibleTabs = TABS.filter((tab) => !visibleTabKeys || visibleTabKeys.includes(tab.key));
+  const effectiveActiveTab = visibleTabs.some((tab) => tab.key === activeTab) ? activeTab : (visibleTabs[0]?.key ?? "overview");
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="accounting-page space-y-6 pb-16">
       {/* ── Top Bar Header (Matches reference image header) ── */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {activeTab === "receivables" ? "Customer Credit Management" : "Accounting"}
+            Accounting
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {activeTab === "receivables"
-              ? "Manage customer balances, receivables, collections, and CRM activity."
-              : "Financial management, general ledger, and bookkeeping"}
+            Financial management, general ledger, and bookkeeping
           </p>
         </div>
 
@@ -125,24 +143,54 @@ export function AccountingDashboard() {
             {isDateMenuOpen && (
               <div className="absolute right-0 z-40 mt-1 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800 text-xs">
                 {[
-                  { label: "Today", val: "Today · May 31, 2026" },
-                  { label: "This Week", val: "May 25, 2026 - May 31, 2026" },
-                  { label: "This Month (Default)", val: "May 1, 2026 - May 31, 2026" },
-                  { label: "Last Month", val: "Apr 1, 2026 - Apr 30, 2026" },
-                  { label: "This Quarter", val: "Apr 1, 2026 - Jun 30, 2026" },
-                  { label: "Financial Year 2026", val: "Jan 1, 2026 - Dec 31, 2026" },
+                  ...(() => {
+                    const today = new Date();
+                    const startOfWeek = new Date(today);
+                    startOfWeek.setDate(today.getDate() - today.getDay());
+                    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+                    const endOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+                    const startOfYear = new Date(today.getFullYear(), 0, 1);
+                    const endOfYear = new Date(today.getFullYear(), 11, 31);
+                    const format = (date: Date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+                    return [
+                      { label: "Today", val: format(today), from: today.toISOString().slice(0, 10), to: today.toISOString().slice(0, 10) },
+                      { label: "This Week", val: `${format(startOfWeek)} - ${format(today)}`, from: startOfWeek.toISOString().slice(0, 10), to: today.toISOString().slice(0, 10) },
+                      { label: "This Month", val: `${format(startOfMonth)} - ${format(endOfMonth)}`, from: startOfMonth.toISOString().slice(0, 10), to: endOfMonth.toISOString().slice(0, 10) },
+                      { label: "Financial Year", val: `${format(startOfYear)} - ${format(endOfYear)}`, from: startOfYear.toISOString().slice(0, 10), to: endOfYear.toISOString().slice(0, 10) },
+                    ];
+                  })(),
                 ].map((item) => (
                   <button
                     key={item.label}
                     onClick={() => {
                       setDateRangeText(item.val);
                       setIsDateMenuOpen(false);
+                      router.replace(`/accounting?tab=${activeTab}&from=${item.from}&to=${item.to}`, { scroll: false });
                     }}
                     className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <span>{item.label}</span>
                   </button>
                 ))}
+                <div className="mt-1 border-t border-slate-100 p-2 dark:border-slate-700">
+                  <p className="mb-2 font-semibold text-slate-500 dark:text-slate-400">Custom date range</p>
+                  <div className="space-y-2">
+                    <input type="date" value={customDateFrom} onChange={(event) => setCustomDateFrom(event.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
+                    <input type="date" value={customDateTo} min={customDateFrom} onChange={(event) => setCustomDateTo(event.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
+                    <button
+                      type="button"
+                      disabled={!customDateFrom || !customDateTo || customDateTo < customDateFrom}
+                      onClick={() => {
+                        setDateRangeText(`${formatDate(customDateFrom)} - ${formatDate(customDateTo)}`);
+                        setIsDateMenuOpen(false);
+                        router.replace(`/accounting?tab=${activeTab}&from=${customDateFrom}&to=${customDateTo}`, { scroll: false });
+                      }}
+                      className="w-full rounded-lg bg-blue-600 px-2 py-1.5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Apply range
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -164,9 +212,9 @@ export function AccountingDashboard() {
       {/* ── Secondary Navigation: Multi-Tab Bar (Matches reference image tabs exactly) ── */}
       <div className="border-b border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-none">
         <nav className="flex space-x-1 sm:space-x-2 min-w-max" aria-label="Accounting Tabs">
-          {TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const Icon = tab.icon;
-            const isActive = activeTab === tab.key;
+            const isActive = effectiveActiveTab === tab.key;
             return (
               <button
                 key={tab.key}
@@ -187,49 +235,95 @@ export function AccountingDashboard() {
 
       {/* ── Active Tab View ── */}
       <div>
-        {activeTab === "overview" && (
+        {effectiveActiveTab === "overview" && (
+          <div className="space-y-5">
+          {restaurantSummary && <RestaurantFinancialSummary
+            summary={restaurantSummary}
+            currency={liveCurrencyConfig?.code ?? currentCurrencyCode}
+            periodLabel={`${initialDateFrom ?? ""} to ${initialDateTo ?? ""}`}
+            href="/restaurant?view=reports"
+          />}
+          {restaurantSupplierInvoices.length > 0 && <RestaurantSupplierInvoiceAging
+            invoices={restaurantSupplierInvoices}
+            currency={liveCurrencyConfig?.code ?? currentCurrencyCode}
+          />}
           <OverviewTab
+            liveSnapshot={liveFinancialSnapshot}
+            liveAccounts={liveAccounts}
+            liveJournalEntries={liveJournalEntries}
+            liveReceivables={initialReceivables}
+            livePayables={initialPayables}
+            dateFrom={initialDateFrom}
+            dateTo={initialDateTo}
             onOpenJournalModal={() => {
               setActiveTab("journal");
               setOpenNewJournalModal(true);
             }}
+            onOpenExpenseModal={() => {
+              router.push("/expenses/new");
+            }}
+            onOpenIncomeModal={() => {
+              setActiveTab("journal");
+              setOpenNewJournalModal(true);
+            }}
             onOpenBillModal={() => {
-              setActiveTab("payables");
-              setOpenNewBillModal(true);
+              router.push("/purchases/new");
             }}
             onOpenInvoiceModal={() => {
-              setActiveTab("receivables");
+              router.push("/accounting/invoices/new");
             }}
           />
+          </div>
         )}
 
-        {activeTab === "coa" && <ChartOfAccountsTab />}
+        {effectiveActiveTab === "coa" && <ChartOfAccountsTab initialAccounts={liveAccounts} initialBranches={initialBranchOptions} />}
 
-        {activeTab === "journal" && (
+        {effectiveActiveTab === "journal" && (
           <JournalEntriesTab
+            initialJournalEntries={liveJournalEntries}
+            initialAccounts={liveAccounts}
             initialOpenNewModal={openNewJournalModal}
             onModalClosed={() => setOpenNewJournalModal(false)}
+            dateFrom={initialDateFrom}
+            dateTo={initialDateTo}
+            orgName={orgName}
           />
         )}
 
-        {activeTab === "reconciliation" && <BankReconciliationTab />}
+        {effectiveActiveTab === "reconciliation" && <BankReconciliationTab initialBankAccounts={liveBankAccounts} initialBankTransactions={liveBankTransactions} initialBookTransactions={liveBookTransactions} />}
 
-        {activeTab === "receivables" && <CustomerCreditWorkspace />}
+        {effectiveActiveTab === "banking" && <BankAccountsTab initialBankAccounts={liveBankAccounts} />}
 
-        {activeTab === "payables" && (
-          <AccountsPayableTab
-            initialOpenBillModal={openNewBillModal}
-            onModalClosed={() => setOpenNewBillModal(false)}
-          />
+        {effectiveActiveTab === "receivables" && <CustomerCreditWorkspace initialReceivables={initialReceivables} initialBranchOptions={initialBranchOptions} initialBankAccounts={liveBankAccounts} customerCreditLimits={customerCreditLimits} customerOutstandingById={customerOutstandingById} customerOutstandingByName={customerOutstandingByName} initialAuditLogs={initialAuditLogs} initialPayments={initialPayments} />}
+
+        {effectiveActiveTab === "payables" && (
+          <div className="space-y-5">
+            {restaurantSupplierInvoices.length > 0 && <>
+              <div>
+                <h2 className="text-lg font-bold text-slate-950 dark:text-white">Restaurant ingredient payables</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Tracked separately from ERP product supplier invoices; payments and balances are posted to the configured Restaurant payable account.</p>
+              </div>
+              <RestaurantSupplierInvoiceAging
+                invoices={restaurantSupplierInvoices}
+                currency={liveCurrencyConfig?.code ?? currentCurrencyCode}
+                showManageLink
+              />
+            </>}
+            <AccountsPayableTab
+              initialPayables={initialPayables}
+              initialBankAccounts={liveBankAccounts}
+              initialBranches={initialBranches}
+            />
+          </div>
         )}
 
-        {activeTab === "fixed_assets" && <FixedAssetsTab />}
+        {effectiveActiveTab === "fixed_assets" && <FixedAssetsTab initialFixedAssets={liveFixedAssets} />}
 
-        {activeTab === "reports" && <FinancialReportsTab />}
+        {effectiveActiveTab === "reports" && <FinancialReportsTab orgName={orgName} dateFrom={initialDateFrom} dateTo={initialDateTo} liveSnapshot={liveFinancialSnapshot} liveAccounts={liveAccounts} liveJournalEntries={liveJournalEntries} />}
 
-        {activeTab === "tax" && <TaxManagementTab />}
+        {effectiveActiveTab === "tax" && <TaxManagementTab liveSummary={liveTaxSummary} initialTaxRates={liveTaxRates} initialTaxFilings={liveTaxFilings} />}
 
-        {activeTab === "settings" && <AccountingSettingsTab />}
+        {effectiveActiveTab === "settings" && <AccountingSettingsTab initialSettings={liveAccountingSettings} />}
       </div>
 
       {/* ── Global Search Modal (Ctrl + K) ── */}

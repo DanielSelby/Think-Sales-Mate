@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
-  Info, Plus, Trash2, Sparkles, ChevronRight, Loader2, ClipboardList, Eye, EyeOff, Lock,
+  Info, Plus, Trash2, Sparkles, ChevronRight, Loader2, ClipboardList, Eye, EyeOff, Lock, Pencil, Check,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,12 @@ import { ProductPicker, type PickableProduct } from "@/components/purchases/prod
 import { ProductRowCell } from "@/components/purchases/product-row-cell";
 import { AttachmentsDropzone, type StagedFile } from "@/components/purchases/attachments-dropzone";
 import { AddSupplierDialog } from "@/components/suppliers/add-supplier-dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { PurchaseStatus } from "@/types/database";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
+import { SmartProductSummary, useSmartProductLocator } from "@/components/transactions/smart-product-locator";
+import { MobileScannerPairing } from "@/components/pos/mobile-scanner-pairing";
 
 export interface SupplierOption {
   id: string;
@@ -97,6 +102,7 @@ interface AddPurchaseFormProps {
   bankAccounts: BankAccountOption[];
   currency: string;
   recommendations: Recommendation[];
+  mobileScannerEnabled?: boolean;
   /** Defaults to "create". Pass "edit" + purchaseId + initialValues to edit an existing purchase. */
   mode?: "create" | "edit";
   purchaseId?: string;
@@ -137,13 +143,15 @@ function lineTotal(line: LineItem) {
 
 export function AddPurchaseForm({
   suppliers, locations, projects, products, bankAccounts, currency, recommendations,
-  mode = "create", purchaseId, initialValues,
+  mode = "create", purchaseId, initialValues, mobileScannerEnabled = false,
 }: AddPurchaseFormProps) {
   const router = useRouter();
   const { activeTheme } = useAppStore();
   const theme = THEMES[activeTheme];
   const [isPending, startTransition] = React.useTransition();
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [transactionFeedback, setTransactionFeedback] = React.useState<{ kind: "success" | "error"; message: string } | null>(null);
+  const [missingProductName, setMissingProductName] = React.useState<string | null>(null);
 
   const isEdit = mode === "edit" && !!purchaseId && !!initialValues;
 
@@ -154,12 +162,15 @@ export function AddPurchaseForm({
   const [expectedDeliveryDate, setExpectedDeliveryDate] = React.useState(initialValues?.expectedDeliveryDate ?? "");
   const [reference, setReference] = React.useState(initialValues?.reference ?? "");
   const [invoiceNumber, setInvoiceNumber] = React.useState(initialValues?.invoiceNumber ?? "");
-  const [purchaseStatus, setPurchaseStatus] = React.useState<"" | "received" | "pending" | "ordered">("");
+  const [purchaseStatus, setPurchaseStatus] = React.useState<"" | PurchaseStatus | "pending">(
+    isEdit ? initialValues?.status ?? "draft" : ""
+  );
 
   // "Pending" in the dropdown maps to the same "draft" action your
   // Save as Draft button already uses — there's no separate "pending"
   // value in the purchases.status enum.
-  const STATUS_TO_ACTION: Record<"received" | "pending" | "ordered", "draft" | "ordered" | "received"> = {
+  const STATUS_TO_ACTION: Record<"draft" | "received" | "pending" | "ordered", "draft" | "ordered" | "received"> = {
+    draft: "draft",
     received: "received",
     pending: "draft",
     ordered: "ordered",
@@ -189,6 +200,7 @@ export function AddPurchaseForm({
         }))
       : []
   );
+  const smartLocator = useSmartProductLocator(items);
   const [discountAmount, setDiscountAmount] = React.useState(initialValues?.discountAmount ?? 0);
   const [shippingCost, setShippingCost] = React.useState(initialValues?.shippingCost ?? 0);
 
@@ -208,17 +220,11 @@ export function AddPurchaseForm({
   // refreshed `suppliers` prop includes it.
   const [addSupplierOpen, setAddSupplierOpen] = React.useState(false);
   const [pendingSupplierName, setPendingSupplierName] = React.useState<string | null>(null);
+  const [editingLineId, setEditingLineId] = React.useState<string | null>(null);
+  const [pendingRemoveKey, setPendingRemoveKey] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (!pendingSupplierName) return;
-    const match = suppliers.find((s) => s.name === pendingSupplierName);
-    if (match) {
-      setSupplierId(match.id);
-      setPendingSupplierName(null);
-    }
-  }, [suppliers, pendingSupplierName]);
-
-  const selectedSupplier = suppliers.find((s) => s.id === supplierId) ?? null;
+  const selectedSupplierId = supplierId || suppliers.find((supplier) => supplier.name === pendingSupplierName)?.id || suppliers[0]?.id || "";
+  const selectedSupplier = suppliers.find((supplier) => supplier.id === selectedSupplierId) ?? null;
 
   function onLocationChange(id: string) {
     setLocationId(id);
@@ -245,11 +251,23 @@ export function AddPurchaseForm({
           quantity: 1,
           unitPrice: product.costPrice,
           discountPercent: 0,
-          taxPercent: 15,
+          taxPercent: 0,
           quantityReceived: 0,
         },
       ];
     });
+  }
+
+  function handlePhoneBarcode(barcode: string): string | null {
+    const query = barcode.trim().toLocaleLowerCase();
+    const product = products.find((candidate) =>
+      candidate.barcode?.trim().toLocaleLowerCase() === query
+      || candidate.sku.trim().toLocaleLowerCase() === query,
+    );
+    if (!product) return `No product matches barcode "${barcode}".`;
+
+    addProduct(product);
+    return null;
   }
 
   // "Add Row" — a blank line the user fills in via the row's own inline
@@ -268,7 +286,7 @@ export function AddPurchaseForm({
         quantity: 1,
         unitPrice: 0,
         discountPercent: 0,
-        taxPercent: 15,
+        taxPercent: 0,
         quantityReceived: 0,
       },
     ]);
@@ -285,13 +303,18 @@ export function AddPurchaseForm({
           : l
       )
     );
+    setEditingLineId(null);
   }
 
   // Placeholder until the Add Product component is provided — it should
   // open that flow and, on save, likely call addProduct() so the new
   // product is inserted as a line here too.
   function handleAddProduct() {
-    setFormError("Add Product isn't wired up yet — send the component and I'll connect it.");
+    router.push("/inventory/new");
+  }
+
+  function handleMissingProduct(name: string) {
+    setMissingProductName(name);
   }
 
   function updateLine(key: string, patch: Partial<LineItem>) {
@@ -316,7 +339,13 @@ export function AddPurchaseForm({
       );
       return;
     }
-    setItems((prev) => prev.filter((l) => l.key !== key));
+    setPendingRemoveKey(key);
+  }
+
+  function confirmRemoveLine() {
+    if (!pendingRemoveKey) return;
+    setItems((prev) => prev.filter((l) => l.key !== pendingRemoveKey));
+    setPendingRemoveKey(null);
   }
 
   const computedLines = items.map((l) => ({ line: l, ...lineTotal(l) }));
@@ -337,7 +366,7 @@ export function AddPurchaseForm({
     }));
 
     return {
-      supplierId,
+      supplierId: selectedSupplierId,
       purchaseDate,
       expectedDeliveryDate: expectedDeliveryDate || null,
       reference: reference || null,
@@ -361,7 +390,7 @@ export function AddPurchaseForm({
 
   function buildUpdateInput() {
     return {
-      supplierId,
+      supplierId: selectedSupplierId,
       purchaseDate,
       expectedDeliveryDate: expectedDeliveryDate || null,
       reference: reference || null,
@@ -387,43 +416,49 @@ export function AddPurchaseForm({
       payFromAccount: payFromAccount || null,
       purchaseNote: purchaseNote || null,
       internalNote: internalNote || null,
+      status: (purchaseStatus === "pending" ? "draft" : purchaseStatus || initialValues?.status || "draft") as PurchaseStatus,
     };
   }
 
   function submit(action: "draft" | "ordered" | "received") {
     setFormError(null);
-    if (!supplierId) return setFormError("Select a supplier.");
+    if (!selectedSupplierId) return setFormError("Select a supplier.");
     if (!locationId) return setFormError("Select where this purchase will be received.");
     if (items.length === 0) return setFormError("Add at least one product.");
 
     startTransition(async () => {
       const result = await createPurchase(buildCreateInput(action));
       if (!result.ok) {
+        setTransactionFeedback({ kind: "error", message: result.error ?? "Review the purchase details and try again." });
         setFormError(result.error ?? "Something went wrong. Try again.");
         return;
       }
-      router.push(`/purchases/${result.purchaseId}`);
+      setTransactionFeedback({ kind: "success", message: "The purchase was created successfully." });
+      window.setTimeout(() => router.push(`/purchases/${result.purchaseId}`), 900);
     });
   }
 
   function submitEdit() {
     setFormError(null);
-    if (!supplierId) return setFormError("Select a supplier.");
+    if (!selectedSupplierId) return setFormError("Select a supplier.");
     if (!locationId) return setFormError("Select where this purchase will be received.");
     if (items.length === 0) return setFormError("Add at least one product.");
 
     startTransition(async () => {
       const result = await updatePurchase(purchaseId!, buildUpdateInput());
       if (!result.ok) {
+        setTransactionFeedback({ kind: "error", message: result.error ?? "Review the purchase details and try again." });
         setFormError(result.error ?? "Something went wrong. Try again.");
         return;
       }
-      router.push(`/purchases/${purchaseId}`);
+      setTransactionFeedback({ kind: "success", message: "The purchase was updated successfully." });
+      window.setTimeout(() => router.push(`/purchases/${purchaseId}`), 900);
     });
   }
 
   return (
-    <div className="space-y-5 pb-24">
+    <div className="procurement-page procurement-grid-lines purchase-page space-y-5 pb-24">
+      {transactionFeedback && <TransactionFeedback {...transactionFeedback} onClose={() => setTransactionFeedback(null)} />}
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -449,6 +484,12 @@ export function AddPurchaseForm({
             </>
           )}
         </div>
+        <ConfirmDialog
+          open={pendingRemoveKey !== null}
+          description="Remove this item from the purchase?"
+          onCancel={() => setPendingRemoveKey(null)}
+          onConfirm={confirmRemoveLine}
+        />
       </div>
 
       {/* Info banner */}
@@ -461,7 +502,7 @@ export function AddPurchaseForm({
 
       <div className="space-y-5">
           {/* Supplier & Purchase Details — merged card, matching the reference layout */}
-          <Card accent="neutral">
+          <Card plain>
             <CardHeader className="flex-row items-center justify-between gap-2 pb-3">
               <div className="flex items-center gap-2">
                 <ClipboardList className="h-4 w-4 text-ledger-400" />
@@ -490,12 +531,14 @@ export function AddPurchaseForm({
                 <div className="grid grid-cols-1 gap-x-5 gap-y-3 md:grid-cols-3">
                   <Field label="Supplier" required>
                     <div className="flex items-center gap-2">
-                      <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="flex-1">
-                        <option value="" disabled>Select supplier</option>
-                        {suppliers.map((s) => (
-                          <option key={s.id} value={s.id}>{s.name}</option>
-                        ))}
-                      </Select>
+                      <div className="min-w-0 flex-1">
+                        <Select value={selectedSupplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                          <option value="" disabled>Select supplier</option>
+                          {suppliers.map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
+                        </Select>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setAddSupplierOpen(true)}
@@ -547,11 +590,14 @@ export function AddPurchaseForm({
                     />
                   </Field>
                   {isEdit ? (
-                    <Field
-                      label="Purchase Status:"
-                      hint="Status can't be changed here — use Receive Items or the row actions on the purchase list to move this forward."
-                    >
-                      <Input value={PURCHASE_STATUS_LABEL[initialValues!.status]} disabled className="opacity-70" />
+                    <Field label="Purchase Status:" required hint="Update the purchase status before saving your changes.">
+                      <Select value={purchaseStatus} onChange={(e) => setPurchaseStatus(e.target.value as typeof purchaseStatus)}>
+                        <option value="draft">Draft</option>
+                        <option value="ordered">Ordered</option>
+                        <option value="partially_received">Partially Received</option>
+                        <option value="received">Received</option>
+                        <option value="cancelled">Cancelled</option>
+                      </Select>
                     </Field>
                   ) : (
                     <Field label="Purchase Status:" required hint="Pending saves as a draft, Ordered records the purchase, Received also receives the items and updates stock.">
@@ -614,7 +660,7 @@ export function AddPurchaseForm({
           </Card>
 
           {/* 4. Product table */}
-          <Card accent="neutral">
+          <Card plain>
             <CardHeader className="pb-3">
               <div className="flex items-center gap-2">
                 <StepBadge n={2} />
@@ -623,8 +669,18 @@ export function AddPurchaseForm({
                 </CardTitle>
               </div>
               <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
-                <ProductPicker products={products} onSelect={addProduct} className="max-w-none flex-1" theme={theme} />
+                <ProductPicker products={products} onSelect={addProduct} onNotFound={handleMissingProduct} className="max-w-none flex-1" theme={theme} />
                 <div className="flex shrink-0 items-center gap-2">
+                  {!isEdit && (
+                    <MobileScannerPairing
+                      enabled={mobileScannerEnabled}
+                      sourceModule="purchases"
+                      locationId={locationId}
+                      locationName={locations.find((location) => location.id === locationId)?.name ?? "Selected location"}
+                      disabled={!locationId}
+                      onBarcode={handlePhoneBarcode}
+                    />
+                  )}
                   <Button variant="outline" size="sm" onClick={addEmptyRow}>
                     <Plus className="h-3.5 w-3.5" /> Add Row
                   </Button>
@@ -642,8 +698,9 @@ export function AddPurchaseForm({
               </div>
             </CardHeader>
             <CardContent className="pt-0">
-              <div className="overflow-x-auto rounded-md border border-ledger-100 dark:border-ledger-700">
-                <table className="w-full text-left text-sm">
+              <SmartProductSummary products={products} rows={items} onLocate={smartLocator.locate} className="mb-3" />
+              <div className="purchase-entry-items-scroll overflow-x-auto rounded-md border border-ledger-100 dark:border-ledger-700">
+                <table className="purchase-line-grid w-full text-left text-sm">
                   <thead>
                     <tr
                       className="text-xs font-semibold text-white"
@@ -654,7 +711,7 @@ export function AddPurchaseForm({
                       <th className="px-3 py-2 font-semibold">SKU</th>
                       <th className="px-3 py-2 font-semibold">Barcode</th>
                       <th className="w-28 px-3 py-2 text-right font-semibold">Unit Price</th>
-                      <th className="w-20 px-3 py-2 text-right font-semibold">Qty</th>
+                      <th className="w-28 px-3 py-2 text-right font-semibold">Qty</th>
                       <th className="w-24 px-3 py-2 font-semibold">Unit</th>
                       <th className="w-24 px-3 py-2 text-right font-semibold">Disc. (%)</th>
                       <th className="w-20 px-3 py-2 text-right font-semibold">Tax (%)</th>
@@ -673,14 +730,21 @@ export function AddPurchaseForm({
                     {computedLines.map(({ line, total }, i) => {
                       const locked = line.quantityReceived > 0;
                       return (
-                        <tr key={line.key}>
+                        <tr key={line.key} ref={(element) => { smartLocator.rowRefs.current[line.key] = element; }} className={smartLocator.rowClassName(line.key)}>
                           <td className="px-3 py-2 text-ledger-400">{i + 1}</td>
                           <td className="px-3 py-2">
-                            <ProductRowCell
-                              products={products}
-                              currentName={line.name}
-                              onSelect={(p) => selectProductForLine(line.key, p)}
-                            />
+                            {editingLineId === line.key || !line.productId ? (
+                              <ProductRowCell
+                                products={products}
+                                currentName={line.name}
+                                onSelect={(p) => selectProductForLine(line.key, p)}
+                                onClose={() => setEditingLineId(null)}
+                                autoOpen={editingLineId === line.key}
+                                onNotFound={handleMissingProduct}
+                              />
+                            ) : (
+                              <span className="font-medium text-ink-900 dark:text-white">{line.name}</span>
+                            )}
                           </td>
                           <td className="px-3 py-2 font-mono text-xs text-ledger-500">{line.sku || "—"}</td>
                           <td className="px-3 py-2 font-mono text-xs text-ledger-500">{line.barcode ?? "—"}</td>
@@ -701,7 +765,7 @@ export function AddPurchaseForm({
                                 min={locked ? line.quantityReceived : 1}
                                 value={line.quantity}
                                 onChange={(e) => updateLine(line.key, { quantity: Math.max(1, Number(e.target.value)) })}
-                                className="h-8 w-full rounded border border-ledger-200 bg-white px-2 text-right text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                                className="h-9 min-w-20 w-full rounded border border-ledger-200 bg-white px-3 text-right text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
                               />
                               {locked && (
                                 <span
@@ -748,13 +812,24 @@ export function AddPurchaseForm({
                             {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                           </td>
                           <td className="px-3 py-2 text-right">
+                            {editingLineId !== line.key && line.productId && (
+                            <button type="button" onClick={() => setEditingLineId(line.key)} className="rounded p-1.5 text-ledger-400 hover:bg-ledger-50 hover:text-signal" aria-label="Edit product">
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            )}
+                            {editingLineId === line.key && (
+                            <button type="button" onClick={() => setEditingLineId(null)} className="rounded p-1.5 text-ledger-400 hover:bg-ledger-50 hover:text-signal" aria-label="Done editing">
+                              <Check className="h-4 w-4" />
+                            </button>
+                            )}
                             <button
-                              onClick={() => removeLine(line.key)}
-                              disabled={locked}
-                              title={locked ? `${line.quantityReceived} already received — can't remove` : undefined}
-                              className="rounded p-1.5 text-alert/70 hover:bg-alert-soft hover:text-alert disabled:cursor-not-allowed disabled:text-ledger-300 disabled:hover:bg-transparent"
+                            type="button"
+                            onClick={() => removeLine(line.key)}
+                            disabled={locked}
+                            title={locked ? `${line.quantityReceived} already received — can't remove` : undefined}
+                            className="rounded p-1.5 text-alert/70 hover:bg-alert-soft hover:text-alert disabled:cursor-not-allowed disabled:text-ledger-300 disabled:hover:bg-transparent"
                             >
-                              {locked ? <Lock className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                            {locked ? <Lock className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
                             </button>
                           </td>
                         </tr>
@@ -769,7 +844,7 @@ export function AddPurchaseForm({
           {/* Internal note + Attachments — the supplier-facing note now
               lives in the merged Supplier & Purchase Details card above. */}
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <Card accent="neutral">
+            <Card plain>
               <CardHeader className="pb-2">
                 <CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">
                   Internal Note
@@ -788,7 +863,7 @@ export function AddPurchaseForm({
               </CardContent>
             </Card>
 
-            <Card accent="neutral">
+            <Card plain>
               <CardHeader className="pb-2">
                 <CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">
                   Attach Documents
@@ -807,7 +882,7 @@ export function AddPurchaseForm({
               down here so Products above gets the full page width instead
               of being squeezed against a narrow sidebar. */}
           <div className="mt-3 grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <Card accent="signal">
+            <Card plain>
               <CardHeader className="pb-2">
                 <CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">
                   Purchase Summary
@@ -848,7 +923,7 @@ export function AddPurchaseForm({
               </CardContent>
             </Card>
 
-            <Card accent="neutral">
+            <Card plain>
               <CardHeader className="pb-2">
                 <CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">
                   Payment Information
@@ -857,7 +932,7 @@ export function AddPurchaseForm({
               <CardContent className="space-y-3 pt-0">
                 <Field label="Payment Method">
                   <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
-                    {["Bank Transfer", "Cash", "Mobile Money", "Cheque", "Credit"].map((m) => (
+                    {["Bank Transfer", "Cash", "MoMo", "Cheque", "Credit"].map((m) => (
                       <option key={m} value={m}>{m}</option>
                     ))}
                   </Select>
@@ -887,7 +962,7 @@ export function AddPurchaseForm({
             </Card>
 
             {recommendations.length > 0 && (
-              <Card accent="amber">
+              <Card plain>
                 <CardHeader className="flex-row items-center gap-2 pb-2">
                   <Sparkles className="h-4 w-4 text-amber" />
                   <CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">
@@ -925,7 +1000,7 @@ export function AddPurchaseForm({
           {isEdit ? (
             <Button variant="primary" size="md" onClick={submitEdit} disabled={isPending}>
               {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              Save Changes
+              Update Changes
             </Button>
           ) : (
             <div className="flex items-center gap-2">
@@ -933,7 +1008,7 @@ export function AddPurchaseForm({
                 <Button
                   variant="primary"
                   size="md"
-                  onClick={() => submit(STATUS_TO_ACTION[purchaseStatus])}
+                  onClick={() => submit(STATUS_TO_ACTION[purchaseStatus as keyof typeof STATUS_TO_ACTION])}
                   disabled={isPending}
                   className="bg-signal hover:bg-signal/90 dark:bg-signal dark:hover:bg-signal/90"
                 >
@@ -941,25 +1016,6 @@ export function AddPurchaseForm({
                   Save as {purchaseStatus === "pending" ? "Draft" : purchaseStatus === "ordered" ? "Ordered" : "Received"}
                 </Button>
               )}
-              <Button variant="secondary" size="md" onClick={() => submit("draft")} disabled={isPending}>
-                {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save as Draft
-              </Button>
-              <Button variant="primary" size="md" onClick={() => submit("ordered")} disabled={isPending}>
-                {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save Purchase
-              </Button>
-              <Button
-                variant="primary"
-                size="md"
-                onClick={() => submit("received")}
-                disabled={isPending}
-                className="bg-signal hover:bg-signal/90 dark:bg-signal dark:hover:bg-signal/90"
-              >
-                {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                <Plus className="h-4 w-4" />
-                Save &amp; Receive Items
-              </Button>
             </div>
           )}
         </div>
@@ -971,6 +1027,31 @@ export function AddPurchaseForm({
         currency={currency}
         onCreated={(name) => setPendingSupplierName(name)}
       />
+      <Dialog
+        open={!!missingProductName}
+        onClose={() => setMissingProductName(null)}
+        title="Product not found"
+        description={`No product matches "${missingProductName ?? ""}".`}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ledger-500 dark:text-ledger-300">
+            Add this product to your catalogue before continuing the purchase.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="md" onClick={() => setMissingProductName(null)}>Cancel</Button>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => {
+                const name = missingProductName;
+                if (name) router.push(`/inventory/new?name=${encodeURIComponent(name)}`);
+              }}
+            >
+              Add to Products
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

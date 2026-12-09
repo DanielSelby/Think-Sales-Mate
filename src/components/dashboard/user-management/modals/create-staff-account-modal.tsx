@@ -19,6 +19,8 @@ interface CreateStaffAccountModalProps {
   onClose: () => void;
   roles: RoleDefinition[];
   branches: UserBranch[];
+  companyWebsite?: string | null;
+  employeeNames?: string[];
   onCreateStaff: (formData: FormData) => Promise<CreateStaffAccountResult>;
 }
 
@@ -29,9 +31,19 @@ function makePassword() {
   return Array.from(values, (value, index) => alphabet[(value + index * 17) % alphabet.length]).join("");
 }
 
-function makeUsername(name: string) {
+function getCompanyDomain(website?: string | null) {
+  if (!website?.trim()) return "";
+  try {
+    return new URL(website.includes("://") ? website : `https://${website}`).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return website.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").split("/")[0].toLowerCase();
+  }
+}
+
+function makeUsername(name: string, companyWebsite?: string | null) {
   const base = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "");
-  return `${base || "staff"}.${Math.floor(100 + Math.random() * 900)}`.slice(0, 32);
+  const domain = getCompanyDomain(companyWebsite);
+  return domain ? `${base || "staff"}@${domain}` : base || "staff";
 }
 
 export function CreateStaffAccountModal({
@@ -39,6 +51,8 @@ export function CreateStaffAccountModal({
   onClose,
   roles,
   branches,
+  companyWebsite,
+  employeeNames = [],
   onCreateStaff
 }: CreateStaffAccountModalProps) {
   const [fullName, setFullName] = useState("");
@@ -47,8 +61,14 @@ export function CreateStaffAccountModal({
   const [employeeId, setEmployeeId] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [avatar, setAvatar] = useState<File | null>(null);
   const [department, setDepartment] = useState(DEPARTMENTS[0]);
-  const [role, setRole] = useState(roles[0]?.key ?? "staff");
+  const [role, setRole] = useState(
+    roles.find((item) => item.key === "sales_officer")?.key
+      ?? roles.find((item) => item.key !== "owner")?.key
+      ?? roles[0]?.key
+      ?? "staff"
+  );
   const [locationId, setLocationId] = useState(branches[0]?.id ?? "");
   const [branchScope, setBranchScope] = useState<"all" | "assigned" | "single">("assigned");
   const [secondaryBranches, setSecondaryBranches] = useState<string[]>([]);
@@ -61,9 +81,33 @@ export function CreateStaffAccountModal({
 
   if (!isOpen) return null;
 
+  const resetForm = () => {
+    setFullName("");
+    setUsername("");
+    setPassword("");
+    setEmployeeId("");
+    setEmail("");
+    setPhone("");
+    setAvatar(null);
+    setDepartment(DEPARTMENTS[0]);
+    setRole(
+      roles.find((item) => item.key === "sales_officer")?.key
+        ?? roles.find((item) => item.key !== "owner")?.key
+        ?? roles[0]?.key
+        ?? "staff"
+    );
+    setLocationId(branches[0]?.id ?? "");
+    setBranchScope("assigned");
+    setSecondaryBranches([]);
+    setCanViewOtherTransactions(true);
+    setCanCheckCrossBranchStock(false);
+    setApprovals({});
+    setError(null);
+  };
+
   const resetAndClose = () => {
     setCreatedCredentials(null);
-    setError(null);
+    resetForm();
     onClose();
   };
 
@@ -74,7 +118,7 @@ export function CreateStaffAccountModal({
     event.preventDefault();
     setError(null);
     setIsSubmitting(true);
-    const resolvedUsername = username.trim().toLowerCase() || makeUsername(fullName);
+    const resolvedUsername = makeUsername(fullName, companyWebsite);
     const resolvedPassword = password || makePassword();
     const formData = new FormData();
     formData.set("full_name", fullName);
@@ -83,6 +127,7 @@ export function CreateStaffAccountModal({
     formData.set("employee_id", employeeId);
     formData.set("email", email);
     formData.set("phone", phone);
+    if (avatar) formData.set("avatar", avatar);
     formData.set("department", department);
     formData.set("role", role);
     formData.set("location_id", locationId);
@@ -101,6 +146,7 @@ export function CreateStaffAccountModal({
           username: result.username ?? resolvedUsername,
           password: result.temporaryPassword ?? resolvedPassword
         });
+        resetForm();
       }
     } finally {
       setIsSubmitting(false);
@@ -141,15 +187,39 @@ export function CreateStaffAccountModal({
             <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={copyCredentials}><Copy className="mr-1.5 h-3.5 w-3.5" /> Copy credentials</Button><Button type="button" onClick={resetAndClose} className="bg-blue-600 text-white hover:bg-blue-700">Done</Button></div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+          <form onSubmit={handleSubmit} className="flex min-h-0 flex-col bg-white dark:bg-slate-900">
             <div className="space-y-5 overflow-y-auto p-6">
               {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
               <section className="space-y-3">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-ledger-500"><KeyRound className="h-3.5 w-3.5 text-blue-600" /> Employee information & credentials</div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="text-xs font-semibold text-ink-900 dark:text-white">Full name *<Input required value={fullName} onChange={(event) => setFullName(event.target.value)} className="mt-1 h-9 text-xs" placeholder="e.g. Kwame Mensah" /></label>
+                  <label className="text-xs font-semibold text-ink-900 dark:text-white">
+                    Profile photo
+                    <Input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => setAvatar(event.target.files?.[0] ?? null)} className="mt-1 h-9 text-xs" />
+                    <span className="mt-1 block text-[10px] font-normal text-ledger-400">Optional image, maximum 5MB.</span>
+                  </label>
+                  <label className="text-xs font-semibold text-ink-900 dark:text-white">
+                    Full name *
+                    <Input
+                      required
+                      list="hrm-employee-names"
+                      value={fullName}
+                      onChange={(event) => {
+                        setFullName(event.target.value);
+                        setUsername(makeUsername(event.target.value, companyWebsite));
+                      }}
+                      className="mt-1 h-9 text-xs"
+                      placeholder="Search an HR employee or enter a new name"
+                    />
+                    <datalist id="hrm-employee-names">
+                      {employeeNames.map((name) => <option key={name} value={name} />)}
+                    </datalist>
+                    <span className="mt-1 block text-[10px] font-normal text-ledger-400">
+                      Names saved in HRM are suggested automatically; manual names are also accepted.
+                    </span>
+                  </label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Employee ID<Input value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} className="mt-1 h-9 text-xs font-mono" placeholder="TS-EMP-015" /></label>
-                  <label className="text-xs font-semibold text-ink-900 dark:text-white">Username *<div className="mt-1 flex gap-2"><Input required value={username} onChange={(event) => setUsername(event.target.value)} className="h-9 text-xs font-mono" placeholder="kwame.mensah" /><Button type="button" variant="outline" size="sm" className="h-9 shrink-0 text-[11px]" onClick={() => setUsername(makeUsername(fullName))}>Generate</Button></div></label>
+                  <label className="text-xs font-semibold text-ink-900 dark:text-white">Username *<div className="mt-1 flex gap-2"><Input required readOnly value={username || makeUsername(fullName, companyWebsite)} className="h-9 text-xs font-mono" placeholder="kwame.mensah@company.com" /><Button type="button" variant="outline" size="sm" className="h-9 shrink-0 text-[11px]" onClick={() => setUsername(makeUsername(fullName, companyWebsite))}>Generate</Button></div></label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Password *<div className="mt-1 flex gap-2"><Input required minLength={8} type="text" value={password} onChange={(event) => setPassword(event.target.value)} className="h-9 text-xs font-mono" placeholder="Generate a secure password" /><Button type="button" variant="outline" size="sm" className="h-9 shrink-0 text-[11px]" onClick={() => setPassword(makePassword())}>Generate</Button></div></label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Email (optional)<Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1 h-9 text-xs" placeholder="name@company.com" /></label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Phone<Input value={phone} onChange={(event) => setPhone(event.target.value)} className="mt-1 h-9 text-xs" placeholder="+233 24 123 4567" /></label>

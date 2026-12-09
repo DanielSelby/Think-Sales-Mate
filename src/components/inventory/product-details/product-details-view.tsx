@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useTransition } from "react";
+import { useState, useMemo, useTransition, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -34,11 +34,16 @@ import {
   Package,
   Printer,
   ShieldCheck,
+  X,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useAppAlert } from "@/components/ui/app-alert-provider";
 import {
   ProductDetailsData,
   StockMovement,
+  calculateRunningBalances,
+  computeLedgerAnalytics,
   formatLedgerMoney,
   exportMovementsToExcel,
   exportMovementsToCSV,
@@ -52,6 +57,7 @@ import {
 } from "./stock-action-modals";
 import { ProductTabViews } from "./product-tab-views";
 import { deleteProduct, toggleProductActive, duplicateProduct } from "@/app/(dashboard)/inventory/actions";
+import { searchProductsForDetails, type ProductSearchResult } from "@/app/(dashboard)/inventory/stock-actions";
 
 interface ProductDetailsViewProps {
   initialData: ProductDetailsData;
@@ -71,6 +77,7 @@ const TABS = [
 
 export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
   const router = useRouter();
+  const showAlert = useAppAlert();
   const [product, setProduct] = useState<ProductDetailsData>(initialData);
   const [activeTab, setActiveTab] = useState<string>("Transactions");
 
@@ -78,8 +85,13 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
   const [typeFilter, setTypeFilter] = useState<string>("All Types");
   const [branchFilter, setBranchFilter] = useState<string>("All Branches");
   const [referenceFilter, setReferenceFilter] = useState<string>("All References");
-  const [dateRange, setDateRange] = useState<string>("May 1, 2025 - May 17, 2025");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [productSearch, setProductSearch] = useState("");
+  const [productSearchResults, setProductSearchResults] = useState<ProductSearchResult[]>([]);
+  const [showProductSearch, setShowProductSearch] = useState(false);
+  const [isSearchingProducts, setIsSearchingProducts] = useState(false);
 
   // Pagination states
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -100,9 +112,103 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
 
   const currency = product.currency || "GHS";
 
+  const selectedBranch = useMemo(
+    () => product.branches.find((branch) => branch.id === branchFilter) ?? null,
+    [branchFilter, product.branches]
+  );
+
+  const displayStockQuantity = branchFilter === "All Branches"
+    ? product.stockQuantity
+    : (selectedBranch?.quantity ?? 0);
+  const displayStockValue = displayStockQuantity * product.costPrice;
+
+  const activeLedgerMovements = useMemo(() => {
+    const baseMovements = branchFilter === "All Branches"
+      ? product.movements
+      : product.movements.filter((movement) => movement.branchId === branchFilter);
+
+    if (baseMovements.length === 0) {
+      return [];
+    }
+
+    return calculateRunningBalances(baseMovements);
+  }, [branchFilter, product.movements, product.stockQuantity, selectedBranch]);
+
+  const displayAnalytics = useMemo(() => {
+    if (branchFilter === "All Branches") {
+      return product.analytics;
+    }
+
+    if (!activeLedgerMovements.length) {
+      return {
+        totalInQty: 0,
+        totalOutQty: 0,
+        netMovement: 0,
+        totalPurchasesQty: 0,
+        totalSalesQty: 0,
+        totalAdjustmentsQty: 0,
+      };
+    }
+
+    const nonOpeningMovement = activeLedgerMovements
+      .filter((movement) => movement.type !== "Opening Stock")
+      .reduce((sum, movement) => sum + (movement.inQty ?? 0) - (movement.outQty ?? 0), 0);
+    const openingBalance = (selectedBranch?.quantity ?? 0) - nonOpeningMovement;
+    const summary = computeLedgerAnalytics(activeLedgerMovements, product.costPrice, openingBalance);
+    return summary.analytics;
+  }, [activeLedgerMovements, branchFilter, product.analytics, product.costPrice, selectedBranch]);
+
+  const displaySummary = useMemo(() => {
+    if (branchFilter === "All Branches") {
+      return product.summary;
+    }
+
+    const selectedQty = selectedBranch?.quantity ?? 0;
+    if (!activeLedgerMovements.length) {
+      return {
+        openingBalance: 0,
+        totalIn: 0,
+        totalOut: 0,
+        currentBalance: selectedQty,
+        stockValue: selectedQty * product.costPrice,
+      };
+    }
+
+    const nonOpeningMovement = activeLedgerMovements
+      .filter((movement) => movement.type !== "Opening Stock")
+      .reduce((sum, movement) => sum + (movement.inQty ?? 0) - (movement.outQty ?? 0), 0);
+    const openingBalance = selectedQty - nonOpeningMovement;
+    const computed = computeLedgerAnalytics(activeLedgerMovements, product.costPrice, openingBalance);
+    return {
+      ...computed.summary,
+      currentBalance: selectedQty,
+      stockValue: selectedQty * product.costPrice,
+    };
+  }, [activeLedgerMovements, branchFilter, product.costPrice, product.summary, selectedBranch]);
+
+  useEffect(() => {
+    const query = productSearch.trim();
+    if (!query) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setIsSearchingProducts(true);
+      const results = await searchProductsForDetails(query);
+      if (!cancelled) {
+        setProductSearchResults(results);
+        setIsSearchingProducts(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [productSearch]);
+
   // Filter movements
   const filteredMovements = useMemo(() => {
-    return product.movements.filter((m) => {
+    return activeLedgerMovements.filter((m) => {
       // Type filter
       if (typeFilter !== "All Types") {
         if (typeFilter === "Purchase" && m.type !== "Purchase") return false;
@@ -112,14 +218,30 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
         if (typeFilter === "Return" && !m.type.includes("Return")) return false;
       }
 
-      // Branch filter
-      if (branchFilter !== "All Branches" && m.branchName !== branchFilter) {
-        return false;
-      }
-
       // Reference filter
       if (referenceFilter !== "All References" && m.referenceType !== referenceFilter) {
         return false;
+      }
+
+      // Date range filter. Compare calendar dates in the user's local timezone so
+      // a transaction on the selected end date remains included.
+      if (dateFrom || dateTo) {
+        const movementDate = new Date(m.dateTime);
+        if (Number.isNaN(movementDate.getTime())) return false;
+
+        const movementDay = new Date(
+          movementDate.getFullYear(),
+          movementDate.getMonth(),
+          movementDate.getDate(),
+        ).getTime();
+        const fromDay = dateFrom
+          ? new Date(`${dateFrom}T00:00:00`).getTime()
+          : Number.NEGATIVE_INFINITY;
+        const toDay = dateTo
+          ? new Date(`${dateTo}T00:00:00`).getTime()
+          : Number.POSITIVE_INFINITY;
+
+        if (movementDay < fromDay || movementDay > toDay) return false;
       }
 
       // Search query (matches reference, user, or note)
@@ -133,7 +255,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
 
       return true;
     });
-  }, [product.movements, typeFilter, branchFilter, referenceFilter, searchQuery]);
+  }, [activeLedgerMovements, typeFilter, referenceFilter, dateFrom, dateTo, searchQuery]);
 
   // Paginated movements
   const totalEntries = filteredMovements.length;
@@ -151,6 +273,8 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
     setTypeFilter("All Types");
     setBranchFilter("All Branches");
     setReferenceFilter("All References");
+    setDateFrom("");
+    setDateTo("");
     setSearchQuery("");
     setCurrentPage(1);
     router.refresh();
@@ -161,7 +285,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
     startTransition(async () => {
       const res = await duplicateProduct(product.id);
       if (res?.error) {
-        alert(res.error);
+        void showAlert(res.error);
       } else {
         router.push("/inventory");
       }
@@ -174,7 +298,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
       const newActive = !product.isActive;
       const res = await toggleProductActive(product.id, newActive);
       if (res?.error) {
-        alert(res.error);
+        void showAlert(res.error);
       } else {
         setProduct((prev) => ({ ...prev, isActive: newActive }));
       }
@@ -187,7 +311,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
     startTransition(async () => {
       const res = await deleteProduct(product.id);
       if (res?.error) {
-        alert(res.error);
+        void showAlert(res.error);
       } else {
         router.push("/inventory");
       }
@@ -228,7 +352,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="product-page space-y-6">
       {/* ── Breadcrumb & Top Bar ────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -246,7 +370,8 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
           </nav>
 
           {/* Title with Back Button */}
-          <div className="mt-2 flex items-center gap-2.5">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
             <button
               onClick={() => router.back()}
               className="flex h-8 w-8 items-center justify-center rounded-xl border border-ledger-200 bg-white text-ink-900 transition-colors hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-white dark:hover:bg-white/[0.06]"
@@ -257,6 +382,77 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
             <h1 className="font-display text-2xl font-bold text-ink-900 dark:text-white">
               Product Details
             </h1>
+            </div>
+            <div className="relative w-full max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ledger-400" />
+              <input
+                value={productSearch}
+                onChange={(event) => {
+                  setProductSearch(event.target.value);
+                  setShowProductSearch(true);
+                  if (!event.target.value.trim()) {
+                    setProductSearchResults([]);
+                    setIsSearchingProducts(false);
+                  }
+                }}
+                onFocus={() => setShowProductSearch(true)}
+                placeholder="Search another product by name, SKU, or barcode"
+                aria-label="Search products"
+                className="h-10 w-full rounded-xl border border-ledger-200 bg-white pl-9 pr-9 text-sm text-ink-900 shadow-xs outline-none transition-colors focus:border-blue-500 dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+              />
+              {productSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProductSearch("");
+                    setShowProductSearch(false);
+                    setProductSearchResults([]);
+                    setIsSearchingProducts(false);
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ledger-400 hover:text-ink-900 dark:hover:text-white"
+                  aria-label="Clear product search"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+              {showProductSearch && productSearch.trim() && (
+                <div className="absolute left-0 right-0 top-12 z-40 overflow-hidden rounded-xl border border-ledger-200 bg-white shadow-xl dark:border-ledger-700 dark:bg-ink-900">
+                  {isSearchingProducts ? (
+                    <div className="flex items-center gap-2 px-3 py-3 text-xs text-ledger-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Searching products...
+                    </div>
+                  ) : productSearchResults.length > 0 ? (
+                    productSearchResults.map((result) => (
+                      <button
+                        key={result.id}
+                        type="button"
+                        onClick={() => {
+                          setShowProductSearch(false);
+                          setProductSearch("");
+                          setProductSearchResults([]);
+                          setIsSearchingProducts(false);
+                          router.push(`/inventory/${result.id}`);
+                        }}
+                        className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-ledger-50 dark:hover:bg-white/[0.06]"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-ink-900 dark:text-white">
+                            {result.name}
+                          </span>
+                          <span className="block truncate text-[11px] text-ledger-500">
+                            {result.sku}{result.barcode ? ` · ${result.barcode}` : ""}
+                          </span>
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-ledger-400" />
+                      </button>
+                    ))
+                  ) : (
+                    <div className="px-3 py-3 text-xs text-ledger-500">No matching products found.</div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -324,11 +520,11 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div>
                 <span className="text-ledger-400">Barcode</span>
                 <div className="mt-0.5 flex items-center gap-1 font-mono font-medium text-ink-900 dark:text-white">
-                  <span>{product.barcode || "8806094721234"}</span>
+                  <span>{product.barcode || "Not set"}</span>
                   <button
                     onClick={() => setShowBarcodeModal(true)}
                     className="text-blue-600 hover:text-blue-700 dark:text-blue-400"
-                    title="Print Barcode"
+                    title={product.barcode?.trim() ? "Print Barcode" : "Add a barcode to this product before printing"}
                   >
                     <BarcodeIcon className="h-3.5 w-3.5" />
                   </button>
@@ -477,6 +673,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                         setShowActionsMenu(false);
                         setShowBarcodeModal(true);
                       }}
+                      title={product.barcode?.trim() ? "Print Barcode Label" : "Add a barcode to this product before printing"}
                       className="flex w-full items-center gap-2.5 px-3.5 py-2 text-xs text-ledger-600 hover:bg-ledger-50 dark:text-ledger-300 dark:hover:bg-white/[0.06]"
                     >
                       <BarcodeIcon className="h-3.5 w-3.5 text-purple-500" />
@@ -519,11 +716,13 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               </span>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="font-display text-3xl font-bold text-blue-600 dark:text-blue-400">
-                  {product.stockQuantity}
+                  {displayStockQuantity}
                 </span>
               </div>
               <p className="text-xs text-ledger-400">
-                Across {product.branches.length} branches
+                {branchFilter === "All Branches"
+                  ? `Across ${product.branches.length} branches`
+                  : selectedBranch?.name ?? branchFilter}
               </p>
 
               <div className="my-3 border-t border-ledger-200/70 dark:border-ledger-700/60" />
@@ -532,7 +731,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                 Stock Value ({currency})
               </span>
               <p className="mt-1 font-display text-lg font-bold text-blue-700 dark:text-blue-300">
-                {formatLedgerMoney(product.summary.stockValue, currency)}
+                {formatLedgerMoney(displayStockValue, currency)}
               </p>
             </div>
           </div>
@@ -607,7 +806,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                 >
                   <option value="All Branches">All Branches</option>
                   {product.branches.map((b) => (
-                    <option key={b.id} value={b.name}>
+                    <option key={b.id} value={b.id}>
                       {b.name}
                     </option>
                   ))}
@@ -641,9 +840,31 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                 <label className="mb-1 block text-[11px] font-semibold text-ledger-400">
                   Date Range
                 </label>
-                <div className="flex h-9 items-center gap-2 rounded-xl border border-ledger-200 bg-white px-3 text-xs font-medium text-ink-900 shadow-xs dark:border-ledger-700 dark:bg-ink-900 dark:text-white">
-                  <Calendar className="h-3.5 w-3.5 text-ledger-400" />
-                  <span>{dateRange}</span>
+                <div className="flex h-9 items-center gap-1.5 rounded-xl border border-ledger-200 bg-white px-2.5 text-xs font-medium text-ink-900 shadow-xs dark:border-ledger-700 dark:bg-ink-900 dark:text-white">
+                  <Calendar className="h-3.5 w-3.5 shrink-0 text-ledger-400" />
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    max={dateTo || undefined}
+                    onChange={(e) => {
+                      setDateFrom(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    aria-label="Start date"
+                    className="w-[112px] bg-transparent text-[11px] outline-none dark:[color-scheme:dark]"
+                  />
+                  <span className="text-ledger-400">-</span>
+                  <input
+                    type="date"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    onChange={(e) => {
+                      setDateTo(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    aria-label="End date"
+                    className="w-[112px] bg-transparent text-[11px] outline-none dark:[color-scheme:dark]"
+                  />
                 </div>
               </div>
             </div>
@@ -718,7 +939,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div className="min-w-0">
                 <span className="text-[11px] font-medium text-ledger-400">Total In</span>
                 <p className="font-display text-base font-bold text-ink-900 dark:text-white">
-                  {product.analytics.totalInQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
+                  {displayAnalytics.totalInQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
                 </p>
               </div>
             </div>
@@ -731,7 +952,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div className="min-w-0">
                 <span className="text-[11px] font-medium text-ledger-400">Total Out</span>
                 <p className="font-display text-base font-bold text-ink-900 dark:text-white">
-                  {product.analytics.totalOutQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
+                  {displayAnalytics.totalOutQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
                 </p>
               </div>
             </div>
@@ -744,7 +965,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div className="min-w-0">
                 <span className="text-[11px] font-medium text-ledger-400">Net Movement</span>
                 <p className="font-display text-base font-bold text-ink-900 dark:text-white">
-                  +{product.analytics.netMovement} <span className="text-xs font-normal text-ledger-400">Qty</span>
+                  +{displayAnalytics.netMovement} <span className="text-xs font-normal text-ledger-400">Qty</span>
                 </p>
               </div>
             </div>
@@ -757,7 +978,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div className="min-w-0">
                 <span className="text-[11px] font-medium text-ledger-400">Total Purchases</span>
                 <p className="font-display text-base font-bold text-ink-900 dark:text-white">
-                  {product.analytics.totalPurchasesQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
+                  {displayAnalytics.totalPurchasesQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
                 </p>
               </div>
             </div>
@@ -770,7 +991,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div className="min-w-0">
                 <span className="text-[11px] font-medium text-ledger-400">Total Sales</span>
                 <p className="font-display text-base font-bold text-ink-900 dark:text-white">
-                  {product.analytics.totalSalesQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
+                  {displayAnalytics.totalSalesQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
                 </p>
               </div>
             </div>
@@ -783,7 +1004,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
               <div className="min-w-0">
                 <span className="text-[11px] font-medium text-ledger-400">Total Adjustments</span>
                 <p className="font-display text-base font-bold text-ink-900 dark:text-white">
-                  {product.analytics.totalAdjustmentsQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
+                  {displayAnalytics.totalAdjustmentsQty} <span className="text-xs font-normal text-ledger-400">Qty</span>
                 </p>
               </div>
             </div>
@@ -876,6 +1097,11 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                                         {m.subTypeNote}
                                       </span>
                                     )}
+                                    {m.type === "Import" && (
+                                      <span className="inline-flex rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700 dark:bg-purple-950/40 dark:text-purple-300">
+                                        Import
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                                 {isReturn && (
@@ -911,12 +1137,12 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                               </td>
 
                               {/* In Qty */}
-                              <td className="px-2 py-3 text-center font-bold text-ink-900 dark:text-white">
+                              <td className="px-2 py-3 text-center font-bold text-emerald-600 dark:text-emerald-400">
                                 {m.inQty !== null ? m.inQty : "-"}
                               </td>
 
                               {/* Out Qty */}
-                              <td className="px-2 py-3 text-center font-bold text-ink-900 dark:text-white">
+                              <td className="px-2 py-3 text-center font-bold text-red-600 dark:text-red-400">
                                 {m.outQty !== null ? m.outQty : "-"}
                               </td>
 
@@ -1073,31 +1299,31 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
                   <div className="flex justify-between text-ledger-500">
                     <span>Opening Balance</span>
                     <span className="font-semibold text-ink-900 dark:text-white">
-                      {product.summary.openingBalance}
+                      {displaySummary.openingBalance}
                     </span>
                   </div>
                   <div className="flex justify-between text-ledger-500">
                     <span>Total In</span>
                     <span className="font-semibold text-ink-900 dark:text-white">
-                      {product.summary.totalIn}
+                      {displaySummary.totalIn}
                     </span>
                   </div>
                   <div className="flex justify-between text-ledger-500">
                     <span>Total Out</span>
                     <span className="font-semibold text-ink-900 dark:text-white">
-                      {product.summary.totalOut}
+                      {displaySummary.totalOut}
                     </span>
                   </div>
                   <div className="flex justify-between text-ledger-500">
                     <span>Current Balance</span>
                     <span className="font-bold text-blue-600 dark:text-blue-400">
-                      {product.summary.currentBalance}
+                      {displaySummary.currentBalance}
                     </span>
                   </div>
                   <div className="flex justify-between border-t border-ledger-100 pt-2 text-ledger-500 dark:border-ledger-700">
                     <span>Stock Value ({currency})</span>
                     <span className="font-bold text-ink-900 dark:text-white">
-                      {formatLedgerMoney(product.summary.stockValue, currency)}
+                      {formatLedgerMoney(displaySummary.stockValue, currency)}
                     </span>
                   </div>
                 </div>
@@ -1205,7 +1431,7 @@ export function ProductDetailsView({ initialData }: ProductDetailsViewProps) {
       <BarcodePrintModal
         productName={product.name}
         sku={product.sku}
-        barcode={product.barcode || "8806094721234"}
+        barcode={product.barcode ?? ""}
         price={product.sellingPrice}
         currency={currency}
         isOpen={showBarcodeModal}

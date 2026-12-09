@@ -26,16 +26,19 @@ export function AddUserModal({
     fullName: "",
     email: "",
     phone: "",
-    employeeId: `TS-EMP-0${Math.floor(10 + Math.random() * 90)}`,
-    role: "sales_officer",
+    avatar: null as File | null,
+    avatarPreview: "",
+    employeeId: "",
+    role: roles.find((item) => item.key === "sales_officer")?.key
+      ?? roles.find((item) => item.key !== "owner")?.key
+      ?? roles[0]?.key
+      ?? "sales_officer",
     department: "Sales & Marketing",
-    locationId: branches[0]?.id ?? "b-head",
+    locationId: branches[0]?.id ?? "",
     secondaryBranches: [] as string[],
     branchScope: "assigned" as "all" | "assigned" | "single",
     canViewOtherTransactions: true,
     canCheckCrossBranchStock: false,
-    twoFactorEnforced: true,
-    sendInviteEmail: true,
     approvalStockTransfers: false,
     approvalPurchases: false,
     approvalExpenses: false,
@@ -78,20 +81,21 @@ export function AddUserModal({
       name: formData.fullName,
       fullName: formData.fullName,
       email: formData.email.trim().toLowerCase(),
-      phone: formData.phone || "+233 24 000 0000",
-      employeeId: formData.employeeId || `TS-EMP-${Date.now().toString().slice(-3)}`,
+      phone: formData.phone,
+      employeeId: formData.employeeId,
+      avatar: formData.avatar,
+      avatarUrl: formData.avatarPreview || null,
       role: formData.role,
       roleLabel: selectedRole?.name ?? "Sales Associate",
       status: "pending",
       department: formData.department,
       locationId: formData.locationId,
-      locationName: selectedBranch?.name ?? "Head Office",
+      locationName: selectedBranch?.name ?? null,
       secondaryBranches: formData.secondaryBranches,
       secondaryBranchNames: secondaryNames,
       branchScope: formData.branchScope,
       canViewOtherTransactions: formData.canViewOtherTransactions,
       canCheckCrossBranchStock: formData.canCheckCrossBranchStock,
-      twoFactorEnabled: formData.twoFactorEnforced,
       joinedAt: new Date().toISOString(),
       lastSignInAt: null,
       isSelf: false,
@@ -172,6 +176,31 @@ export function AddUserModal({
             {activeTab === "general" && (
               <div className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-ink-900 dark:text-white mb-1">
+                      Profile Photo
+                    </label>
+                    <div className="flex items-center gap-3 rounded-xl border border-dashed border-ledger-200 bg-ledger-50 p-3 dark:border-ledger-700 dark:bg-slate-800/50">
+                      <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                        {formData.avatarPreview ? (
+                          <img src={formData.avatarPreview} alt="Selected profile" className="h-full w-full object-cover" />
+                        ) : (
+                          "IMG"
+                        )}
+                      </div>
+                      <Input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0] ?? null;
+                          const preview = file ? URL.createObjectURL(file) : "";
+                          setFormData({ ...formData, avatar: file, avatarPreview: preview });
+                        }}
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-ink-900 dark:text-white mb-1">
                       Full Name <span className="text-red-500">*</span>
@@ -267,29 +296,9 @@ export function AddUserModal({
                 </div>
 
                 <div className="pt-2 border-t border-ledger-100 dark:border-ledger-800 space-y-2">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.sendInviteEmail}
-                      onChange={(e) => setFormData({ ...formData, sendInviteEmail: e.target.checked })}
-                      className="h-4 w-4 rounded border-ledger-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-xs text-ink-900 dark:text-white font-medium">
-                      Send welcome email with account activation link
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.twoFactorEnforced}
-                      onChange={(e) => setFormData({ ...formData, twoFactorEnforced: e.target.checked })}
-                      className="h-4 w-4 rounded border-ledger-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-xs text-ink-900 dark:text-white font-medium">
-                      Enforce Two-Factor Authentication (2FA) on first login
-                    </span>
-                  </label>
+                  <p className="text-xs text-ledger-500 dark:text-ledger-400">
+                    Two-factor enrollment is managed by the authentication provider and cannot be set from this form.
+                  </p>
                 </div>
               </div>
             )}

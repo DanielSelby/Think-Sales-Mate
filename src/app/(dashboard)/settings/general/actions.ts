@@ -3,14 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
-import { can } from "@/lib/rbac";
+import { canPermission } from "@/lib/rbac/permissions";
 import { updateCurrency } from "@/app/(dashboard)/settings/organization/actions";
 import { updateCurrencySettings, ensureCurrencySettings } from "@/app/(dashboard)/settings/currencies/actions";
 
 async function requireAdmin() {
   const context = await getCurrentOrgContext();
   if (!context) return { error: "Your session expired — please sign in again." } as const;
-  if (!can(context.role, "settings.edit")) {
+  if (!await canPermission("settings", "edit")) {
     return { error: "You don't have permission to edit general settings." } as const;
   }
   return { context } as const;
@@ -30,6 +30,10 @@ export interface GeneralSettingsRow {
   session_timeout_minutes: number;
   auto_logout_minutes: number;
   default_landing_page: string;
+  offline_enabled: boolean;
+  offline_sync_mode: "automatic" | "approval" | "manual";
+  offline_data_load_mode: "automatic" | "approval" | "manual";
+  block_credit_limit_exceeded: boolean;
 }
 
 export async function getGeneralSettings(orgId: string): Promise<GeneralSettingsRow | null> {
@@ -37,7 +41,7 @@ export async function getGeneralSettings(orgId: string): Promise<GeneralSettings
   const { data } = await supabase
     .from("org_general_settings")
     .select(
-      "business_short_name, default_language, timezone, date_format, time_format, financial_year_start, default_tax_rate, enable_barcode_scanning, enable_notifications, enable_email_alerts, session_timeout_minutes, auto_logout_minutes, default_landing_page"
+      "business_short_name, default_language, timezone, date_format, time_format, financial_year_start, default_tax_rate, enable_barcode_scanning, enable_notifications, enable_email_alerts, session_timeout_minutes, auto_logout_minutes, default_landing_page, offline_enabled, offline_sync_mode, offline_data_load_mode, block_credit_limit_exceeded"
     )
     .eq("org_id", orgId)
     .maybeSingle();
@@ -61,6 +65,10 @@ export interface GeneralSettingsFields {
   sessionTimeoutMinutes: number;
   autoLogoutMinutes: number;
   defaultLandingPage: string;
+  offlineEnabled: boolean;
+  offlineSyncMode: "automatic" | "approval" | "manual";
+  offlineDataLoadMode: "automatic" | "approval" | "manual";
+  blockCreditLimitExceeded: boolean;
 }
 
 export async function saveGeneralSettings(fields: GeneralSettingsFields) {
@@ -118,6 +126,10 @@ export async function saveGeneralSettings(fields: GeneralSettingsFields) {
       session_timeout_minutes: fields.sessionTimeoutMinutes,
       auto_logout_minutes: fields.autoLogoutMinutes,
       default_landing_page: fields.defaultLandingPage,
+      offline_enabled: fields.offlineEnabled,
+      offline_sync_mode: fields.offlineSyncMode,
+      offline_data_load_mode: fields.offlineDataLoadMode,
+      block_credit_limit_exceeded: fields.blockCreditLimitExceeded,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "org_id" }
@@ -142,6 +154,10 @@ const DEFAULTS: GeneralSettingsRow = {
   session_timeout_minutes: 30,
   auto_logout_minutes: 30,
   default_landing_page: "/dashboard",
+  offline_enabled: true,
+  offline_sync_mode: "automatic",
+  offline_data_load_mode: "automatic",
+  block_credit_limit_exceeded: false,
 };
 
 export async function resetGeneralSettings() {

@@ -1,4 +1,5 @@
 import type { Database, SaleStatus } from "@/types/database";
+import { formatMoney } from "@/lib/currency";
 
 export type PaymentStatus = "paid" | "partially_paid" | "pending";
 
@@ -32,18 +33,17 @@ export function formatInvoiceNumber(saleNumber: number) {
   return `INV-${new Date().getFullYear()}-${String(saleNumber).padStart(5, "0")}`;
 }
 
+export function formatPosReceiptNumber(saleNumber: number, saleDate?: string | null) {
+  const year = saleDate && /^\d{4}/.test(saleDate) ? saleDate.slice(0, 4) : String(new Date().getFullYear());
+  return `POS-${year}-${String(saleNumber).padStart(5, "0")}`;
+}
+
+export function formatSaleReceiptNumber(saleNumber: number, saleDate: string, isPosSale: boolean) {
+  return isPosSale ? formatPosReceiptNumber(saleNumber, saleDate) : formatInvoiceNumber(saleNumber);
+}
+
 export function formatCurrency(amount: number, currency: Database["public"]["Tables"]["organizations"]["Row"]["currency"] = "GHS") {
-  try {
-    const numeric = new Intl.NumberFormat("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(amount);
-    if (currency === "GHS") return `GH₵ ${numeric}`;
-    return new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
-  } catch {
-    // Fallback if currency code from org settings isn't ISO-4217 valid
-    return `${currency === "GHS" ? "GH₵" : currency} ${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
+  return formatMoney(amount, currency);
 }
 
 export function formatDateTime(iso: string) {

@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
 import { createClient } from "@/lib/supabase/server";
+import { getEnabledOrganizationModules } from "@/lib/supabase/platform-admin";
 import {
   StockTransferForm,
   type TransferLocation,
@@ -15,6 +16,7 @@ export default async function NewStockTransferPage({ searchParams }: { searchPar
   if (!context) return null;
 
   const supabase = await createClient();
+  const mobileScannerEnabled = (await getEnabledOrganizationModules(context.orgId)).includes("POS:Mobile Scanner");
   const { requestId } = await searchParams;
 
   const [{ data: locationRows }, { data: productRows }, { data: stockLevelRows }, { data: recentRows }] = await Promise.all([
@@ -27,11 +29,14 @@ export default async function NewStockTransferPage({ searchParams }: { searchPar
       .order("name"),
     supabase
       .from("products")
-      .select("id, sku, name, unit_price, cost_price")
+      .select("id, sku, name, barcode, category, image_urls, unit_price, cost_price")
       .eq("org_id", context.orgId)
       .eq("is_active", true)
       .order("name"),
-    supabase.from("product_stock_levels").select("product_id, location_id, quantity").eq("org_id", context.orgId),
+    (() => {
+      let query = supabase.from("product_stock_levels").select("product_id, location_id, quantity").eq("org_id", context.orgId);
+      return context.isBranchScoped ? query.in("location_id", context.allowedLocationIds) : query;
+    })(),
     supabase
       .from("stock_transfers")
       .select(
@@ -42,7 +47,10 @@ export default async function NewStockTransferPage({ searchParams }: { searchPar
       .limit(3)
   ]);
 
-  const locations: TransferLocation[] = (locationRows ?? []).map((l) => ({
+  const visibleLocationRows = context.isBranchScoped && context.allowedLocationIds.length > 0
+    ? (locationRows ?? []).filter((location) => context.allowedLocationIds.includes(location.id))
+    : (locationRows ?? []);
+  const locations: TransferLocation[] = visibleLocationRows.map((l) => ({
     id: l.id,
     name: l.name,
     type: l.location_type
@@ -52,6 +60,9 @@ export default async function NewStockTransferPage({ searchParams }: { searchPar
     id: p.id,
     sku: p.sku,
     name: p.name,
+    barcode: p.barcode,
+    category: p.category,
+    imageUrl: p.image_urls?.[0] ?? null,
     unitCost: p.cost_price ?? p.unit_price
   }));
 
@@ -121,6 +132,7 @@ export default async function NewStockTransferPage({ searchParams }: { searchPar
       currentUserName={context.userEmail ? context.userEmail.split("@")[0] : "Daniel Kofi"}
       currentUserRole={context.role || "Administrator"}
       currency={context.currency || "GHS"}
+      mobileScannerEnabled={mobileScannerEnabled}
       initialTransfer={initialTransfer}
     />
   );

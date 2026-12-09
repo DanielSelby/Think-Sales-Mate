@@ -1,19 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import {
   LayoutDashboard, ShoppingCart, Boxes, Users, Contact,
   Wallet, Landmark, Receipt, Package, FolderKanban,
   BarChart3, Settings, Sparkles, Lock,
-  ChevronLeft, ChevronRight, ChevronDown,
+  ChevronDown,
   Truck, ClipboardEdit, Users2, FileText, Tag,
   PlusCircle, List, ShoppingBag, LayoutGrid, CalendarClock, Layers, Upload,Clock3,
-  Inbox, Headphones, MessageSquare, DollarSign,
+  Inbox, Headphones, MessageSquare, DollarSign, GitMerge, ClipboardCheck, ShieldCheck, ShieldAlert,
+  Star, Building2, UserPlus, GraduationCap, PackageCheck, Network,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAppStore, THEMES } from "@/store/useAppStore";
+import { NAV_ITEMS as SHARED_NAV_ITEMS, SETTINGS_CHILDREN as SHARED_SETTINGS_CHILDREN } from "./navigation";
+export { NAV_ITEMS } from "./navigation";
+
+const PREFETCH_ROUTES = new Set([
+  "/dashboard",
+  "/pos",
+  "/sales",
+  "/sales/new",
+  "/inventory",
+  "/purchases",
+  "/expenses",
+]);
 
 export interface NavChild {
   label: string;
@@ -29,11 +42,17 @@ export interface NavItem {
   children?: NavChild[];
 }
 
-export const NAV_ITEMS: NavItem[] = [
+const LEGACY_NAV_ITEMS: NavItem[] = [
   {
     label: "Dashboard",
     href:  "/dashboard",
     icon:  LayoutDashboard,
+    status: "live",
+  },
+  {
+    label: "Approval Center",
+    href: "/approvals",
+    icon: ClipboardCheck,
     status: "live",
   },
   {
@@ -50,7 +69,7 @@ export const NAV_ITEMS: NavItem[] = [
     icon:  Receipt,
     status: "live",
     children: [
-      { label: "All Sales",                href: "/sales",               icon: List        },
+      { label: "All Sales",                href: "/sales/all",           icon: List        },
       { label: "New Sale",                 href: "/sales/new",           icon: PlusCircle  },
       { label: "Drafts & Quotations List", href: "/sales/drafts",        icon: Clock3     },
       
@@ -91,9 +110,13 @@ export const NAV_ITEMS: NavItem[] = [
     status: "live",
     children: [
       { label: "All Products",           href: "/inventory",                icon: List         },
+      { label: "Product Categories",     href: "/inventory/categories",     icon: LayoutGrid   },
+      { label: "Return Products Management", href: "/inventory/return-products", icon: PackageCheck },
       { label: "Add Product",            href: "/inventory/new",             icon: PlusCircle   },
       { label: "Import Products",        href: "/inventory/import",          icon: Upload       },
       { label: "Price Management",       href: "/inventory/prices",           icon: DollarSign   },
+      { label: "Merge Products",         href: "/inventory/merge",            icon: GitMerge     },
+      { label: "Duplicate Review Center", href: "/inventory/duplicates",       icon: ClipboardCheck },
     ],
   },
   {
@@ -142,6 +165,15 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Employees", href: "/hrm/employees", icon: Users2 },
       { label: "Attendance", href: "/hrm/attendance", icon: CalendarClock },
       { label: "Leave Management", href: "/hrm/leave", icon: ClipboardEdit },
+      { label: "Payroll", href: "/hrm/payroll", icon: Wallet },
+      { label: "Performance Reviews", href: "/hrm/performance-reviews", icon: Star },
+      { label: "Departments", href: "/hrm/departments", icon: Building2 },
+      { label: "Recruitment", href: "/hrm/recruitment", icon: UserPlus },
+      { label: "Training & Development", href: "/hrm/training", icon: GraduationCap },
+      { label: "Asset Assignment", href: "/hrm/asset-assignment", icon: PackageCheck },
+      { label: "Discipline & Incidents", href: "/hrm/discipline", icon: ShieldAlert },
+      { label: "Organization Chart", href: "/hrm/organization-chart", icon: Network },
+      { label: "Reports & Analytics", href: "/hrm/reports", icon: BarChart3 },
     ],
   },
   {
@@ -154,54 +186,69 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Chart of Accounts",   href: "/accounting?tab=coa",            icon: List },
       { label: "Journal Entries",     href: "/accounting?tab=journal",        icon: FileText },
       { label: "Bank Reconciliation", href: "/accounting?tab=reconciliation", icon: Landmark },
+      { label: "Bank Accounts", href: "/banking", icon: Landmark },
       { label: "Customer Credit Management", href: "/accounting?tab=receivables", icon: Receipt },
       { label: "Accounts Payable",    href: "/accounting?tab=payables",       icon: ShoppingBag },
       { label: "Reports",             href: "/accounting?tab=reports",        icon: BarChart3 },
     ],
   },
-  { label: "Banking",       href: "/banking",    icon: Landmark,     status: "live" },
+  { label: "End Of Day Accounts", href: "/banking/cash-closing", icon: ClipboardCheck, status: "live" },
   { label: "Assets",        href: "/assets",     icon: Package,      status: "live" },
   { label: "Projects",      href: "/projects",   icon: FolderKanban, status: "live" },
-  { label: "Reports",       href: "/reports",    icon: BarChart3,    status: "live" },
-  { label: "AI Assistant",  href: "/ai",         icon: Sparkles,     status: "live" },
+  {
+    label: "Business Report", href: "/reports", icon: BarChart3, status: "live",
+    children: [
+      { label: "Business Report Overview", href: "/reports", icon: BarChart3 },
+      { label: "Branch Performance", href: "/reports/branch-performance", icon: BarChart3 },
+    ],
+  },
+  { label: "Fraud & Anomaly Detection", href: "/fraud", icon: ShieldAlert, status: "live" },
+  { label: "ThinkSales Ai Agent", href: "/ai", icon: Sparkles, status: "live" },
   { label: "Communication", href: "/communication", icon: MessageSquare, status: "live" },
   { label: "User Management", href: "/settings/organization", icon: Users2, status: "live" },
 ];
 
-const SETTINGS_CHILDREN: NavChild[] = [
-  { label: "Overview",      href: "/settings"              },
-  { label: "Company",       href: "/settings/company"      },
-  { label: "Users",         href: "/settings/organization" },
-  { label: "Team",          href: "/settings/team"         },
-  { label: "Locations",     href: "/settings/locations"    },
-  { label: "Currencies",    href: "/settings/currencies"   },
-  { label: "Customer Ordering", href: "/settings/customer-ordering" },
-  { label: "Billing",       href: "/settings/billing"      },
-  { label: "Members",       href: "/settings/members"      },
-  { label: "Integrations", href: "/settings/integrations" },
-];
-
 // ── Reusable child list ───────────────────────────────────────
 
-function ChildLinks({ items, sidebar }: {
+function ChildLinks({ items, sidebar, onNavigate }: {
   items:   NavChild[];
   sidebar: { text: string; textMuted: string; borderColor: string };
+  onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   return (
     <div className="ml-6 mt-0.5 mb-0.5 pl-3 space-y-0.5"
       style={{ borderLeft: `1px solid ${sidebar.borderColor}` }}>
       {items.map(child => {
         const Icon        = child.icon;
-        const childActive = pathname === child.href;
+        const childUrl = new URL(child.href, "http://localhost");
+        const childActive =
+          pathname === childUrl.pathname &&
+          Array.from(childUrl.searchParams.entries()).every(
+            ([key, value]) => searchParams.get(key) === value
+          );
         return (
           <Link
             key={child.href}
             href={child.href}
-            className="flex items-center gap-2 rounded-lg py-1.5 px-2 text-[13px] transition-all"
-            style={{ color: childActive ? sidebar.text : sidebar.textMuted, fontWeight: childActive ? 600 : 400 }}
+            onClick={onNavigate}
+            prefetch={PREFETCH_ROUTES.has(childUrl.pathname)}
+            aria-current={childActive ? "page" : undefined}
+            className="flex items-center gap-2 rounded-lg py-1.5 px-2 text-[13px] transition-all duration-150"
+            style={{
+              color: childActive ? sidebar.text : sidebar.textMuted,
+              fontWeight: childActive ? 700 : 400,
+              backgroundColor: childActive ? `${sidebar.text}14` : "transparent",
+              boxShadow: childActive ? "0 2px 8px rgba(15, 23, 42, 0.12)" : "none",
+              transform: childActive ? "translateX(3px) scale(1.01)" : "translateX(0) scale(1)",
+            }}
             onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = sidebar.text; }}
-            onMouseLeave={e => { if (!childActive) (e.currentTarget as HTMLElement).style.color = sidebar.textMuted; }}
+            onMouseLeave={e => {
+              if (!childActive) {
+                (e.currentTarget as HTMLElement).style.color = sidebar.textMuted;
+              }
+            }}
           >
             {Icon && <Icon className="h-3 w-3 shrink-0 opacity-70" />}
             {child.label}
@@ -212,13 +259,13 @@ function ChildLinks({ items, sidebar }: {
   );
 }
 
-export function Sidebar({ collapsed }: { collapsed: boolean }) {
+export function Sidebar({ collapsed, enabledModules, systemLogoUrl, systemName = "ThinkSales ERP Pro", mobileOpen = false, onNavigate }: { collapsed: boolean; enabledModules?: string[]; systemLogoUrl?: string | null; systemName?: string; mobileOpen?: boolean; onNavigate?: () => void }) {
   const pathname  = usePathname();
-  const { activeTheme, toggleSidebar } = useAppStore();
+  const { activeTheme } = useAppStore();
   const theme     = THEMES[activeTheme];
   const sidebar   = {
     ...theme.sidebar,
-    background: `${theme.colors.primary}16`,
+    background: theme.colors.primaryPale,
     text: theme.colors.text,
     textMuted: theme.colors.textMuted,
     activeBackground: theme.colors.primary,
@@ -228,8 +275,9 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
   };
 
   const [openGroup, setOpenGroup] = useState<string | null>(() => {
+    if (pathname.startsWith("/settings")) return "settings";
     // Auto-open the group containing the current path on first render
-    const active = NAV_ITEMS.find(item =>
+    const active = SHARED_NAV_ITEMS.find(item =>
       item.children?.some(c => pathname.startsWith(c.href))
     );
     return active?.href ?? null;
@@ -262,49 +310,49 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
   return (
     <aside
       className={cn(
-        "relative flex h-screen flex-col transition-[width] duration-200 shrink-0",
-        collapsed ? "w-16" : "w-60"
+        "relative h-[100dvh] shrink-0 flex-col transition-[width] duration-200 md:h-screen",
+        mobileOpen
+          ? "fixed inset-y-0 left-0 z-[60] flex w-[min(86vw,320px)] shadow-2xl md:relative md:inset-auto md:z-auto md:h-screen md:shadow-none"
+          : "hidden md:flex",
+        mobileOpen ? "md:w-60" : collapsed ? "md:w-16" : "md:w-60"
       )}
       style={{ background: sidebar.background, borderRight: `1px solid ${sidebar.borderColor}` }}
     >
 
-     {/* Top collapse toggle — floating pill on the sidebar's edge */}
-  <button
-    title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-    onClick={toggleSidebar}
-    className="absolute -right-2.5 top-7 z-20 flex h-6 w-5 items-center justify-center rounded-md border shadow-card"
-    style={{
-      background: theme.colors.surface,
-      borderColor: sidebar.borderColor,
-      color: sidebar.textMuted,
-    }}
-    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = theme.colors.text; }}
-    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = sidebar.textMuted; }}
-  >
-    {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
-  </button>
-
       {/* ── Logo ── */}
-      <div className="flex h-14 items-center gap-3 px-4 shrink-0"
+      <div className="flex h-16 items-center gap-3 px-4 shrink-0"
         style={{ borderBottom: `1px solid ${sidebar.borderColor}` }}>
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl font-bold text-sm bg-blue-600 text-white shadow-sm">
-          S
-        </div>
-        {!collapsed && (
+        <img src={systemLogoUrl || "/thinksales-logo.jpeg"} alt={systemName} className="h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-1.5 shadow-sm" />
+        {(!collapsed || mobileOpen) && (
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-sm font-bold tracking-tight" style={{ color: sidebar.text }}>ThinkSales</span>
-            <span className="rounded px-1 py-0.2 text-[10px] font-bold tracking-wide" style={{ background: theme.colors.primary, color: "#fff" }}>Pro</span>
+            <span className="truncate text-sm font-bold tracking-tight" style={{ color: sidebar.text }}>
+              {systemName.replace(/\s+Pro$/i, "")}
+            </span>
+            {/Pro$/i.test(systemName) && (
+              <span
+                className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold leading-none tracking-wide"
+                style={{ background: theme.colors.primary, color: "#FFFFFF" }}
+              >
+                Pro
+              </span>
+            )}
           </div>
         )}
       </div>
 
       {/* ── Nav ── */}
-      <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-        {NAV_ITEMS.map(item => {
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
+        {SHARED_NAV_ITEMS.filter((item) => !enabledModules || enabledModules.includes(item.label)).map(item => {
           const Icon     = item.icon;
           const isSoon   = item.status === "soon";
+          const childItems = item.children?.filter((child) =>
+            child.restaurantIntegration
+            || child.label === "Inventory Intelligence"
+            || !enabledModules?.includes(`__children:${item.label}`)
+            || enabledModules.includes(`${item.label}:${child.label}`)
+          ) ?? [];
           const isActive = !item.children && (pathname === item.href || pathname.startsWith(item.href + "/"));
-          const isGroupActive = !!item.children && (pathname === item.href || item.children.some(c => pathname.startsWith(c.href)));
+          const isGroupActive = !!item.children && (pathname === item.href || childItems?.some(c => pathname.startsWith(c.href)));
           const isOpen   = !collapsed && openGroup === item.href;
 
           // ── Collapsible group ──
@@ -334,9 +382,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
                     </>
                   )}
                 </button>
-                {isOpen && (
-                  <ChildLinks items={item.children} sidebar={sidebar} />
-                )}
+                {isOpen && childItems?.length ? <ChildLinks items={childItems} sidebar={sidebar} onNavigate={onNavigate} /> : null}
               </div>
             );
           }
@@ -346,7 +392,14 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
             <Link
               key={item.href}
               href={isSoon ? "#" : item.href}
-              onClick={e => isSoon && e.preventDefault()}
+              prefetch={PREFETCH_ROUTES.has(item.href.split("?")[0])}
+              onClick={e => {
+                if (isSoon) {
+                  e.preventDefault();
+                  return;
+                }
+                onNavigate?.();
+              }}
               title={collapsed ? item.label : undefined}
               className={cn(
                 "flex items-center gap-3 rounded-xl py-2.5 text-sm font-medium transition-all duration-150",
@@ -363,15 +416,9 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
             </Link>
           );
         })}
-      </nav>
-
-      {/* ── Bottom: Settings + Collapse ── */}
-      <div className="px-2 py-2 space-y-0.5 shrink-0"
-        style={{ borderTop: `1px solid ${sidebar.borderColor}` }}>
-
-        {/* Settings collapsible */}
-        <div>
+        <div className="mt-2 border-t pt-2" style={{ borderColor: sidebar.borderColor }}>
           <button
+            type="button"
             onClick={() => toggleGroup("settings")}
             title={collapsed ? "Settings" : undefined}
             className={cn(
@@ -394,14 +441,26 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
             )}
           </button>
           {!collapsed && openGroup === "settings" && (
-            <ChildLinks items={SETTINGS_CHILDREN} sidebar={sidebar} />
+            <ChildLinks
+              items={SHARED_SETTINGS_CHILDREN.filter((child) =>
+                !enabledModules?.includes("__children:Settings")
+                || enabledModules.includes(`Settings:${child.label}`)
+              )}
+              sidebar={sidebar}
+              onNavigate={onNavigate}
+            />
           )}
         </div>
+      </nav>
 
+      {/* ── Bottom: Support ── */}
+      <div className="mt-auto shrink-0 space-y-1 border-t px-2 py-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
+        style={{ borderColor: sidebar.borderColor, background: sidebar.background }}>
         {/* Need Help / Support */}
-        {!collapsed && (
-          <div className="px-3 py-2">
-            <Link href="/support" className="flex items-center gap-2.5 rounded-xl bg-white/5 p-2.5 text-xs text-white/80 transition-colors hover:bg-white/10">
+        {(!collapsed || mobileOpen) && (
+          <>
+          <div className="px-1 sm:px-3">
+            <Link href="/support" onClick={onNavigate} className="flex items-center gap-2.5 rounded-xl bg-white/5 p-2 sm:p-2.5 text-xs text-white/80 transition-colors hover:bg-white/10">
               <Headphones className="h-4 w-4 shrink-0 text-blue-400" />
               <div>
                 <p className="font-semibold" style={{ color: sidebar.text }}>Need Help?</p>
@@ -409,24 +468,16 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
               </div>
             </Link>
           </div>
+          <div className="flex items-center gap-2 px-2 py-1.5">
+            <img src={systemLogoUrl || "/thinksales-logo.jpeg"} alt="" className="h-7 w-7 shrink-0 rounded-md bg-white object-contain p-0.5" />
+            <div className="min-w-0">
+              <p className="text-[9px] font-medium leading-tight" style={{ color: sidebar.textMuted }}>Powered by</p>
+              <p className="truncate text-[10px] font-semibold leading-tight" style={{ color: sidebar.text }}>Think-Digital Solutions</p>
+            </div>
+          </div>
+          </>
         )}
 
-        {/* Collapse toggle */}
-        <button
-          onClick={toggleSidebar}
-          className={cn(
-            "flex w-full items-center gap-3 rounded-xl py-2.5 text-sm font-medium transition-all",
-            collapsed ? "justify-center px-2" : "px-3"
-          )}
-          style={{ color: sidebar.textMuted }}
-          onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = sidebar.hoverBackground; (e.currentTarget as HTMLElement).style.color = sidebar.text; }}
-          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "transparent"; (e.currentTarget as HTMLElement).style.color = sidebar.textMuted; }}
-        >
-          {collapsed
-            ? <ChevronRight className="h-4 w-4" />
-            : <><ChevronLeft className="h-4 w-4" /><span className="flex-1 text-left">Collapse</span></>
-          }
-        </button>
       </div>
     </aside>
   );

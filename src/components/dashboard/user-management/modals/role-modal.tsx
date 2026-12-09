@@ -1,18 +1,23 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Shield, ShieldCheck, Check, Plus, AlertCircle, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MODULE_CONFIGS, PERMISSION_ACTIONS } from "../constants";
-import type { RoleDefinition, ModuleCategory, PermissionAction } from "../types";
+import { MODULE_CONFIGS } from "../constants";
+import type { ModulePermissionConfig, RoleDefinition, ModuleCategory, PermissionAction } from "../types";
 
 interface RoleModalProps {
   isOpen: boolean;
   onClose: () => void;
   roleToEdit: RoleDefinition | null;
   mode: "create" | "edit" | "clone";
-  onSaveRole: (role: RoleDefinition) => void;
+  moduleConfigs?: ModulePermissionConfig[];
+  onSaveRole: (role: RoleDefinition) => Promise<{ error?: string } | void>;
+}
+
+function createDefaultPermissions(moduleConfigs: ModulePermissionConfig[]): Record<ModuleCategory, PermissionAction[]> {
+  return Object.fromEntries(moduleConfigs.map((module) => [module.key, ["view"]])) as Record<ModuleCategory, PermissionAction[]>;
 }
 
 export function RoleModal({
@@ -20,45 +25,24 @@ export function RoleModal({
   onClose,
   roleToEdit,
   mode,
+  moduleConfigs = MODULE_CONFIGS,
   onSaveRole
 }: RoleModalProps) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [scope, setScope] = useState<"all_branches" | "branch_specific">("branch_specific");
-  const [permissions, setPermissions] = useState<Record<ModuleCategory, PermissionAction[]>>({} as any);
-  const [approvals, setApprovals] = useState({
+  const [name, setName] = useState(roleToEdit ? mode === "clone" ? `${roleToEdit.name} (Copy)` : roleToEdit.name : "");
+  const [description, setDescription] = useState(roleToEdit?.description ?? "");
+  const [scope, setScope] = useState<"all_branches" | "branch_specific">(roleToEdit?.scope ?? "branch_specific");
+  const [permissions, setPermissions] = useState<Record<ModuleCategory, PermissionAction[]>>(() =>
+    roleToEdit ? JSON.parse(JSON.stringify(roleToEdit.permissions)) as Record<ModuleCategory, PermissionAction[]> : createDefaultPermissions(moduleConfigs)
+  );
+  const [approvals, setApprovals] = useState<RoleDefinition["approvalCapabilities"]>(roleToEdit ? { ...roleToEdit.approvalCapabilities } : {
     stockTransfers: false,
     purchases: false,
     expenses: false,
     priceUpdates: false,
     stockAdjustments: false
   });
-
-  useEffect(() => {
-    if (roleToEdit) {
-      setName(mode === "clone" ? `${roleToEdit.name} (Copy)` : roleToEdit.name);
-      setDescription(roleToEdit.description);
-      setScope(roleToEdit.scope);
-      setPermissions(JSON.parse(JSON.stringify(roleToEdit.permissions)));
-      setApprovals({ ...roleToEdit.approvalCapabilities });
-    } else {
-      setName("");
-      setDescription("");
-      setScope("branch_specific");
-      const initialPerms: Record<ModuleCategory, PermissionAction[]> = {} as any;
-      MODULE_CONFIGS.forEach((m) => {
-        initialPerms[m.key] = ["view"];
-      });
-      setPermissions(initialPerms);
-      setApprovals({
-        stockTransfers: false,
-        purchases: false,
-        expenses: false,
-        priceUpdates: false,
-        stockAdjustments: false
-      });
-    }
-  }, [roleToEdit, mode, isOpen]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -75,7 +59,7 @@ export function RoleModal({
   };
 
   const toggleAllInModule = (moduleKey: ModuleCategory) => {
-    const config = MODULE_CONFIGS.find((m) => m.key === moduleKey);
+    const config = moduleConfigs.find((m) => m.key === moduleKey);
     if (!config) return;
 
     setPermissions((prev) => {
@@ -89,47 +73,55 @@ export function RoleModal({
   };
 
   const calculateTotalPermissions = () => {
-    return Object.values(permissions).reduce((acc, actions) => acc + actions.length, 0);
+    return moduleConfigs.reduce((total, module) => total + (permissions[module.key]?.length ?? 0), 0);
   };
 
+  const approvalItems = [
+    { key: "stockTransfers", label: "Stock Transfers", modules: ["transfers", "stock_requests"] },
+    { key: "purchases", label: "Purchases", modules: ["purchases"] },
+    { key: "expenses", label: "Expenses", modules: ["expenses"] },
+    { key: "priceUpdates", label: "Price Updates", modules: ["price_management"] },
+    { key: "stockAdjustments", label: "Stock Adjustments", modules: ["stock_adjustments", "inventory"] },
+  ] as const;
+  const visibleApprovalItems = approvalItems.filter((item) =>
+    moduleConfigs.some((module) => item.modules.some((key) => key === module.key))
+  );
+
   const handleGrantAll = () => {
-    const all: Record<ModuleCategory, PermissionAction[]> = {} as any;
-    MODULE_CONFIGS.forEach((m) => {
+    const all = { ...permissions };
+    moduleConfigs.forEach((m) => {
       all[m.key] = [...m.supportedActions];
     });
     setPermissions(all);
-    setApprovals({
-      stockTransfers: true,
-      purchases: true,
-      expenses: true,
-      priceUpdates: true,
-      stockAdjustments: true
-    });
+    setApprovals((current) => Object.fromEntries([
+      ...Object.entries(current),
+      ...visibleApprovalItems.map((item) => [item.key, true]),
+    ]) as RoleDefinition["approvalCapabilities"]);
   };
 
   const handleRevokeAll = () => {
-    const empty: Record<ModuleCategory, PermissionAction[]> = {} as any;
-    MODULE_CONFIGS.forEach((m) => {
+    const empty = { ...permissions };
+    moduleConfigs.forEach((m) => {
       empty[m.key] = [];
     });
     setPermissions(empty);
-    setApprovals({
-      stockTransfers: false,
-      purchases: false,
-      expenses: false,
-      priceUpdates: false,
-      stockAdjustments: false
-    });
+    setApprovals((current) => Object.fromEntries([
+      ...Object.entries(current),
+      ...visibleApprovalItems.map((item) => [item.key, false]),
+    ]) as RoleDefinition["approvalCapabilities"]);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
     const totalCount = calculateTotalPermissions();
+    const roleKey = mode === "edit" && roleToEdit
+      ? roleToEdit.key
+      : name.toLowerCase().replace(/[^a-z0-9]/g, "_");
     const newRole: RoleDefinition = {
-      id: mode === "edit" && roleToEdit ? roleToEdit.id : `role-${Date.now()}`,
-      key: mode === "edit" && roleToEdit ? roleToEdit.key : name.toLowerCase().replace(/[^a-z0-9]/g, "_"),
+      id: mode === "edit" && roleToEdit ? roleToEdit.id : `role-${roleKey}`,
+      key: roleKey,
       name: name.trim(),
       description: description.trim() || "Custom enterprise role with customized RBAC capabilities.",
       userCount: mode === "edit" && roleToEdit ? roleToEdit.userCount : 0,
@@ -141,8 +133,20 @@ export function RoleModal({
       approvalCapabilities: approvals
     };
 
-    onSaveRole(newRole);
-    onClose();
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      const result = await onSaveRole(newRole);
+      if (result?.error) {
+        setSaveError(result.error);
+        return;
+      }
+      onClose();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not save this role.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -174,6 +178,11 @@ export function RoleModal({
 
         {/* Content Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+          {saveError && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+              {saveError}
+            </p>
+          )}
           
           {/* Basic Details */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -218,31 +227,27 @@ export function RoleModal({
           </div>
 
           {/* Approvals checklist */}
-          <div className="rounded-xl border border-ledger-100 bg-slate-50/50 p-4 dark:border-ledger-800 dark:bg-slate-800/30">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-ledger-400">Approval Capabilities</h3>
-              <span className="text-[11px] text-ledger-400">Allows users in this role to authorize high-value transactions</span>
+          {visibleApprovalItems.length > 0 && (
+            <div className="rounded-xl border border-ledger-100 bg-slate-50/50 p-4 dark:border-ledger-800 dark:bg-slate-800/30">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-ledger-400">Approval Capabilities</h3>
+                <span className="text-[11px] text-ledger-400">Allows users in this role to authorize high-value transactions</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                {visibleApprovalItems.map((item) => (
+                  <label key={item.key} className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={approvals[item.key]}
+                      onChange={(e) => setApprovals({ ...approvals, [item.key]: e.target.checked })}
+                      className="h-3.5 w-3.5 rounded border-ledger-300 text-purple-600 focus:ring-purple-500"
+                    />
+                    <span className="text-ink-900 dark:text-white">{item.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {[
-                { key: "stockTransfers", label: "Stock Transfers" },
-                { key: "purchases", label: "Purchases" },
-                { key: "expenses", label: "Expenses" },
-                { key: "priceUpdates", label: "Price Updates" },
-                { key: "stockAdjustments", label: "Stock Adjustments" }
-              ].map((item) => (
-                <label key={item.key} className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={(approvals as any)[item.key]}
-                    onChange={(e) => setApprovals({ ...approvals, [item.key]: e.target.checked })}
-                    className="h-3.5 w-3.5 rounded border-ledger-300 text-purple-600 focus:ring-purple-500"
-                  />
-                  <span className="text-ink-900 dark:text-white">{item.label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+          )}
 
           {/* Granular Module Permissions Matrix Checklist */}
           <div>
@@ -251,7 +256,7 @@ export function RoleModal({
                 <h3 className="text-xs font-bold uppercase tracking-wider text-ledger-400">
                   Module Permissions Checklist ({calculateTotalPermissions()} selected)
                 </h3>
-                <p className="text-[11px] text-ledger-400">Toggle individual action rights for each registered enterprise module</p>
+                <p className="text-[11px] text-ledger-400">Toggle action rights for modules enabled for this organization</p>
               </div>
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="outline" onClick={handleGrantAll} className="h-7 text-xs">
@@ -264,7 +269,7 @@ export function RoleModal({
             </div>
 
             <div className="space-y-2 border border-ledger-100 rounded-xl overflow-hidden dark:border-ledger-800">
-              {MODULE_CONFIGS.map((mod) => {
+              {moduleConfigs.map((mod) => {
                 const currentActions = permissions[mod.key] || [];
                 const isAllSelected = mod.supportedActions.every((a) => currentActions.includes(a));
 
@@ -322,11 +327,11 @@ export function RoleModal({
               Total Permissions: {calculateTotalPermissions()}
             </span>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSaving}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" className="bg-purple-600 hover:bg-purple-700 text-white">
-                {mode === "create" ? "Save New Role" : mode === "clone" ? "Clone Role" : "Update Role"}
+              <Button type="submit" size="sm" disabled={isSaving} className="bg-purple-600 hover:bg-purple-700 text-white">
+                {isSaving ? "Saving..." : mode === "create" ? "Save New Role" : mode === "clone" ? "Clone Role" : "Update Role"}
               </Button>
             </div>
           </div>

@@ -2,7 +2,7 @@ export type MemberRole = "owner" | "admin" | "manager" | "staff" | "viewer";
 export type MemberStatus = "invited" | "active" | "suspended";
 export type OrgPlan = "trial" | "starter" | "growth" | "enterprise";
 export type InvoiceStatus = "draft" | "sent" | "paid" | "overdue" | "void";
-export type BankAccountType = "cash" | "checking" | "savings" | "mobile_money" | "other";
+export type BankAccountType = "cash" | "checking" | "savings" | "mobile_money" | "card" | "other";
 export type BankTransactionType = "deposit" | "withdrawal";
 export type TransferStatus = "pending" | "in_transit" | "received" | "completed" | "cancelled";
 export type StockRequestStatus = "draft" | "pending_approval" | "approved" | "rejected" | "completed";
@@ -16,6 +16,8 @@ export type ExpensePaymentStatus = "unpaid" | "paid";
 export type ExpenseCategoryStatus = "active" | "inactive";
 export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
 export type PayrollRunStatus = "draft" | "processing" | "completed" | "failed";
+export type PayslipStatus = "pending" | "generated" | "archived";
+export type PayrollApprovalStatus = "pending" | "approved" | "rejected";
 export type AttendanceStatus = "present" | "absent" | "late" | "early_leave" | "on_leave";
 export type LeaveStatus = "pending" | "approved" | "rejected";
 export type HeldSaleKind = "hold" | "draft";
@@ -23,6 +25,7 @@ export type CustomerAccountRequirement = "optional" | "required" | "guest_only";
 export type CustomerOrderStatus = "new" | "approved" | "picking" | "packing" | "delivery" | "completed" | "cancelled" | "returned" | "processing" | "reviewed";
 export type OrderPaymentStatus = "paid" | "partial" | "unpaid";
 export type OrderDeliveryStatus = "not_shipped" | "picking" | "packing" | "in_delivery" | "delivered";
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export interface Database {
   public: {
@@ -32,6 +35,7 @@ export interface Database {
           id: string;
           full_name: string | null;
           avatar_url: string | null;
+          location_id: string | null;
           created_at: string;
         };
         Insert: Partial<Database["public"]["Tables"]["profiles"]["Row"]> & { id: string };
@@ -45,6 +49,8 @@ export interface Database {
           slug: string;
           plan: OrgPlan;
           currency: string;
+          use_system_prices: boolean;
+          registration_status: "pending" | "approved" | "rejected" | "suspended";
           created_by: string;
           created_at: string;
         };
@@ -54,6 +60,8 @@ export interface Database {
           slug: string;
           plan?: OrgPlan;
           currency?: string;
+          use_system_prices?: boolean;
+          registration_status?: "pending" | "approved" | "rejected" | "suspended";
           created_by: string;
           created_at?: string;
         };
@@ -119,10 +127,1233 @@ export interface Database {
             isOneToOne: false;
             referencedRelation: "business_locations";
             referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "products_product_category_id_fkey";
+            columns: ["product_category_id"];
+            isOneToOne: false;
+            referencedRelation: "product_categories";
+            referencedColumns: ["id"];
           }
         ];
       };
 
+      organization_registration_attempts: {
+        Row: { id: string; user_id: string; ip_hash: string | null; created_at: string };
+        Insert: { id?: string; user_id: string; ip_hash?: string | null; created_at?: string };
+        Update: Partial<Database["public"]["Tables"]["organization_registration_attempts"]["Row"]>;
+        Relationships: [];
+      };
+      organization_product_requests: {
+        Row: {
+          organization_id: string;
+          product_slug: string;
+          requested_at: string;
+          request_status: "pending" | "approved" | "declined";
+          reviewed_at: string | null;
+          reviewed_by: string | null;
+        };
+        Insert: {
+          organization_id: string;
+          product_slug: string;
+          requested_at?: string;
+          request_status?: "pending" | "approved" | "declined";
+          reviewed_at?: string | null;
+          reviewed_by?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_product_requests"]["Row"]>;
+        Relationships: [];
+      };
+      organization_capacity_reservations: {
+        Row: {
+          id: string;
+          organization_id: string;
+          resource: "users" | "branches";
+          reserved_count: number;
+          expires_at: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          resource: "users" | "branches";
+          reserved_count: number;
+          expires_at: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_capacity_reservations"]["Row"]>;
+        Relationships: [];
+      };
+      organization_registration_messages: {
+        Row: {
+          id: string;
+          organization_id: string;
+          author_user_id: string | null;
+          author_type: "owner" | "platform_admin" | "system";
+          message: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          author_user_id?: string | null;
+          author_type: "owner" | "platform_admin" | "system";
+          message: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_registration_messages"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_menu_categories: {
+        Row: {
+          id: string;
+          org_id: string;
+          name: string;
+          sort_order: number;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          name: string;
+          sort_order?: number;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_menu_categories"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_menu_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          category_id: string | null;
+          name: string;
+          sku: string | null;
+          barcode: string | null;
+          description: string | null;
+          image_url: string | null;
+          price: number;
+          item_type: "prepared" | "packaged";
+          prep_station: "kitchen" | "bar" | "dessert";
+          sort_order: number;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          category_id?: string | null;
+          name: string;
+          sku?: string | null;
+          barcode?: string | null;
+          description?: string | null;
+          image_url?: string | null;
+          price: number;
+          item_type?: "prepared" | "packaged";
+          prep_station?: "kitchen" | "bar" | "dessert";
+          sort_order?: number;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_menu_items"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_modifier_groups: {
+        Row: {
+          id: string;
+          org_id: string;
+          menu_item_id: string;
+          name: string;
+          min_selections: number;
+          max_selections: number;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          menu_item_id: string;
+          name: string;
+          min_selections?: number;
+          max_selections?: number;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_modifier_groups"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_modifier_options: {
+        Row: {
+          id: string;
+          org_id: string;
+          group_id: string;
+          name: string;
+          price_delta: number;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          group_id: string;
+          name: string;
+          price_delta?: number;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_modifier_options"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_tables: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          table_name: string;
+          seats: number;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          table_name: string;
+          seats?: number;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_tables"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_reservations: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          table_id: string | null;
+          guest_name: string;
+          guest_phone: string;
+          party_size: number;
+          starts_at: string;
+          ends_at: string;
+          status: "waitlisted" | "confirmed" | "seated" | "completed" | "cancelled" | "no_show";
+          notes: string | null;
+          customer_email: string | null;
+          created_by: string | null;
+          reservation_source: "staff" | "online";
+          customer_confirmation_token: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          table_id?: string | null;
+          guest_name: string;
+          guest_phone: string;
+          party_size: number;
+          starts_at: string;
+          ends_at: string;
+          status?: "waitlisted" | "confirmed" | "seated" | "completed" | "cancelled" | "no_show";
+          notes?: string | null;
+          customer_email?: string | null;
+          created_by?: string | null;
+          reservation_source?: "staff" | "online";
+          customer_confirmation_token?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_reservations"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_catering_events: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          customer_id: string | null;
+          inquiry_source: "staff" | "customer_portal";
+          estimated_budget: number | null;
+          event_number: number;
+          event_name: string;
+          customer_name: string;
+          customer_organization: string | null;
+          customer_phone: string;
+          customer_email: string | null;
+          starts_at: string;
+          event_location: string;
+          guest_count: number;
+          custom_menu: string;
+          setup_requirements: string;
+          notes: string;
+          status: "inquiry" | "quoted" | "confirmed" | "preparing" | "completed" | "cancelled";
+          created_by: string | null;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          customer_id?: string | null;
+          inquiry_source?: "staff" | "customer_portal";
+          estimated_budget?: number | null;
+          event_number?: number;
+          event_name: string;
+          customer_name: string;
+          customer_organization?: string | null;
+          customer_phone: string;
+          customer_email?: string | null;
+          starts_at: string;
+          event_location: string;
+          guest_count: number;
+          custom_menu?: string;
+          setup_requirements?: string;
+          notes?: string;
+          status?: "inquiry" | "quoted" | "confirmed" | "preparing" | "completed" | "cancelled";
+          created_by?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_catering_events"]["Row"]>;
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_catering_events_customer_id_fkey";
+            columns: ["customer_id"];
+            isOneToOne: false;
+            referencedRelation: "customers";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      restaurant_catering_event_status_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          event_id: string;
+          previous_status: "inquiry" | "quoted" | "confirmed" | "preparing" | "completed" | "cancelled" | null;
+          new_status: "inquiry" | "quoted" | "confirmed" | "preparing" | "completed" | "cancelled";
+          changed_by: string | null;
+          changed_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          event_id: string;
+          previous_status?: "inquiry" | "quoted" | "confirmed" | "preparing" | "completed" | "cancelled" | null;
+          new_status: "inquiry" | "quoted" | "confirmed" | "preparing" | "completed" | "cancelled";
+          changed_by?: string | null;
+          changed_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_catering_event_status_history"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_catering_quotes: {
+        Row: {
+          id: string;
+          org_id: string;
+          event_id: string;
+          version: number;
+          currency: string;
+          description: string;
+          total: number;
+          deposit_due: number;
+          expires_on: string | null;
+          status: "issued" | "accepted" | "rejected" | "superseded";
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          event_id: string;
+          version: number;
+          currency: string;
+          description: string;
+          total: number;
+          deposit_due?: number;
+          expires_on?: string | null;
+          status?: "issued" | "accepted" | "rejected" | "superseded";
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_catering_quotes"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_catering_payments: {
+        Row: {
+          id: string;
+          org_id: string;
+          event_id: string;
+          quote_id: string;
+          request_key: string;
+          amount: number;
+          payment_method: "cash" | "card" | "bank_transfer" | "mobile_money" | "other";
+          reference: string | null;
+          paid_at: string;
+          recorded_by: string;
+          invoice_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          event_id: string;
+          quote_id: string;
+          request_key: string;
+          amount: number;
+          payment_method: "cash" | "card" | "bank_transfer" | "mobile_money" | "other";
+          reference?: string | null;
+          paid_at?: string;
+          recorded_by: string;
+          invoice_id?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_catering_payments"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_catering_prep_tasks: {
+        Row: {
+          id: string;
+          org_id: string;
+          event_id: string;
+          title: string;
+          notes: string;
+          due_at: string;
+          assigned_to: string | null;
+          status: "pending" | "in_progress" | "completed" | "cancelled";
+          checklist: Json;
+          created_by: string;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          event_id: string;
+          title: string;
+          notes?: string;
+          due_at: string;
+          assigned_to?: string | null;
+          status?: "pending" | "in_progress" | "completed" | "cancelled";
+          checklist?: Json;
+          created_by: string;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_catering_prep_tasks"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_catering_menu_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          event_id: string;
+          menu_item_id: string;
+          quantity: number;
+          updated_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          event_id: string;
+          menu_item_id: string;
+          quantity: number;
+          updated_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_catering_menu_items"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_orders: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          order_number: number;
+          cue_date: string;
+          cue_number: string;
+          order_type: "dine_in" | "takeaway" | "pickup" | "delivery";
+          delivery_status: "not_applicable" | "unassigned" | "assigned" | "picked_up" | "in_transit" | "delivered" | "failed";
+          delivery_assigned_employee_id: string | null;
+          delivery_assigned_at: string | null;
+          delivery_picked_up_at: string | null;
+          delivery_delivered_at: string | null;
+          delivery_failure_note: string | null;
+          table_id: string | null;
+          status: "pending_payment" | "new" | "confirmed" | "preparing" | "ready" | "served" | "completed" | "cancelled";
+          payment_status: "unpaid" | "partial" | "paid";
+          customer_email: string | null;
+          customer_id: string | null;
+          customer_tracking_token: string | null;
+          customer_name: string | null;
+          customer_phone: string | null;
+          delivery_address: string | null;
+          delivery_fee: number;
+          notes: string | null;
+          order_source: "staff" | "online";
+          payment_option: "pay_at_fulfillment" | "paystack";
+          subtotal: number;
+          total: number;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          order_number?: number;
+          cue_date?: string;
+          cue_number?: string;
+          order_type: "dine_in" | "takeaway" | "pickup" | "delivery";
+          delivery_status?: "not_applicable" | "unassigned" | "assigned" | "picked_up" | "in_transit" | "delivered" | "failed";
+          delivery_assigned_employee_id?: string | null;
+          delivery_assigned_at?: string | null;
+          delivery_picked_up_at?: string | null;
+          delivery_delivered_at?: string | null;
+          delivery_failure_note?: string | null;
+          table_id?: string | null;
+          status?: "pending_payment" | "new" | "confirmed" | "preparing" | "ready" | "served" | "completed" | "cancelled";
+          payment_status?: "unpaid" | "partial" | "paid";
+          customer_email?: string | null;
+          customer_id?: string | null;
+          customer_tracking_token?: string | null;
+          customer_name?: string | null;
+          customer_phone?: string | null;
+          delivery_address?: string | null;
+          delivery_fee?: number;
+          notes?: string | null;
+          order_source?: "staff" | "online";
+          payment_option?: "pay_at_fulfillment" | "paystack";
+          subtotal: number;
+          total: number;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_orders"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_pos_drafts: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          created_by: string;
+          draft: Json;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          created_by: string;
+          draft: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_pos_drafts"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_order_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          order_id: string;
+          menu_item_id: string | null;
+          item_name: string;
+          unit_price: number;
+          quantity: number;
+          line_total: number;
+          cost_per_unit_snapshot: number | null;
+          prep_station: "kitchen" | "bar" | "dessert";
+          notes: string | null;
+          kitchen_status: "new" | "preparing" | "ready" | "served" | "cancelled";
+          modifier_selections: Json;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          order_id: string;
+          menu_item_id?: string | null;
+          item_name: string;
+          unit_price: number;
+          quantity: number;
+          line_total: number;
+          cost_per_unit_snapshot?: number | null;
+          prep_station?: "kitchen" | "bar" | "dessert";
+          notes?: string | null;
+          kitchen_status?: "new" | "preparing" | "ready" | "served" | "cancelled";
+          modifier_selections?: Json;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_order_items"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_order_payments: {
+        Row: {
+          id: string;
+          org_id: string;
+          order_id: string;
+          bill_id: string;
+          amount: number;
+          tip_amount: number;
+          payment_type: "payment" | "refund";
+          refund_of_payment_id: string | null;
+          bank_account_id: string | null;
+          payment_method: "cash" | "card" | "mobile_money" | "other";
+          received_by: string | null;
+          payment_provider: "paystack" | null;
+          payment_reference: string | null;
+          paid_at: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          order_id: string;
+          bill_id: string;
+          amount: number;
+          tip_amount?: number;
+          payment_type?: "payment" | "refund";
+          refund_of_payment_id?: string | null;
+          bank_account_id?: string | null;
+          payment_method: "cash" | "card" | "mobile_money" | "other";
+          received_by?: string | null;
+          payment_provider?: "paystack" | null;
+          payment_reference?: string | null;
+          paid_at?: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_order_payments"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_online_settings: {
+        Row: {
+          org_id: string;
+          location_id: string;
+          is_enabled: boolean;
+          accepts_pickup: boolean;
+          accepts_delivery: boolean;
+          delivery_fee: number;
+          send_order_emails: boolean;
+          accepts_online_reservations: boolean;
+          accepts_online_event_inquiries: boolean;
+          reservation_timezone: string;
+          reservation_hours: Json;
+          reservation_duration_minutes: number;
+          reservation_slot_interval_minutes: number;
+          updated_by: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          location_id: string;
+          is_enabled?: boolean;
+          accepts_pickup?: boolean;
+          accepts_delivery?: boolean;
+          delivery_fee?: number;
+          send_order_emails?: boolean;
+          accepts_online_reservations?: boolean;
+          accepts_online_event_inquiries?: boolean;
+          reservation_timezone?: string;
+          reservation_hours?: Json;
+          reservation_duration_minutes?: number;
+          reservation_slot_interval_minutes?: number;
+          updated_by?: string | null;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_online_settings"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_online_payment_attempts: {
+        Row: {
+          reference: string;
+          org_id: string;
+          location_id: string;
+          order_id: string;
+          confirmation_token: string;
+          amount_minor: number;
+          currency: "GHS" | "NGN" | "USD" | "ZAR";
+          status: "pending" | "successful" | "failed";
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          reference: string;
+          org_id: string;
+          location_id: string;
+          order_id: string;
+          confirmation_token?: string;
+          amount_minor: number;
+          currency: "GHS" | "NGN" | "USD" | "ZAR";
+          status?: "pending" | "successful" | "failed";
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_online_payment_attempts"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_bills: {
+        Row: {
+          id: string;
+          org_id: string;
+          order_id: string;
+          name: string;
+          split_type: "single" | "items" | "equal";
+          amount: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          order_id: string;
+          name: string;
+          split_type?: "single" | "items" | "equal";
+          amount?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_bills"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_bill_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          bill_id: string;
+          order_item_id: string;
+          quantity: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          bill_id: string;
+          order_item_id: string;
+          quantity: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_bill_items"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredients: {
+        Row: {
+          id: string;
+          org_id: string;
+          name: string;
+          unit: string;
+          cost_per_unit: number;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          name: string;
+          unit: string;
+          cost_per_unit?: number;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredients"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_stock: {
+        Row: {
+          org_id: string;
+          location_id: string;
+          ingredient_id: string;
+          quantity: number;
+          minimum_quantity: number;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          location_id: string;
+          ingredient_id: string;
+          quantity?: number;
+          minimum_quantity?: number;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_stock"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_recipe_ingredients: {
+        Row: {
+          id: string;
+          org_id: string;
+          menu_item_id: string;
+          ingredient_id: string;
+          quantity: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          menu_item_id: string;
+          ingredient_id: string;
+          quantity: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_recipe_ingredients"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_movements: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          ingredient_id: string;
+          order_id: string | null;
+          movement_type: "adjustment" | "consumption" | "purchase_receipt" | "waste";
+          purchase_order_id: string | null;
+          quantity_delta: number;
+          balance_after: number;
+          reason: string;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          ingredient_id: string;
+          order_id?: string | null;
+          movement_type: "adjustment" | "consumption" | "purchase_receipt" | "waste";
+          purchase_order_id?: string | null;
+          quantity_delta: number;
+          balance_after: number;
+          reason: string;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_movements"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_packaged_item_stock: {
+        Row: {
+          org_id: string;
+          location_id: string;
+          menu_item_id: string;
+          quantity: number;
+          minimum_quantity: number;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          location_id: string;
+          menu_item_id: string;
+          quantity?: number;
+          minimum_quantity?: number;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_packaged_item_stock"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_packaged_item_movements: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          menu_item_id: string;
+          order_id: string | null;
+          purchase_order_id: string | null;
+          transfer_id: string | null;
+          movement_type: "adjustment" | "sale" | "purchase_receipt" | "waste" | "transfer_in" | "transfer_out";
+          quantity_delta: number;
+          balance_after: number;
+          reason: string;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          menu_item_id: string;
+          order_id?: string | null;
+          purchase_order_id?: string | null;
+          transfer_id?: string | null;
+          movement_type: "adjustment" | "sale" | "purchase_receipt" | "waste" | "transfer_in" | "transfer_out";
+          quantity_delta: number;
+          balance_after: number;
+          reason: string;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_packaged_item_movements"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_stocktakes: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          inventory_type: "ingredient" | "packaged";
+          item_count: number;
+          variance_count: number;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          inventory_type: "ingredient" | "packaged";
+          item_count: number;
+          variance_count: number;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_stocktakes"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_stocktake_lines: {
+        Row: {
+          id: string;
+          org_id: string;
+          stocktake_id: string;
+          ingredient_id: string | null;
+          menu_item_id: string | null;
+          expected_quantity: number;
+          counted_quantity: number;
+          variance: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          stocktake_id: string;
+          ingredient_id?: string | null;
+          menu_item_id?: string | null;
+          expected_quantity: number;
+          counted_quantity: number;
+          variance: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_stocktake_lines"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_packaged_purchase_orders: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          supplier_id: string;
+          status: "ordered" | "partially_received" | "received";
+          reference: string;
+          created_by: string | null;
+          received_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          supplier_id: string;
+          status?: "ordered" | "partially_received" | "received";
+          reference: string;
+          created_by?: string | null;
+          received_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_packaged_purchase_orders"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_packaged_purchase_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          purchase_order_id: string;
+          menu_item_id: string;
+          ordered_quantity: number;
+          quantity_received: number;
+          unit_cost: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          purchase_order_id: string;
+          menu_item_id: string;
+          ordered_quantity: number;
+          quantity_received?: number;
+          unit_cost: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_packaged_purchase_items"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_day_closings: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          business_date: string;
+          expected_by_method: Json;
+          counted_by_method: Json;
+          variance_by_method: Json;
+          closed_by: string;
+          closed_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          business_date: string;
+          expected_by_method: Json;
+          counted_by_method: Json;
+          variance_by_method: Json;
+          closed_by: string;
+          closed_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_day_closings"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_packaged_stock_transfers: {
+        Row: {
+          id: string;
+          org_id: string;
+          source_location_id: string;
+          destination_location_id: string;
+          menu_item_id: string;
+          quantity: number;
+          reason: string;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          source_location_id: string;
+          destination_location_id: string;
+          menu_item_id: string;
+          quantity: number;
+          reason: string;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_packaged_stock_transfers"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_purchase_orders: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          supplier_id: string;
+          status: "ordered" | "partially_received" | "received";
+          reference: string;
+          invoice_reference: string | null;
+          due_date: string | null;
+          invoice_amount: number | null;
+          invoice_reconciliation_notes: string | null;
+          created_by: string | null;
+          received_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          supplier_id: string;
+          status?: "ordered" | "partially_received" | "received";
+          reference: string;
+          invoice_reference?: string | null;
+          due_date?: string | null;
+          invoice_amount?: number | null;
+          invoice_reconciliation_notes?: string | null;
+          created_by?: string | null;
+          received_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_purchase_orders"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_purchase_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          purchase_order_id: string;
+          ingredient_id: string;
+          ordered_quantity: number;
+          quantity_received: number;
+          unit_cost: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          purchase_order_id: string;
+          ingredient_id: string;
+          ordered_quantity: number;
+          quantity_received?: number;
+          unit_cost: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_purchase_items"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_receipts: {
+        Row: {
+          id: string;
+          org_id: string;
+          request_key: string;
+          purchase_order_id: string;
+          amount: number;
+          accounting_status: "posted" | "not_configured" | "zero_value";
+          journal_id: string | null;
+          received_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          request_key: string;
+          purchase_order_id: string;
+          amount: number;
+          accounting_status: "posted" | "not_configured" | "zero_value";
+          journal_id?: string | null;
+          received_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_receipts"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_payments: {
+        Row: {
+          id: string;
+          org_id: string;
+          request_key: string;
+          purchase_order_id: string;
+          amount: number;
+          payment_date: string;
+          payment_method: "cash" | "bank";
+          bank_account_id: string | null;
+          bank_transaction_id: string | null;
+          journal_id: string | null;
+          recorded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          request_key: string;
+          purchase_order_id: string;
+          amount: number;
+          payment_date?: string;
+          payment_method: "cash" | "bank";
+          bank_account_id?: string | null;
+          bank_transaction_id?: string | null;
+          journal_id?: string | null;
+          recorded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_payments"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_ingredient_invoice_reconciliation_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          purchase_order_id: string;
+          invoice_reference: string | null;
+          due_date: string | null;
+          invoice_amount: number | null;
+          reconciliation_notes: string | null;
+          recorded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          purchase_order_id: string;
+          invoice_reference?: string | null;
+          due_date?: string | null;
+          invoice_amount?: number | null;
+          reconciliation_notes?: string | null;
+          recorded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_ingredient_invoice_reconciliation_history"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_account_mappings: {
+        Row: {
+          org_id: string;
+          cash_account_id: string | null;
+          card_account_id: string | null;
+          mobile_money_account_id: string | null;
+          other_account_id: string | null;
+          sales_revenue_account_id: string | null;
+          refunds_account_id: string | null;
+          tips_liability_account_id: string | null;
+          ingredient_inventory_account_id: string | null;
+          ingredient_payable_account_id: string | null;
+          ingredient_payment_account_id: string | null;
+          cash_bank_account_id: string | null;
+          card_bank_account_id: string | null;
+          mobile_money_bank_account_id: string | null;
+          other_bank_account_id: string | null;
+          updated_by: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          cash_account_id?: string | null;
+          card_account_id?: string | null;
+          mobile_money_account_id?: string | null;
+          other_account_id?: string | null;
+          sales_revenue_account_id?: string | null;
+          refunds_account_id?: string | null;
+          tips_liability_account_id?: string | null;
+          ingredient_inventory_account_id?: string | null;
+          ingredient_payable_account_id?: string | null;
+          ingredient_payment_account_id?: string | null;
+          cash_bank_account_id?: string | null;
+          card_bank_account_id?: string | null;
+          mobile_money_bank_account_id?: string | null;
+          other_bank_account_id?: string | null;
+          updated_by?: string | null;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_account_mappings"]["Row"]>;
+        Relationships: [];
+      };
       business_locations: {
         Row: {
           id: string;
@@ -139,6 +1370,9 @@ export interface Database {
           email: string | null;
           is_primary: boolean;
           is_active: boolean;
+          customer_portal_enabled: boolean;
+          customer_portal_slug: string;
+          customer_portal_requires_approval: boolean | null;
           created_by: string;
           created_at: string;
         };
@@ -157,6 +1391,9 @@ export interface Database {
           email?: string | null;
           is_primary?: boolean;
           is_active?: boolean;
+          customer_portal_enabled?: boolean;
+          customer_portal_slug?: string | null;
+          customer_portal_requires_approval?: boolean | null;
           created_by: string;
           created_at?: string;
         };
@@ -458,6 +1695,7 @@ export interface Database {
           system_stock: number;
           counted_stock: number;
           unit_cost: number;
+          reason: string | null;
           created_at: string;
         };
         Insert: {
@@ -468,6 +1706,7 @@ export interface Database {
           system_stock: number;
           counted_stock: number;
           unit_cost?: number;
+          reason?: string | null;
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["stock_adjustment_items"]["Row"]>;
@@ -584,10 +1823,13 @@ export interface Database {
           registration_no: string | null;
           business_email: string | null;
           business_phone: string | null;
+          whatsapp_business_number: string | null;
+          customer_portal_whatsapp_message: string | null;
           website: string | null;
           tin: string | null;
           description: string | null;
           logo_url: string | null;
+          customer_portal_hero_url: string | null;
           country: string | null;
           address_line1: string | null;
           address_line2: string | null;
@@ -600,6 +1842,11 @@ export interface Database {
           contact_phone: string | null;
           default_sales_tax_percent: number;
           show_logo_on_invoices: boolean;
+          show_contact_on_invoices: boolean;
+          sales_invoice_template: "standard" | "think-sales" | "retail";
+          invoice_slogan: string | null;
+          invoice_thank_you_message: string | null;
+          invoice_terms_and_conditions: string | null;
           show_info_on_receipts: boolean;
           enable_barcode_on_documents: boolean;
           facebook_url: string | null;
@@ -620,10 +1867,13 @@ export interface Database {
           registration_no?: string | null;
           business_email?: string | null;
           business_phone?: string | null;
+          whatsapp_business_number?: string | null;
+          customer_portal_whatsapp_message?: string | null;
           website?: string | null;
           tin?: string | null;
           description?: string | null;
           logo_url?: string | null;
+          customer_portal_hero_url?: string | null;
           country?: string | null;
           address_line1?: string | null;
           address_line2?: string | null;
@@ -636,6 +1886,11 @@ export interface Database {
           contact_phone?: string | null;
           default_sales_tax_percent?: number;
           show_logo_on_invoices?: boolean;
+          show_contact_on_invoices?: boolean;
+          sales_invoice_template?: "standard" | "think-sales" | "retail";
+          invoice_slogan?: string | null;
+          invoice_thank_you_message?: string | null;
+          invoice_terms_and_conditions?: string | null;
           show_info_on_receipts?: boolean;
           enable_barcode_on_documents?: boolean;
           facebook_url?: string | null;
@@ -670,7 +1925,11 @@ export interface Database {
           session_timeout_minutes: number;
           auto_logout_minutes: number;
           default_landing_page: string;
-          updated_at: string;
+           offline_enabled: boolean;
+           offline_sync_mode: "automatic" | "approval" | "manual";
+           offline_data_load_mode: "automatic" | "approval" | "manual";
+           block_credit_limit_exceeded: boolean;
+           updated_at: string;
         };
         Insert: {
           org_id: string;
@@ -687,6 +1946,10 @@ export interface Database {
           session_timeout_minutes?: number;
           auto_logout_minutes?: number;
           default_landing_page?: string;
+          offline_enabled?: boolean;
+          offline_sync_mode?: "automatic" | "approval" | "manual";
+          offline_data_load_mode?: "automatic" | "approval" | "manual";
+          block_credit_limit_exceeded?: boolean;
           updated_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["org_general_settings"]["Row"]>;
@@ -713,6 +1976,39 @@ export interface Database {
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["generated_reports"]["Row"]>;
+        Relationships: [];
+      };
+
+      customer_credit_payments: {
+        Row: {
+          id: string;
+          org_id: string;
+          customer_id: string | null;
+          invoice_id: string;
+          amount: number;
+          payment_method: string;
+          payment_date: string;
+          location_id: string | null;
+          invoice_location_id: string | null;
+          recorded_by: string;
+          notes: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          customer_id?: string | null;
+          invoice_id: string;
+          amount: number;
+          payment_method: string;
+          payment_date?: string;
+          location_id?: string | null;
+          invoice_location_id?: string | null;
+          recorded_by: string;
+          notes?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["customer_credit_payments"]["Row"]>;
         Relationships: [];
       };
 
@@ -749,6 +2045,7 @@ export interface Database {
           name: string;
           description: string | null;
           category: string | null;
+          product_category_id: string | null;
           brand: string | null;
           supplier: string | null;
           barcode: string | null;
@@ -760,11 +2057,14 @@ export interface Database {
           unit: string;
           is_active: boolean;
           product_type: "standard" | "service" | "digital";
+          is_imported: boolean;
           hsn_code: string | null;
           tax_rate: number | null;
           expiry_date: string | null;
           warranty_months: number | null;
           wholesale_price: number | null;
+          vip_price: number | null;
+          special_price: number | null;
           mrp: number | null;
           track_inventory: boolean;
           allow_sale: boolean;
@@ -773,6 +2073,10 @@ export interface Database {
           has_variants: boolean;
           tags: string[];
           image_urls: string[];
+          status: "active" | "inactive" | "merged";
+          merged_into_product_id: string | null;
+          merged_at: string | null;
+          merged_by: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -783,6 +2087,7 @@ export interface Database {
           name: string;
           description?: string | null;
           category?: string | null;
+          product_category_id?: string | null;
           brand?: string | null;
           supplier?: string | null;
           barcode?: string | null;
@@ -794,11 +2099,14 @@ export interface Database {
           unit?: string;
           is_active?: boolean;
           product_type?: "standard" | "service" | "digital";
+          is_imported?: boolean;
           hsn_code?: string | null;
           tax_rate?: number | null;
           expiry_date?: string | null;
           warranty_months?: number | null;
           wholesale_price?: number | null;
+          vip_price?: number | null;
+          special_price?: number | null;
           mrp?: number | null;
           track_inventory?: boolean;
           allow_sale?: boolean;
@@ -807,6 +2115,10 @@ export interface Database {
           has_variants?: boolean;
           tags?: string[];
           image_urls?: string[];
+          status?: "active" | "inactive" | "merged";
+          merged_into_product_id?: string | null;
+          merged_at?: string | null;
+          merged_by?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -826,10 +2138,13 @@ export interface Database {
           id: string;
           org_id: string;
           sale_number: number;
+          offline_operation_id: string | null;
+          offline_sync_completed_at: string | null;
           document_status?:"draft" | "quotation" | "proforma" | "final";
           customer_name: string | null;
           customer_id: string | null;
           location_id: string | null;
+          register_session_id: string | null;
           reference: string | null;
           sale_date: string;
           subtotal: number;
@@ -839,9 +2154,12 @@ export interface Database {
           total: number;
           payment_method: string | null;
           amount_paid: number | null;
+          due_date: string | null;
           sold_by: string;
           status: SaleStatus;
           refunded_amount: number;
+          refund_payment_method: string | null;
+          refund_register_session_id: string | null;
           status_note: string | null;
           status_changed_by: string | null;
           status_changed_at: string;
@@ -852,10 +2170,13 @@ export interface Database {
           id?: string;
           org_id: string;
           sale_number?: number;
+          offline_operation_id?: string | null;
+          offline_sync_completed_at?: string | null;
           document_status?:"draft" | "quotation" | "proforma" | "final";
           customer_name?: string | null;
           customer_id?: string | null;
           location_id?: string | null;
+          register_session_id?: string | null;
           reference?: string | null;
           sale_date?: string;
           subtotal?: number;
@@ -865,9 +2186,12 @@ export interface Database {
           total?: number;
           payment_method?: string | null;
           amount_paid?: number | null;
+          due_date?: string | null;
           sold_by: string;
           status?: SaleStatus;
           refunded_amount?: number;
+          refund_payment_method?: string | null;
+          refund_register_session_id?: string | null;
           status_note?: string | null;
           status_changed_by?: string | null;
           status_changed_at?: string;
@@ -1054,6 +2378,7 @@ export interface Database {
           paid_amount: number;
           payment_method: string | null;
           payment_account: string | null;
+          payment_account_id: string | null;
           pay_from_account: string | null;
           purchase_note: string | null;
           internal_note: string | null;
@@ -1085,6 +2410,7 @@ export interface Database {
           paid_amount?: number;
           payment_method?: string | null;
           payment_account?: string | null;
+          payment_account_id?: string | null;
           pay_from_account?: string | null;
           purchase_note?: string | null;
           internal_note?: string | null;
@@ -1164,6 +2490,164 @@ export interface Database {
             referencedColumns: ["id"];
           }
         ];
+      };
+      branch_product_returns: {
+        Row: {
+          id: string;
+          org_id: string;
+          return_number: number;
+          source_location_id: string;
+          destination_location_id: string;
+          return_date: string;
+          requested_by: string;
+          created_by: string;
+          status: string;
+          return_reason: string;
+          priority: string;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          return_number?: number;
+          source_location_id: string;
+          destination_location_id: string;
+          return_date?: string;
+          requested_by: string;
+          created_by: string;
+          status?: string;
+          return_reason: string;
+          priority?: string;
+          notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["branch_product_returns"]["Row"]>;
+        Relationships: [];
+      };
+      branch_product_return_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          return_id: string;
+          product_id: string;
+          return_qty: number;
+          unit_cost: number;
+          return_value: number;
+          condition: string;
+          return_reason: string;
+          inspection_notes: string | null;
+          original_transfer_id: string | null;
+          supplier_id: string | null;
+          purchase_id: string | null;
+          purchase_item_id: string | null;
+          supplier_accepted_qty: number | null;
+          supplier_rejected_qty: number | null;
+          supplier_response_notes: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          return_id: string;
+          product_id: string;
+          return_qty: number;
+          unit_cost: number;
+          return_value: number;
+          condition: string;
+          return_reason: string;
+          inspection_notes?: string | null;
+          original_transfer_id?: string | null;
+          supplier_id?: string | null;
+          purchase_id?: string | null;
+          purchase_item_id?: string | null;
+          supplier_accepted_qty?: number | null;
+          supplier_rejected_qty?: number | null;
+          supplier_response_notes?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["branch_product_return_items"]["Row"]>;
+        Relationships: [];
+      };
+      branch_product_return_consolidations: {
+        Row: {
+          id: string;
+          org_id: string;
+          consolidation_number: number;
+          supplier_id: string;
+          purchase_id: string;
+          status: string;
+          purchase_return_id: string | null;
+          supplier_accepted_qty: number | null;
+          supplier_rejected_qty: number | null;
+          supplier_response_notes: string | null;
+          supplier_responded_by: string | null;
+          supplier_responded_at: string | null;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          consolidation_number?: number;
+          supplier_id: string;
+          purchase_id: string;
+          status?: string;
+          purchase_return_id?: string | null;
+          supplier_accepted_qty?: number | null;
+          supplier_rejected_qty?: number | null;
+          supplier_response_notes?: string | null;
+          supplier_responded_by?: string | null;
+          supplier_responded_at?: string | null;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["branch_product_return_consolidations"]["Row"]>;
+        Relationships: [];
+      };
+      branch_product_return_consolidation_items: {
+        Row: {
+          consolidation_id: string;
+          return_item_id: string;
+          org_id: string;
+          created_at: string;
+        };
+        Insert: {
+          consolidation_id: string;
+          return_item_id: string;
+          org_id: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["branch_product_return_consolidation_items"]["Row"]>;
+        Relationships: [];
+      };
+      branch_product_return_attachments: {
+        Row: {
+          id: string;
+          org_id: string;
+          return_id: string;
+          storage_path: string;
+          file_name: string;
+          content_type: string;
+          file_size: number;
+          uploaded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          return_id: string;
+          storage_path: string;
+          file_name: string;
+          content_type: string;
+          file_size: number;
+          uploaded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["branch_product_return_attachments"]["Row"]>;
+        Relationships: [];
       };
       purchase_returns: {
         Row: {
@@ -1314,6 +2798,8 @@ export interface Database {
           amount: number;
           expense_date: string;
           payment_method: string | null;
+          payment_account: string | null;
+          payment_account_id: string | null;
           status: ExpenseStatus;
           payment_status: ExpensePaymentStatus;
           paid_on: string | null;
@@ -1349,6 +2835,8 @@ export interface Database {
           amount: number;
           expense_date?: string;
           payment_method?: string | null;
+          payment_account?: string | null;
+          payment_account_id?: string | null;
           status?: ExpenseStatus;
           payment_status?: ExpensePaymentStatus;
           paid_on?: string | null;
@@ -1381,6 +2869,13 @@ export interface Database {
             columns: ["location_id"];
             isOneToOne: false;
             referencedRelation: "business_locations";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "expenses_payment_account_id_fkey";
+            columns: ["payment_account_id"];
+            isOneToOne: false;
+            referencedRelation: "bank_accounts";
             referencedColumns: ["id"];
           },
           {
@@ -1435,6 +2930,40 @@ export interface Database {
         Relationships: [
           {
             foreignKeyName: "expense_items_expense_id_fkey";
+            columns: ["expense_id"];
+            isOneToOne: false;
+            referencedRelation: "expenses";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      expense_attachments: {
+        Row: {
+          id: string;
+          org_id: string;
+          expense_id: string;
+          storage_path: string;
+          file_name: string;
+          content_type: string;
+          file_size: number;
+          uploaded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          expense_id: string;
+          storage_path: string;
+          file_name: string;
+          content_type: string;
+          file_size: number;
+          uploaded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["expense_attachments"]["Row"]>;
+        Relationships: [
+          {
+            foreignKeyName: "expense_attachments_expense_id_fkey";
             columns: ["expense_id"];
             isOneToOne: false;
             referencedRelation: "expenses";
@@ -1501,9 +3030,12 @@ export interface Database {
           invoice_number: number;
           customer_name: string;
           amount: number;
+          amount_paid: number;
           status: InvoiceStatus;
           due_date: string;
           paid_at: string | null;
+          source_catering_event_id: string | null;
+          source_catering_quote_id: string | null;
           created_by: string;
           created_at: string;
         };
@@ -1513,9 +3045,12 @@ export interface Database {
           invoice_number?: number;
           customer_name: string;
           amount: number;
+          amount_paid?: number;
           status?: InvoiceStatus;
           due_date: string;
           paid_at?: string | null;
+          source_catering_event_id?: string | null;
+          source_catering_quote_id?: string | null;
           created_by: string;
           created_at?: string;
         };
@@ -1531,6 +3066,8 @@ export interface Database {
           phone: string | null;
           company: string | null;
           notes: string | null;
+          credit_limit: number | null;
+          payment_terms_days: number;
           contact_type: string;
           alternate_phone: string | null;
           landline: string | null;
@@ -1547,6 +3084,8 @@ export interface Database {
           phone?: string | null;
           company?: string | null;
           notes?: string | null;
+          credit_limit?: number | null;
+          payment_terms_days?: number;
           contact_type?: string;
           alternate_phone?: string | null;
           landline?: string | null;
@@ -1569,6 +3108,8 @@ export interface Database {
           phone: string | null;
           job_title: string | null;
           department: string | null;
+          location_id: string | null;
+          avatar_url: string | null;
           employment_type: EmploymentType;
           monthly_salary: number;
           hire_date: string;
@@ -1587,6 +3128,8 @@ export interface Database {
           phone?: string | null;
           job_title?: string | null;
           department?: string | null;
+          location_id?: string | null;
+          avatar_url?: string | null;
           employment_type?: EmploymentType;
           monthly_salary: number;
           hire_date?: string;
@@ -1606,6 +3149,9 @@ export interface Database {
           period_label: string;
           period_month: string;
           status: PayrollRunStatus;
+          approval_status: PayrollApprovalStatus;
+          approved_by: string | null;
+          approved_at: string | null;
           payroll_type: string | null;
           pay_period_start: string | null;
           pay_period_end: string | null;
@@ -1629,6 +3175,9 @@ export interface Database {
           period_label: string;
           period_month: string;
           status?: PayrollRunStatus;
+          approval_status?: PayrollApprovalStatus;
+          approved_by?: string | null;
+          approved_at?: string | null;
           payroll_type?: string | null;
           pay_period_start?: string | null;
           pay_period_end?: string | null;
@@ -1660,6 +3209,14 @@ export interface Database {
           deductions: number;
           net_pay: number;
           amount: number;
+          allowances: number;
+          overtime: number;
+          bonus: number;
+          tax: number;
+          ssnit: number;
+          payment_status: "pending" | "partially_paid" | "paid";
+          paid_at: string | null;
+          paid_by: string | null;
           created_at: string;
         };
         Insert: {
@@ -1672,6 +3229,14 @@ export interface Database {
           deductions?: number;
           net_pay?: number;
           amount: number;
+          allowances?: number;
+          overtime?: number;
+          bonus?: number;
+          tax?: number;
+          ssnit?: number;
+          payment_status?: "pending" | "partially_paid" | "paid";
+          paid_at?: string | null;
+          paid_by?: string | null;
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["payroll_run_items"]["Row"]>;
@@ -1685,11 +3250,132 @@ export interface Database {
           }
         ];
       };
+      payroll_approval_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          payroll_run_id: string;
+          actor_id: string | null;
+          action: "draft" | "submitted" | "approved" | "rejected" | "paid";
+          notes: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          payroll_run_id: string;
+          actor_id?: string | null;
+          action: "draft" | "submitted" | "approved" | "rejected" | "paid";
+          notes?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["payroll_approval_history"]["Row"]>;
+        Relationships: [];
+      };
+      payslips: {
+        Row: {
+          id: string;
+          org_id: string;
+          payroll_run_id: string;
+          payroll_run_item_id: string;
+          employee_id: string | null;
+          employee_name: string;
+          employee_number: number | null;
+          department: string | null;
+          job_title: string | null;
+          location_id: string | null;
+          employment_type: EmploymentType | null;
+          hire_date: string | null;
+          period_label: string;
+          pay_period_start: string;
+          pay_period_end: string;
+          payment_date: string;
+          payment_method: string | null;
+          bank_name: string | null;
+          account_number: string | null;
+          mobile_money_number: string | null;
+          payment_reference: string | null;
+          currency: string;
+          payroll_reference: string;
+          earnings: Array<{ description: string; amount: number }>;
+          deductions: Array<{ description: string; amount: number }>;
+          total_earnings: number;
+          total_deductions: number;
+          net_pay: number;
+          notes: string | null;
+          status: PayslipStatus;
+          generated_at: string;
+          archived_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          payroll_run_id: string;
+          payroll_run_item_id: string;
+          employee_id?: string | null;
+          employee_name: string;
+          employee_number?: number | null;
+          department?: string | null;
+          job_title?: string | null;
+          location_id?: string | null;
+          employment_type?: EmploymentType | null;
+          hire_date?: string | null;
+          period_label: string;
+          pay_period_start: string;
+          pay_period_end: string;
+          payment_date: string;
+          payment_method?: string | null;
+          bank_name?: string | null;
+          account_number?: string | null;
+          mobile_money_number?: string | null;
+          payment_reference?: string | null;
+          currency?: string;
+          payroll_reference: string;
+          earnings?: Array<{ description: string; amount: number }>;
+          deductions?: Array<{ description: string; amount: number }>;
+          total_earnings?: number;
+          total_deductions?: number;
+          net_pay?: number;
+          notes?: string | null;
+          status?: PayslipStatus;
+          generated_at?: string;
+          archived_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["payslips"]["Row"]>;
+        Relationships: [];
+      };
+      payslip_events: {
+        Row: {
+          id: string;
+          org_id: string;
+          payslip_id: string;
+          actor_id: string | null;
+          event_type: "generated" | "viewed" | "downloaded" | "printed" | "emailed" | "regenerated";
+          metadata: Record<string, unknown>;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          payslip_id: string;
+          actor_id?: string | null;
+          event_type: "generated" | "viewed" | "downloaded" | "printed" | "emailed" | "regenerated";
+          metadata?: Record<string, unknown>;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["payslip_events"]["Row"]>;
+        Relationships: [];
+      };
       attendance_records: {
         Row: {
           id: string;
           org_id: string;
           employee_id: string;
+          location_id: string | null;
           work_date: string;
           check_in: string | null;
           check_out: string | null;
@@ -1706,6 +3392,7 @@ export interface Database {
           id?: string;
           org_id: string;
           employee_id: string;
+          location_id?: string | null;
           work_date: string;
           check_in?: string | null;
           check_out?: string | null;
@@ -1879,6 +3566,7 @@ export interface Database {
           id: string;
           org_id: string;
           location_id: string | null;
+          register_session_id: string | null;
           scope: "all" | "individual";
           cashier_id: string | null;
           cashier_name: string | null;
@@ -1887,11 +3575,20 @@ export interface Database {
           sales_count: number;
           sales_total: number;
           cash_total: number;
+          cash_in: number;
+          cash_out: number;
           card_total: number;
           momo_total: number;
           other_total: number;
           expenses_total: number;
           net_total: number;
+          actual_cash: number | null;
+          opening_cash: number;
+          variance: number | null;
+          variance_reason: string | null;
+          status: "approved" | "pending_approval" | "rejected" | "reopened";
+          approved_by: string | null;
+          approved_at: string | null;
           closed_by: string;
           created_at: string;
         };
@@ -1899,6 +3596,7 @@ export interface Database {
           id?: string;
           org_id: string;
           location_id?: string | null;
+          register_session_id?: string | null;
           scope?: "all" | "individual";
           cashier_id?: string | null;
           cashier_name?: string | null;
@@ -1907,22 +3605,96 @@ export interface Database {
           sales_count?: number;
           sales_total?: number;
           cash_total?: number;
+          cash_in?: number;
+          cash_out?: number;
           card_total?: number;
           momo_total?: number;
           other_total?: number;
           expenses_total?: number;
           net_total?: number;
+          actual_cash?: number | null;
+          opening_cash?: number;
+          variance?: number | null;
+          variance_reason?: string | null;
+          status?: "approved" | "pending_approval" | "rejected" | "reopened";
+          approved_by?: string | null;
+          approved_at?: string | null;
           closed_by: string;
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["register_closures"]["Row"]>;
         Relationships: [];
       };
+      pos_register_sessions: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          cashier_id: string;
+          cashier_name: string | null;
+          register_name: string;
+          shift: string | null;
+          opening_cash: number;
+          notes: string | null;
+          status: "open" | "closed";
+          opened_at: string;
+          closed_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          cashier_id: string;
+          cashier_name?: string | null;
+          register_name?: string;
+          shift?: string | null;
+          opening_cash?: number;
+          notes?: string | null;
+          status?: "open" | "closed";
+          opened_at?: string;
+          closed_at?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["pos_register_sessions"]["Row"]>;
+        Relationships: [];
+      };
+      pos_cash_movements: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          register_session_id: string;
+          movement_type: "cash_in" | "cash_out" | "paid_out";
+          amount: number;
+          reason: string;
+          reference: string | null;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          register_session_id: string;
+          movement_type: "cash_in" | "cash_out" | "paid_out";
+          amount: number;
+          reason: string;
+          reference?: string | null;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["pos_cash_movements"]["Row"]>;
+        Relationships: [];
+      };
       customer_portal_settings: {
         Row: {
           id: string;
           org_id: string;
+          portal_theme: "light" | "dark";
+          portal_color_theme: "green" | "navy" | "teal" | "plum" | "fintech" | "royal" | "harvest" | "eclipse";
           is_enabled: boolean;
+          branch_storefronts_enabled: boolean;
           schedule_enabled: boolean;
           active_from: string;
           active_until: string;
@@ -1930,6 +3702,9 @@ export interface Database {
           account_requirement: CustomerAccountRequirement;
           require_approval_before_processing: boolean;
           allow_customer_select_delivery: boolean;
+          standard_delivery_fee: number;
+          express_delivery_fee: number;
+          pickup_delivery_fee: number;
           allow_order_notes: boolean;
           allow_view_order_status: boolean;
           allow_create_account: boolean;
@@ -1941,13 +3716,17 @@ export interface Database {
           auto_reserve_stock_on_approval: boolean;
           send_email_notifications: boolean;
           send_whatsapp_notifications: boolean;
+          allow_customer_invoice_download: boolean;
           updated_by: string | null;
           updated_at: string;
         };
         Insert: {
           id?: string;
           org_id: string;
+          portal_theme?: "light" | "dark";
+          portal_color_theme?: "green" | "navy" | "teal" | "plum" | "fintech" | "royal" | "harvest" | "eclipse";
           is_enabled?: boolean;
+          branch_storefronts_enabled?: boolean;
           schedule_enabled?: boolean;
           active_from?: string;
           active_until?: string;
@@ -1955,6 +3734,9 @@ export interface Database {
           account_requirement?: CustomerAccountRequirement;
           require_approval_before_processing?: boolean;
           allow_customer_select_delivery?: boolean;
+          standard_delivery_fee?: number;
+          express_delivery_fee?: number;
+          pickup_delivery_fee?: number;
           allow_order_notes?: boolean;
           allow_view_order_status?: boolean;
           allow_create_account?: boolean;
@@ -1966,6 +3748,7 @@ export interface Database {
           auto_reserve_stock_on_approval?: boolean;
           send_email_notifications?: boolean;
           send_whatsapp_notifications?: boolean;
+          allow_customer_invoice_download?: boolean;
           updated_by?: string | null;
           updated_at?: string;
         };
@@ -2005,6 +3788,8 @@ export interface Database {
           access_token: string;
           created_at: string;
           updated_at: string;
+          customer_received_at: string | null;
+          customer_feedback: string | null;
         };
         Insert: {
           id?: string;
@@ -2038,6 +3823,8 @@ export interface Database {
           access_token?: string;
           created_at?: string;
           updated_at?: string;
+          customer_received_at?: string | null;
+          customer_feedback?: string | null;
         };
         Update: Partial<Database["public"]["Tables"]["customer_orders"]["Row"]>;
         Relationships: [
@@ -2196,6 +3983,8 @@ export interface Database {
           org_id: string;
           name: string;
           account_type: BankAccountType;
+          account_number: string | null;
+          logo_url: string | null;
           opening_balance: number;
           current_balance: number;
           created_by: string;
@@ -2206,6 +3995,8 @@ export interface Database {
           org_id: string;
           name: string;
           account_type?: BankAccountType;
+          account_number?: string | null;
+          logo_url?: string | null;
           opening_balance?: number;
           current_balance?: number;
           created_by: string;
@@ -2222,8 +4013,14 @@ export interface Database {
           type: BankTransactionType;
           amount: number;
           description: string | null;
+          counterparty_name: string | null;
+          transaction_category: string | null;
           transaction_date: string;
           recorded_by: string;
+          source_expense_id: string | null;
+          source_restaurant_payment_id: string | null;
+          source_restaurant_ingredient_payment_id: string | null;
+          location_id: string | null;
           created_at: string;
         };
         Insert: {
@@ -2233,8 +4030,14 @@ export interface Database {
           type: BankTransactionType;
           amount: number;
           description?: string | null;
+          counterparty_name?: string | null;
+          transaction_category?: string | null;
           transaction_date?: string;
           recorded_by: string;
+          source_expense_id?: string | null;
+          source_restaurant_payment_id?: string | null;
+          source_restaurant_ingredient_payment_id?: string | null;
+          location_id?: string | null;
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["bank_transactions"]["Row"]>;
@@ -2245,8 +4048,44 @@ export interface Database {
             isOneToOne: false;
             referencedRelation: "bank_accounts";
             referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bank_transactions_source_expense_id_fkey";
+            columns: ["source_expense_id"];
+            isOneToOne: false;
+            referencedRelation: "expenses";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bank_transactions_location_id_fkey";
+            columns: ["location_id"];
+            isOneToOne: false;
+            referencedRelation: "business_locations";
+            referencedColumns: ["id"];
           }
         ];
+      };
+      sale_payment_allocations: {
+        Row: {
+          id: string;
+          org_id: string;
+          sale_id: string;
+          payment_method: string;
+          account_id: string | null;
+          amount: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          sale_id: string;
+          payment_method: string;
+          account_id?: string | null;
+          amount: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["sale_payment_allocations"]["Row"]>;
+        Relationships: [];
       };
       assets: {
         Row: {
@@ -2340,6 +4179,58 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["ai_insights"]["Row"]>;
         Relationships: [];
       };
+      ai_chat_conversations: {
+        Row: {
+          id: string;
+          org_id: string;
+          user_id: string;
+          title: string;
+          messages: Json;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          user_id: string;
+          title: string;
+          messages: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["ai_chat_conversations"]["Row"]>;
+        Relationships: [];
+      };
+      ai_usage_events: {
+        Row: {
+          id: string;
+          org_id: string;
+          user_id: string;
+          model: string;
+          status: "pending" | "succeeded" | "failed";
+          input_tokens: number;
+          output_tokens: number;
+          latency_ms: number;
+          error_code: string | null;
+          created_at: string;
+          completed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          user_id: string;
+          model: string;
+          status?: "pending" | "succeeded" | "failed";
+          input_tokens?: number;
+          output_tokens?: number;
+          latency_ms?: number;
+          error_code?: string | null;
+          created_at?: string;
+          completed_at?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["ai_usage_events"]["Row"]>;
+        Relationships: [];
+      };
       organization_role_themes: {
         Row: {
           org_id: string;
@@ -2422,6 +4313,115 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["communication_channel_members"]["Row"]>;
         Relationships: [];
       };
+      product_duplicate_settings: {
+        Row: {
+          org_id: string;
+          control_mode: "allow" | "warn" | "block_exact" | "block_exact_similar";
+          similarity_threshold: number;
+          barcode_validation: "allow" | "warn" | "block";
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          control_mode?: "allow" | "warn" | "block_exact" | "block_exact_similar";
+          similarity_threshold?: number;
+          barcode_validation?: "allow" | "warn" | "block";
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["product_duplicate_settings"]["Row"]>;
+        Relationships: [];
+      };
+      product_categories: {
+        Row: {
+          id: string;
+          org_id: string;
+          name: string;
+          code: string;
+          description: string | null;
+          status: "active" | "inactive";
+          icon: string | null;
+          color: string | null;
+          parent_id: string | null;
+          display_order: number;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          name: string;
+          code: string;
+          description?: string | null;
+          status?: "active" | "inactive";
+          icon?: string | null;
+          color?: string | null;
+          parent_id?: string | null;
+          display_order?: number;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["product_categories"]["Row"]>;
+        Relationships: [
+          {
+            foreignKeyName: "product_categories_org_id_fkey";
+            columns: ["org_id"];
+            isOneToOne: false;
+            referencedRelation: "organizations";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "product_categories_parent_fk";
+            columns: ["parent_id"];
+            isOneToOne: false;
+            referencedRelation: "product_categories";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      organization_product_entitlements: {
+        Row: {
+          organization_id: string;
+          product_slug: string;
+          plan_id: string | null;
+          status: "pending" | "trial" | "active" | "grace" | "suspended" | "expired" | "cancelled";
+          current_period_start: string | null;
+          current_period_end: string | null;
+          trial_ends_at: string | null;
+          grace_ends_at: string | null;
+          cancel_at_period_end: boolean;
+          cancelled_at: string | null;
+          source: string;
+          source_version: number;
+          source_updated_at: string;
+          organization_status: "active" | "trial" | "pending" | "rejected" | "suspended" | "expired";
+          registration_state: "pending" | "information_requested" | "approved" | "rejected";
+          organization_expires_at: string | null;
+          projected_at: string;
+        };
+        Insert: {
+          organization_id: string;
+          product_slug: string;
+          plan_id?: string | null;
+          status: "pending" | "trial" | "active" | "grace" | "suspended" | "expired" | "cancelled";
+          current_period_start?: string | null;
+          current_period_end?: string | null;
+          trial_ends_at?: string | null;
+          grace_ends_at?: string | null;
+          cancel_at_period_end?: boolean;
+          cancelled_at?: string | null;
+          source: string;
+          source_version: number;
+          source_updated_at: string;
+          organization_status: "active" | "trial" | "pending" | "rejected" | "suspended" | "expired";
+          registration_state: "pending" | "information_requested" | "approved" | "rejected";
+          organization_expires_at?: string | null;
+          projected_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_product_entitlements"]["Row"]>;
+        Relationships: [];
+      };
     };
     Views: {
       public_product_catalog: {
@@ -2440,6 +4440,206 @@ export interface Database {
       };
     };
     Functions: {
+      get_platform_usage_snapshot: {
+        Args: { p_since: string };
+        Returns: {
+          organization_id: string;
+          active_users: number;
+          branches: number;
+          products: number;
+          customers: number;
+          orders: number;
+          purchase_count: number;
+          sales_volume: number;
+          ai_usage: number;
+          monthly_activity: number;
+        }[];
+      };
+      place_customer_portal_order: {
+        Args: {
+          p_org_id: string;
+          p_guest_name: string;
+          p_guest_phone: string;
+          p_guest_email: string | null;
+          p_delivery_address: string;
+          p_delivery_option: string | null;
+          p_location_id: string | null;
+          p_notes: string | null;
+          p_voice_note_url: string | null;
+          p_items: Json;
+        };
+        Returns: {
+          order_id: string;
+          order_number: string;
+          access_token: string;
+          branch_name: string | null;
+          total: number;
+        }[];
+      };
+      place_customer_portal_order_for_branch: {
+        Args: {
+          p_org_id: string;
+          p_branch_slug: string;
+          p_guest_name: string;
+          p_guest_phone: string;
+          p_guest_email: string | null;
+          p_delivery_address: string;
+          p_delivery_option: string | null;
+          p_notes: string | null;
+          p_voice_note_url: string | null;
+          p_items: Json;
+        };
+        Returns: {
+          order_id: string;
+          order_number: string;
+          access_token: string;
+          branch_name: string | null;
+          total: number;
+        }[];
+      };
+      confirm_customer_portal_order_received: {
+        Args: { p_access_token: string; p_feedback: string | null };
+        Returns: string;
+      };
+      get_ai_usage_summary: {
+        Args: { p_org_id: string };
+        Returns: {
+          total_requests: number;
+          successful_requests: number;
+          failed_requests: number;
+          input_tokens: number;
+          output_tokens: number;
+          average_latency_ms: number;
+          recent_errors: Json;
+        }[];
+      };
+      reserve_ai_usage_request: {
+        Args: { p_org_id: string; p_user_id: string; p_model: string };
+        Returns: string | null;
+      };
+      list_pos_sales: {
+        Args: {
+          p_org_id: string;
+          p_from: string | null;
+          p_to: string | null;
+          p_location_ids: string[] | null;
+          p_location_id: string | null;
+          p_cashier_id: string | null;
+          p_payment_method: string;
+          p_status: string;
+          p_payment_status: string;
+          p_search: string;
+          p_sort_by: string;
+          p_sort_direction: string;
+          p_page: number;
+          p_page_size: number;
+        };
+        Returns: Json;
+      };
+      record_purchase_bank_payment: {
+        Args: {
+          p_purchase_id: string;
+          p_org_id: string;
+          p_bank_account_id: string;
+          p_amount: number;
+          p_actor_id: string;
+        };
+        Returns: number;
+      };
+      transfer_bank_funds: {
+        Args: {
+          p_org_id: string;
+          p_source_account_id: string;
+          p_destination_account_id: string;
+          p_amount: number;
+          p_transaction_date: string;
+          p_description: string | null;
+        };
+        Returns: undefined;
+      };
+      submit_branch_product_return: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_source_location_id: string;
+          p_destination_location_id: string;
+          p_return_date: string;
+          p_return_reason: string;
+          p_priority: string;
+          p_notes: string | null;
+          p_items: { product_id: string; quantity: number; condition: string; reason: string; inspection_notes?: string | null; transfer_id?: string | null }[];
+        };
+        Returns: { return_id: string; return_number: number }[];
+      };
+      consolidate_branch_product_returns: {
+        Args: { p_org_id: string; p_actor_id: string; p_return_item_ids: string[] };
+        Returns: { consolidation_id: string; consolidation_number: number }[];
+      };
+      create_branch_return_purchase_return: {
+        Args: { p_org_id: string; p_actor_id: string; p_consolidation_id: string };
+        Returns: { purchase_return_id: string; purchase_return_number: number }[];
+      };
+      record_branch_product_supplier_response: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_consolidation_id: string;
+          p_responses: { return_item_id: string; accepted_quantity: number; rejected_quantity: number }[];
+          p_notes: string | null;
+        };
+        Returns: undefined;
+      };
+      create_organization_registration: {
+        Args: {
+          p_user_id: string;
+          p_name: string;
+          p_slug: string;
+          p_ip_hash?: string | null;
+          p_product_slugs: string[];
+        };
+        Returns: { organization_id: string; created: boolean }[];
+      };
+      review_organization_registration_products: {
+        Args: {
+          p_organization_id: string;
+          p_registration_status: "approved" | "rejected";
+          p_reviewed_by: string;
+        };
+        Returns: boolean;
+      };
+      reserve_organization_capacity: {
+        Args: {
+          p_organization_id: string;
+          p_resource: "users" | "branches";
+          p_limit: number;
+          p_additional?: number;
+        };
+        Returns: string;
+      };
+      release_organization_capacity: {
+        Args: {
+          p_reservation_id: string;
+        };
+        Returns: undefined;
+      };
+      request_organization_product: {
+        Args: {
+          p_organization_id: string;
+          p_product_slug: string;
+        };
+        Returns: string;
+      };
+      open_pos_register_sessions: {
+        Args: {
+          p_org_id: string;
+          p_cashier_id: string;
+          p_cashier_name: string;
+          p_shift: string;
+          p_notes: string | null;
+          p_sessions: { location_id: string; opening_cash: number }[];
+        };
+        Returns: { id: string; location_id: string }[];
+      };
       adjust_product_stock_at_location: {
         Args: { p_product_id: string; p_location_id: string; p_org_id: string; p_delta: number };
         Returns: void;
@@ -2456,6 +4656,651 @@ export interface Database {
           p_location_id?: string | null;
         };
         Returns: Database["public"]["Tables"]["communication_channels"]["Row"][];
+      };
+      merge_products: {
+        Args: {
+          p_org_id: string;
+          p_master_id: string;
+          p_secondary_ids: string[];
+          p_actor_id: string;
+          p_pricing_strategy?: string;
+          p_custom_price?: number | null;
+          p_custom_cost?: number | null;
+          p_details_options?: Record<string, unknown>;
+        };
+        Returns: {
+          success: boolean;
+          master_product_id: string;
+          merged_count: number;
+          consolidated_stock: number;
+          records_transferred: number;
+        };
+      };
+      get_bank_account_trend_changes: {
+        Args: {
+          p_org_id: string;
+          p_month_start: string;
+          p_year_start: string;
+          p_as_of: string;
+        };
+        Returns: {
+          account_id: string;
+          month_change: number;
+          year_change: number;
+        }[];
+      };
+      create_restaurant_order: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_order_type: string;
+          p_table_id: string | null;
+          p_customer_name: string | null;
+          p_customer_phone: string | null;
+          p_delivery_address: string | null;
+          p_notes: string | null;
+          p_items: Json;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_orders"]["Row"];
+      };
+      create_restaurant_order_with_payment: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_order_type: string;
+          p_table_id: string | null;
+          p_customer_name: string | null;
+          p_customer_phone: string | null;
+          p_delivery_address: string | null;
+          p_notes: string | null;
+          p_items: Json;
+          p_created_by: string;
+          p_request_key: string;
+          p_payment_method: string;
+          p_tip_amount: number;
+        };
+        Returns: {
+          order_id: string;
+          order_number: number;
+          bill_id: string;
+          payment_status: string;
+        }[];
+      };
+      create_restaurant_order_with_split_payment: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_order_type: string;
+          p_table_id: string | null;
+          p_customer_name: string | null;
+          p_customer_phone: string | null;
+          p_delivery_address: string | null;
+          p_notes: string | null;
+          p_items: Json;
+          p_created_by: string;
+          p_request_key: string;
+          p_payments: Json;
+          p_tip_amount: number;
+        };
+        Returns: {
+          order_id: string;
+          order_number: number;
+          bill_id: string;
+          payment_status: string;
+        }[];
+      };
+      create_restaurant_catering_quote: {
+        Args: {
+          p_org_id: string;
+          p_event_id: string;
+          p_currency: string;
+          p_description: string;
+          p_total: number;
+          p_deposit_due: number;
+          p_expires_on: string | null;
+          p_created_by: string;
+        };
+        Returns: { quote_id: string; quote_version: number }[];
+      };
+      record_restaurant_catering_payment: {
+        Args: {
+          p_org_id: string;
+          p_event_id: string;
+          p_quote_id: string;
+          p_request_key: string;
+          p_amount: number;
+          p_payment_method: string;
+          p_reference: string | null;
+          p_paid_at: string;
+          p_recorded_by: string;
+        };
+        Returns: { payment_id: string; total_paid: number; balance_due: number }[];
+      };
+      issue_restaurant_catering_final_invoice: {
+        Args: {
+          p_org_id: string;
+          p_event_id: string;
+          p_due_date: string;
+          p_created_by: string;
+        };
+        Returns: {
+          invoice_id: string;
+          invoice_number: number;
+          amount: number;
+          amount_paid: number;
+          balance_due: number;
+        }[];
+      };
+      create_restaurant_catering_prep_task: {
+        Args: {
+          p_org_id: string;
+          p_event_id: string;
+          p_title: string;
+          p_notes: string;
+          p_due_at: string;
+          p_assigned_to: string | null;
+          p_checklist: Json;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_catering_prep_tasks"]["Row"];
+      };
+      update_restaurant_catering_prep_task: {
+        Args: {
+          p_org_id: string;
+          p_task_id: string;
+          p_status: string;
+          p_assigned_to: string | null;
+          p_updated_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_catering_prep_tasks"]["Row"];
+      };
+      update_restaurant_catering_prep_checklist_item: {
+        Args: {
+          p_org_id: string;
+          p_task_id: string;
+          p_item_index: number;
+          p_completed: boolean;
+          p_updated_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_catering_prep_tasks"]["Row"];
+      };
+      replace_restaurant_catering_menu_plan: {
+        Args: {
+          p_org_id: string;
+          p_event_id: string;
+          p_menu_items: Json;
+          p_updated_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_catering_menu_items"]["Row"][];
+      };
+      consume_restaurant_online_order_rate_limit: {
+        Args: { p_location_id: string; p_ip_hash: string };
+        Returns: boolean;
+      };
+      create_restaurant_online_reservation: {
+        Args: {
+          p_org_id: string;
+          p_branch_slug: string;
+          p_guest_name: string;
+          p_guest_phone: string;
+          p_guest_email: string;
+          p_party_size: number;
+          p_starts_at: string;
+          p_notes: string;
+        };
+        Returns: {
+          reservation_id: string;
+          confirmation_token: string;
+          starts_at: string;
+          ends_at: string;
+        }[];
+      };
+      get_restaurant_online_reservation_slots: {
+        Args: {
+          p_org_id: string;
+          p_branch_slug: string;
+          p_date: string;
+          p_party_size: number;
+        };
+        Returns: { slot_starts_at: string }[];
+      };
+      get_restaurant_online_reservation_confirmation: {
+        Args: { p_token: string };
+        Returns: {
+          guest_name: string;
+          party_size: number;
+          starts_at: string;
+          ends_at: string;
+          status: string;
+          branch_name: string;
+        }[];
+      };
+      cancel_restaurant_online_reservation: {
+        Args: { p_token: string };
+        Returns: boolean;
+      };
+      create_restaurant_online_order: {
+        Args: {
+          p_org_id: string;
+          p_branch_slug: string;
+          p_fulfillment: string;
+          p_customer_name: string;
+          p_customer_phone: string;
+          p_customer_email: string;
+          p_delivery_address: string | null;
+          p_notes: string | null;
+          p_payment_option: string;
+          p_payment_reference: string | null;
+          p_currency: string | null;
+          p_items: Json;
+        };
+        Returns: {
+          order_id: string;
+          order_number: number;
+          total: number;
+          amount_minor: number;
+          confirmation_token: string | null;
+        }[];
+      };
+      cancel_restaurant_online_payment_attempt: {
+        Args: { p_reference: string };
+        Returns: undefined;
+      };
+      record_restaurant_online_payment: {
+        Args: { p_reference: string; p_amount_minor: number; p_currency: string };
+        Returns: string;
+      };
+      get_restaurant_online_order_confirmation: {
+        Args: { p_token: string };
+        Returns: {
+          order_number: number;
+          payment_status: string;
+          payment_attempt_status: string;
+        }[];
+      };
+      create_restaurant_reservation: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_table_id: string | null;
+          p_guest_name: string;
+          p_guest_phone: string;
+          p_party_size: number;
+          p_starts_at: string;
+          p_duration_minutes: number;
+          p_notes: string | null;
+          p_created_by: string;
+          p_waitlist: boolean;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_reservations"]["Row"];
+      };
+      assign_restaurant_reservation_table: {
+        Args: {
+          p_org_id: string;
+          p_reservation_id: string;
+          p_table_id: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_reservations"]["Row"];
+      };
+      get_restaurant_report: {
+        Args: {
+          p_org_id: string;
+          p_location_ids: string[];
+          p_start_at: string;
+          p_end_at: string;
+        };
+        Returns: Json;
+      };
+      get_restaurant_attendance_hours: {
+        Args: {
+          p_org_id: string;
+          p_start_date: string;
+          p_end_date: string;
+        };
+        Returns: Json;
+      };
+      get_restaurant_labor_hours: {
+        Args: {
+          p_org_id: string;
+          p_start_date: string;
+          p_end_date: string;
+          p_location_ids: string[];
+        };
+        Returns: Json;
+      };
+      get_restaurant_customer_history: {
+        Args: {
+          p_org_id: string;
+          p_location_ids?: string[] | null;
+        };
+        Returns: Array<{
+          customer_id: string;
+          visits: number;
+          net_spend: number;
+          last_activity: string;
+        }>;
+      };
+      receive_restaurant_ingredient_purchase: {
+        Args: {
+          p_org_id: string;
+          p_purchase_order_id: string;
+          p_lines: Json;
+          p_received_by: string;
+        };
+        Returns: undefined;
+      };
+      receive_restaurant_ingredient_purchase_with_accounting: {
+        Args: {
+          p_org_id: string;
+          p_purchase_order_id: string;
+          p_lines: Json;
+          p_received_by: string;
+          p_request_key: string;
+        };
+        Returns: Array<{
+          receipt_id: string;
+          amount: number;
+          accounting_status: "posted" | "not_configured";
+          journal_id: string | null;
+        }>;
+      };
+      record_restaurant_ingredient_supplier_payment: {
+        Args: {
+          p_org_id: string;
+          p_purchase_order_id: string;
+          p_amount: number;
+          p_payment_date: string;
+          p_payment_method: "cash" | "bank";
+          p_bank_account_id: string | null;
+          p_recorded_by: string;
+          p_request_key: string;
+        };
+        Returns: Array<{
+          payment_id: string;
+          paid_total: number;
+          outstanding: number;
+          journal_id: string;
+        }>;
+      };
+      record_restaurant_payment: {
+        Args: {
+          p_org_id: string;
+          p_order_id: string;
+          p_amount: number;
+          p_payment_method: string;
+          p_received_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_orders"]["Row"];
+      };
+      split_restaurant_bill_by_items: {
+        Args: {
+          p_org_id: string;
+          p_order_id: string;
+          p_bills: Json;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_bills"]["Row"][];
+      };
+      split_restaurant_bill_equally: {
+        Args: {
+          p_org_id: string;
+          p_order_id: string;
+          p_share_count: number;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_bills"]["Row"][];
+      };
+      record_restaurant_bill_payment: {
+        Args: {
+          p_org_id: string;
+          p_order_id: string;
+          p_bill_id: string;
+          p_amount: number;
+          p_tip_amount: number;
+          p_payment_method: string;
+          p_received_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_orders"]["Row"];
+      };
+      get_restaurant_pos_payment_accounts: {
+        Args: {
+          p_org_id: string;
+        };
+        Returns: Array<{
+          id: string;
+          name: string;
+          account_type: BankAccountType;
+        }>;
+      };
+      refund_restaurant_payment: {
+        Args: {
+          p_org_id: string;
+          p_order_id: string;
+          p_payment_id: string;
+          p_amount: number;
+          p_tip_amount: number;
+          p_payment_method: string;
+          p_received_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_orders"]["Row"];
+      };
+      replace_restaurant_recipe: {
+        Args: {
+          p_org_id: string;
+          p_menu_item_id: string;
+          p_ingredients: Json;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_recipe_ingredients"]["Row"][];
+      };
+      adjust_restaurant_ingredient_stock: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_ingredient_id: string;
+          p_quantity_delta: number;
+          p_reason: string;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_ingredient_stock"]["Row"];
+      };
+      adjust_restaurant_packaged_item_stock: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_menu_item_id: string;
+          p_quantity_delta: number;
+          p_reason: string;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_packaged_item_stock"]["Row"];
+      };
+      set_restaurant_packaged_item_minimum_stock: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_menu_item_id: string;
+          p_minimum_quantity: number;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_packaged_item_stock"]["Row"];
+      };
+      receive_restaurant_packaged_purchase: {
+        Args: {
+          p_org_id: string;
+          p_purchase_order_id: string;
+          p_lines: Json;
+          p_received_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_packaged_purchase_orders"]["Row"];
+      };
+      close_restaurant_business_day: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_business_date: string;
+          p_counted_by_method: Json;
+          p_closed_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_day_closings"]["Row"];
+      };
+      get_restaurant_supplier_invoice_aging: {
+        Args: {
+          p_org_id: string;
+          p_location_ids: string[];
+        };
+        Returns: Array<{
+          purchase_order_id: string;
+          location_id: string;
+          location_name: string;
+          supplier_name: string;
+          reference: string;
+          invoice_reference: string | null;
+          due_date: string | null;
+          invoice_date: string;
+          invoiced_total: number;
+          paid_total: number;
+          outstanding: number;
+          overdue_days: number;
+        }>;
+      };
+      reconcile_restaurant_ingredient_invoice: {
+        Args: {
+          p_org_id: string;
+          p_purchase_order_id: string;
+          p_invoice_reference: string | null;
+          p_due_date: string | null;
+          p_invoice_amount: number | null;
+          p_reconciliation_notes: string | null;
+          p_recorded_by: string;
+        };
+        Returns: Array<{
+          invoice_amount: number | null;
+          received_total: number;
+          posted_total: number;
+          paid_total: number;
+          variance: number | null;
+        }>;
+      };
+      get_restaurant_invoice_reconciliation_history: {
+        Args: {
+          p_org_id: string;
+          p_purchase_order_ids: string[];
+          p_per_order_limit?: number;
+        };
+        Returns: Array<{
+          id: string;
+          purchase_order_id: string;
+          invoice_reference: string | null;
+          due_date: string | null;
+          invoice_amount: number | null;
+          reconciliation_notes: string | null;
+          recorded_by: string;
+          created_at: string;
+        }>;
+      };
+      get_restaurant_item_margins: {
+        Args: {
+          p_org_id: string;
+          p_location_ids: string[];
+          p_start_at: string;
+          p_end_at: string;
+        };
+        Returns: Array<{
+          menu_item_id: string;
+          item_name: string;
+          item_type: string;
+          quantity_sold: number;
+          sales: number;
+          estimated_unit_cost: number;
+          estimated_cost: number;
+          gross_profit: number;
+          margin_percent: number;
+        }>;
+      };
+      transfer_restaurant_packaged_stock: {
+        Args: {
+          p_org_id: string;
+          p_source_location_id: string;
+          p_destination_location_id: string;
+          p_menu_item_id: string;
+          p_quantity: number;
+          p_reason: string;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_packaged_stock_transfers"]["Row"];
+      };
+      record_restaurant_packaged_waste: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_menu_item_id: string;
+          p_quantity: number;
+          p_reason: string;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_packaged_item_stock"]["Row"];
+      };
+      record_restaurant_ingredient_waste: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_ingredient_id: string;
+          p_quantity: number;
+          p_reason: string;
+          p_created_by: string;
+        };
+        Returns: Database["public"]["Tables"]["restaurant_ingredient_stock"]["Row"];
+      };
+      record_restaurant_stocktake: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_inventory_type: "ingredient" | "packaged";
+          p_counts: Json;
+          p_created_by: string;
+        };
+        Returns: Array<{
+          stocktake_id: string;
+          item_count: number;
+          variance_count: number;
+        }>;
+      };
+      get_restaurant_financial_summary: {
+        Args: {
+          p_org_id: string;
+          p_location_ids: string[];
+          p_start_at: string;
+          p_end_at: string;
+          p_user_id?: string | null;
+        };
+        Returns: Json;
+      };
+      apply_product_entitlement_projection: {
+        Args: {
+          p_organization_id: string;
+          p_product_slug: string;
+          p_plan_id: string | null;
+          p_status: "pending" | "trial" | "active" | "grace" | "suspended" | "expired" | "cancelled";
+          p_current_period_start: string | null;
+          p_current_period_end: string | null;
+          p_trial_ends_at: string | null;
+          p_grace_ends_at: string | null;
+          p_cancel_at_period_end: boolean;
+          p_cancelled_at: string | null;
+          p_source: string;
+          p_source_version: number;
+          p_source_updated_at: string;
+          p_organization_status: "active" | "trial" | "pending" | "rejected" | "suspended" | "expired";
+          p_registration_state: "pending" | "information_requested" | "approved" | "rejected";
+          p_organization_expires_at: string | null;
+        };
+        Returns: boolean;
+      };
+      has_product_access: {
+        Args: {
+          p_organization_id: string;
+          p_product_slug: string;
+          p_require_write?: boolean;
+        };
+        Returns: boolean;
       };
     };
     Enums: {

@@ -9,7 +9,9 @@ import type {
   LoginSession,
   ApprovalRule,
   BranchAccessRule,
-  InvitationRecord
+  InvitationRecord,
+  PermissionPageConfig,
+  PermissionTabConfig
 } from "./types";
 
 export const PERMISSION_ACTIONS: { key: PermissionAction; label: string; description: string }[] = [
@@ -18,33 +20,216 @@ export const PERMISSION_ACTIONS: { key: PermissionAction; label: string; descrip
   { key: "edit", label: "Edit", description: "Can modify existing records" },
   { key: "delete", label: "Delete", description: "Can remove or archive records" },
   { key: "approve", label: "Approve", description: "Can authorize transactions, transfers, & budgets" },
+  { key: "import", label: "Import", description: "Can import records from supported files" },
   { key: "export", label: "Export", description: "Can export datasets to CSV / Excel / PDF" },
   { key: "print", label: "Print", description: "Can print receipts, invoices, and audit slips" }
 ];
 
+const TAB_ACTIONS: PermissionAction[] = ["view", "create", "edit", "delete", "approve", "export"];
+const tabs = (items: Array<[string, string]>): PermissionTabConfig[] =>
+  items.map(([key, name]) => ({ key, name, supportedActions: TAB_ACTIONS }));
+const pages = (items: Array<[string, string, Array<[string, string]>]>): PermissionPageConfig[] =>
+  items.map(([key, name, tabItems]) => ({ key, name, tabs: tabs(tabItems) }));
+
+/** Hierarchical registry for the optional Module -> Page -> Tab -> Action layer. */
+export const PERMISSION_PAGE_CONFIGS: Record<string, PermissionPageConfig[]> = {
+  restaurant: pages([
+    ["operations", "Restaurant Operations", [["orders", "Orders"], ["kitchen", "Kitchen Display"], ["pos", "Restaurant POS"], ["menu", "Menu Management"], ["tables", "Dining Tables"], ["reservations", "Reservations & Waitlist"], ["reports", "Reports & Analytics"], ["ingredients", "Ingredients & Recipes"]]]
+  ]),
+  sales: pages([
+    ["sales", "Sales", [["new_sales", "New Sales"], ["sales_history", "Sales History"], ["returns", "Returns"], ["reports", "Reports"], ["settings", "Settings"]]]
+  ]),
+  inventory: pages([
+    ["products", "Products", [["product_list", "Product List"], ["add_product", "Add Product"], ["product_categories", "Product Categories"], ["price_management", "Price Management"], ["product_locations", "Product Locations"], ["import_products", "Import Products"]]],
+    ["stock_transfer", "Stock Transfer", [["create_transfer", "Create Transfer"], ["transfer_history", "Transfer History"], ["approvals", "Approvals"]]],
+    ["inventory_intelligence", "Inventory Intelligence", [["dashboard", "Dashboard"], ["dead_stock", "Dead Stock"], ["slow_moving_stock", "Slow Moving Stock"], ["forecasting", "Forecasting"]]]
+  ]).map((page) => page.key === "products"
+    ? {
+        ...page,
+        tabs: page.tabs.map((tab) => tab.key === "product_categories" || tab.key === "import_products"
+          ? { ...tab, supportedActions: [...(tab.supportedActions ?? TAB_ACTIONS), "import"] }
+          : tab),
+      }
+    : page),
+  hrm_payroll: pages([
+    ["hrm", "HRM & Payroll", [["employees", "Employees"], ["attendance", "Attendance"], ["leave_management", "Leave Management"], ["payroll", "Payroll"], ["payslips", "Payslips"], ["performance_reviews", "Performance Reviews"], ["departments", "Departments"], ["recruitment", "Recruitment"], ["training", "Training & Development"], ["asset_assignment", "Asset Assignment"], ["discipline", "Discipline & Incidents"], ["organization_chart", "Organization Chart"], ["reports", "Reports & Analytics"]]]
+  ]),
+  purchases: pages([
+    ["purchases", "Purchases", [["new_purchase", "New Purchase"], ["purchase_history", "Purchase History"], ["returns", "Returns"], ["reports", "Reports"]]]
+  ]),
+  accounting: pages([
+    ["accounting", "Accounting", [["overview", "Overview"], ["coa", "Chart of Accounts"], ["journal", "Journal Entries"], ["reconciliation", "Bank Reconciliation"], ["receivables", "Accounts Receivable"], ["payables", "Accounts Payable"], ["fixed_assets", "Fixed Assets"], ["reports", "Financial Reports"], ["tax", "Tax Management"], ["settings", "Settings"]]]
+  ]),
+  crm: pages([
+    ["crm", "CRM", [["customers", "Customers"], ["leads", "Leads"], ["activities", "Activities"], ["reports", "Reports"]]]
+  ]),
+  banking: pages([
+    ["banking", "Banking", [["accounts", "Accounts"], ["transactions", "Transactions"], ["reconciliation", "Reconciliation"]]]
+  ]).map((page) => ({
+    ...page,
+    tabs: page.tabs.map((tab) => tab.key === "reconciliation"
+      ? { ...tab, supportedActions: [...(tab.supportedActions ?? TAB_ACTIONS), "print"] }
+      : tab),
+  }))
+};
+
 export const MODULE_CONFIGS: ModulePermissionConfig[] = [
   { key: "dashboard", name: "Dashboard", description: "Overview metrics, KPIs, and executive charts", iconName: "LayoutDashboard", supportedActions: ["view", "export", "print"] },
+  { key: "approvals", name: "Approval Center", description: "Central queue for approvals, review decisions, and exception handling", iconName: "ClipboardCheck", supportedActions: ["view", "approve", "export", "print"] },
   { key: "sales", name: "Sales", description: "Quotations, invoices, sales orders, and returns", iconName: "Receipt", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
-  { key: "pos", name: "POS", description: "Point of sale register, cashier terminal, and till cashups", iconName: "ShoppingCart", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
+  { key: "sales_drafts", name: "Drafts & Quotations", description: "Sales drafts, quotations, conversion, and revision history", iconName: "Clock3", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "pos", name: "POS", description: "Point of sale register, cashier terminal, and till cashups", iconName: "ShoppingCart", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "restaurant", name: "Restaurant", description: "Restaurant menu, dining tables, orders, kitchen queue, ingredients, recipes, and payments", iconName: "Utensils", supportedActions: ["view", "create", "edit", "delete", "approve", "print"] },
   { key: "orders", name: "Orders", description: "Customer order management, picking, delivery, and conversions", iconName: "Inbox", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "customer_ordering", name: "Customer Ordering", description: "Customer portal ordering, order settings, and order conversion", iconName: "Inbox", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
   { key: "products", name: "Products", description: "Product catalog, pricing tiers, barcodes, and units", iconName: "Boxes", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "product_categories", name: "Product Categories", description: "Manage product category names, hierarchy, status, and assignments", iconName: "LayoutGrid", supportedActions: ["view", "create", "edit", "delete", "import", "export"] },
   { key: "inventory", name: "Inventory", description: "Stock levels, batches, stock takes, and adjustments", iconName: "Layers", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "stock_adjustments", name: "Stock Adjustments", description: "Stock taking, adjustments, adjustment history, and variance review", iconName: "ClipboardEdit", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "stock_requests", name: "Stock Requests", description: "Branch stock requests, fulfillment, and request history", iconName: "ClipboardCheck", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "price_management", name: "Price Management", description: "Price groups, bulk price updates, and price history", iconName: "DollarSign", supportedActions: ["view", "create", "edit", "approve", "export"] },
+  { key: "product_duplicates", name: "Duplicate Review", description: "Product duplicate detection, review, merge, and cleanup", iconName: "GitMerge", supportedActions: ["view", "edit", "delete", "approve", "export"] },
   { key: "transfers", name: "Transfers", description: "Inter-branch and warehouse stock transfers", iconName: "Truck", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
   { key: "purchases", name: "Purchases", description: "Purchase orders, goods receipts, and vendor bills", iconName: "ShoppingBag", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
   { key: "expenses", name: "Expenses", description: "Operating expenses, receipts, and petty cash", iconName: "Tag", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
   { key: "customers", name: "Customers", description: "Customer accounts, credit limits, and loyalty", iconName: "Contact", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
   { key: "suppliers", name: "Suppliers", description: "Vendor contacts, price agreements, and lead times", iconName: "Truck", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
   { key: "accounting", name: "Accounting", description: "General ledger, chart of accounts, and journals", iconName: "Wallet", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "chart_of_accounts", name: "Chart of Accounts", description: "Ledger accounts, account groups, and accounting structure", iconName: "List", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
+  { key: "journal_entries", name: "Journal Entries", description: "Manual journals, posting, review, and adjustments", iconName: "FileText", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "bank_reconciliation", name: "Bank Reconciliation", description: "Bank matching, reconciliation, and exception review", iconName: "Landmark", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
+  { key: "receivables", name: "Receivables", description: "Customer credit, collections, receipts, and aging", iconName: "Receipt", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
+  { key: "payables", name: "Payables", description: "Supplier bills, payments, and payable aging", iconName: "ShoppingBag", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
   { key: "hrm_payroll", name: "HRM & Payroll", description: "Employee records, attendance, leaves, and payslips", iconName: "Users", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
+  { key: "payslips", name: "Payslips", description: "Generated payslips, employee self-service, printing, and downloads", iconName: "FileText", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
+  { key: "hrm_attendance", name: "Attendance", description: "Employee attendance, shifts, and time records", iconName: "CalendarClock", supportedActions: ["view", "create", "edit", "export", "print"] },
+  { key: "hrm_leave", name: "Leave Management", description: "Leave requests, balances, approvals, and history", iconName: "ClipboardEdit", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
+  { key: "hrm_recruitment", name: "Recruitment", description: "Candidates, vacancies, interviews, and hiring workflow", iconName: "UserPlus", supportedActions: ["view", "create", "edit", "delete", "approve", "export"] },
+  { key: "hrm_training", name: "Training & Development", description: "Training plans, programs, attendance, and outcomes", iconName: "GraduationCap", supportedActions: ["view", "create", "edit", "delete", "export"] },
   { key: "reports", name: "Reports", description: "Financial, sales, inventory, and tax reports", iconName: "BarChart3", supportedActions: ["view", "export", "print"] },
+  { key: "branch_reports", name: "Branch Performance", description: "Branch KPIs, comparisons, and operational performance", iconName: "BarChart3", supportedActions: ["view", "export", "print"] },
+  { key: "forecasting", name: "Sales Forecasting", description: "Forecasts, trends, projections, and planning reports", iconName: "TrendingUp", supportedActions: ["view", "export", "print"] },
   { key: "user_management", name: "User Management", description: "User accounts, roles, access matrix, and audit logs", iconName: "ShieldCheck", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
   { key: "banking", name: "Banking", description: "Bank accounts, transactions, and reconciliation", iconName: "Landmark", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
+  { key: "cash_closing", name: "End Of Day Accounts", description: "End-of-day cash reconciliation, shifts, variances, and approvals", iconName: "ClipboardCheck", supportedActions: ["view", "create", "edit", "approve", "export", "print"] },
   { key: "assets", name: "Assets", description: "Fixed assets, depreciation, and asset registers", iconName: "Package", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
   { key: "projects", name: "Projects", description: "Projects, tasks, and operational work", iconName: "FolderKanban", supportedActions: ["view", "create", "edit", "delete", "export", "print"] },
+  { key: "route_sales", name: "Route Sales", description: "Field routes, collections, mobile orders, and route reporting", iconName: "Route", supportedActions: ["view", "create", "edit", "delete", "approve", "export", "print"] },
   { key: "ai", name: "AI Assistant", description: "AI-powered business assistance and generation tools", iconName: "Sparkles", supportedActions: ["view", "create"] },
   { key: "communication", name: "Communication", description: "Private direct messages, group channels, and voice notes", iconName: "MessageSquare", supportedActions: ["view", "create", "edit", "delete"] },
+  { key: "audit", name: "Audit Center", description: "Activity history, audit trails, login sessions, and compliance review", iconName: "ShieldCheck", supportedActions: ["view", "export", "print"] },
+  { key: "fraud", name: "Fraud & Anomaly Detection", description: "Fraud alerts, anomaly review, and investigation workflows", iconName: "ShieldAlert", supportedActions: ["view", "edit", "approve", "export", "print"] },
+  { key: "offline", name: "Offline Center", description: "Offline queue, synchronization, conflict review, and retry controls", iconName: "WifiOff", supportedActions: ["view", "create", "edit", "delete", "approve"] },
   { key: "settings", name: "Settings", description: "System configuration, currencies, taxes, and integrations", iconName: "Settings", supportedActions: ["view", "create", "edit", "delete", "export", "print"] }
+  ,{ key: "company_settings", name: "Company Settings", description: "Company profile, branding, invoice details, and business identity", iconName: "Building2", supportedActions: ["view", "edit", "export", "print"] }
+  ,{ key: "locations", name: "Locations", description: "Branches, warehouses, and location access configuration", iconName: "Building2", supportedActions: ["view", "create", "edit", "delete", "export"] }
+  ,{ key: "currencies", name: "Currencies", description: "Currencies, exchange rates, and financial display settings", iconName: "Wallet", supportedActions: ["view", "create", "edit", "delete", "export"] }
+  ,{ key: "integrations", name: "Integrations", description: "External services, API connections, and synchronization settings", iconName: "Network", supportedActions: ["view", "create", "edit", "delete"] }
+  ,{ key: "billing", name: "Billing", description: "Subscription, invoices, plan limits, and billing settings", iconName: "Receipt", supportedActions: ["view", "create", "edit", "export", "print"] }
+  ,{ key: "team", name: "Team Management", description: "Team members, invitations, and organizational assignments", iconName: "Users2", supportedActions: ["view", "create", "edit", "delete", "export"] }
 ];
+
+const PERMISSION_MODULE_FEATURES: Record<string, string[]> = {
+  dashboard: ["Dashboard"],
+  approvals: ["Approval Center"],
+  sales: ["Sales"],
+  sales_drafts: ["Sales"],
+  pos: ["POS"],
+  restaurant: ["Restaurant"],
+  orders: ["Orders", "Customer Ordering"],
+  customer_ordering: ["Customer Ordering"],
+  products: ["Products"],
+  product_categories: ["Products"],
+  inventory: ["Stock Adjustment", "Stock Transfer", "Products"],
+  stock_adjustments: ["Stock Adjustment"],
+  stock_requests: ["Stock Transfer"],
+  price_management: ["Products"],
+  product_duplicates: ["Products"],
+  transfers: ["Stock Transfer"],
+  purchases: ["Purchases"],
+  expenses: ["Expenses"],
+  customers: ["CRM"],
+  suppliers: ["Purchases"],
+  accounting: ["Accounting"],
+  chart_of_accounts: ["Accounting"],
+  journal_entries: ["Accounting"],
+  bank_reconciliation: ["Accounting"],
+  receivables: ["Accounting"],
+  payables: ["Accounting", "Purchases"],
+  hrm_payroll: ["HRM & Payroll"],
+  payslips: ["HRM & Payroll"],
+  hrm_attendance: ["HRM & Payroll"],
+  hrm_leave: ["HRM & Payroll"],
+  hrm_recruitment: ["HRM & Payroll"],
+  hrm_training: ["HRM & Payroll"],
+  reports: ["Business Report"],
+  branch_reports: ["Business Report"],
+  forecasting: ["Business Report"],
+  user_management: ["Users", "User Management"],
+  banking: ["Accounting", "End Of Day Accounts"],
+  cash_closing: ["End Of Day Accounts"],
+  assets: ["Assets"],
+  projects: ["Projects"],
+  route_sales: ["Route Sales"],
+  ai: ["ThinkSales Ai Agent"],
+  communication: ["Communication"],
+  audit: ["Audit Center"],
+  fraud: ["Fraud & Anomaly Detection"],
+  offline: ["Offline Center"],
+  settings: ["Settings"],
+  company_settings: ["Settings"],
+  locations: ["Settings"],
+  currencies: ["Settings"],
+  integrations: ["Settings"],
+  billing: ["Billing"],
+  team: ["Users:Team Management"],
+};
+
+const RESTAURANT_TAB_FEATURES: Record<string, string[]> = {
+  orders: ["Orders & Kitchen"],
+  kitchen: ["Kitchen Display"],
+  pos: ["Restaurant POS"],
+  menu: ["Menu Management", "Online Ordering"],
+  tables: ["Dining Tables"],
+  reservations: ["Reservations"],
+  reports: ["Reports & Analytics"],
+  ingredients: ["Ingredients & Recipes", "Packaged Item Stock"],
+};
+
+function isPermissionFeatureEnabled(feature: string, enabledModules: readonly string[]): boolean {
+  return enabledModules.includes(feature) || enabledModules.some((module) => module.startsWith(`${feature}:`));
+}
+
+export function getOrganizationPermissionConfigs(enabledModules: readonly string[]) {
+  const modules = MODULE_CONFIGS.filter((module) =>
+    (PERMISSION_MODULE_FEATURES[module.key] ?? [module.name])
+      .some((feature) => isPermissionFeatureEnabled(feature, enabledModules))
+  );
+  const moduleKeys = new Set(modules.map((module) => module.key));
+  const pages = Object.fromEntries(
+    Object.entries(PERMISSION_PAGE_CONFIGS)
+      .filter(([moduleKey]) => moduleKeys.has(moduleKey))
+      .map(([moduleKey, modulePages]) => {
+        if (moduleKey !== "restaurant" || !enabledModules.includes("__children:Restaurant")) {
+          return [moduleKey, modulePages];
+        }
+        return [
+          moduleKey,
+          modulePages
+            .map((page) => ({
+              ...page,
+              tabs: page.tabs.filter((tab) =>
+                (RESTAURANT_TAB_FEATURES[tab.key] ?? [])
+                  .some((feature) => enabledModules.includes(`Restaurant:${feature}`))
+              ),
+            }))
+            .filter((page) => page.tabs.length > 0),
+        ];
+      })
+      .filter(([, modulePages]) => (modulePages as PermissionPageConfig[]).length > 0)
+  ) as Record<string, PermissionPageConfig[]>;
+  return { modules, pages };
+}
 
 export const DEPARTMENTS = [
   "Sales & Marketing",
@@ -144,6 +329,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
       dashboard: ["view", "export", "print"],
       sales: ["view", "create", "edit", "approve", "export", "print"],
       pos: ["view", "create", "edit", "export", "print"],
+      restaurant: ["view", "create", "edit", "delete", "approve", "print"],
       orders: ["view", "create", "edit", "approve", "export", "print"],
       products: ["view", "create", "edit", "export", "print"],
       inventory: ["view", "create", "edit", "approve", "export", "print"],
@@ -181,6 +367,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
       dashboard: ["view"],
       sales: ["view", "create", "edit", "export", "print"],
       pos: ["view", "create", "print"],
+      restaurant: ["view", "create", "edit", "print"],
       orders: ["view", "create", "edit", "export", "print"],
       products: ["view", "export"],
       inventory: ["view"],
@@ -218,6 +405,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
       dashboard: ["view"],
       sales: ["view", "create", "print"],
       pos: ["view", "create", "edit", "print"],
+      restaurant: ["view", "create", "edit", "print"],
       orders: ["view"],
       products: ["view"],
       inventory: ["view"],

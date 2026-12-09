@@ -2,9 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
-import { can } from "@/lib/rbac";
+import { canPermission, canTabPermission } from "@/lib/rbac/permissions";
+import { createNotification } from "@/lib/notifications";
 import type { Database, TransferStatus } from "@/types/database";
+import { recordAuditEvent } from "@/lib/audit/record-audit-event";
 
 export interface TransferItemInput {
   productId: string;
@@ -30,8 +33,12 @@ export interface CreateTransferResult {
 export async function createStockTransfer(payload: CreateTransferPayload): Promise<CreateTransferResult> {
   const context = await getCurrentOrgContext();
   if (!context) return { error: "Your session expired — please sign in again." };
-  if (!can(context.role, "inventory.manage")) {
+  if (!await canTabPermission("inventory", "stock_transfer", "create_transfer", "create")) {
     return { error: "You don't have permission to create stock transfers." };
+  }
+  if (context.isBranchScoped &&
+      (!context.allowedLocationIds.includes(payload.fromLocationId) || !context.allowedLocationIds.includes(payload.toLocationId))) {
+    return { error: "You can only transfer stock between your assigned branches." };
   }
   if (payload.fromLocationId === payload.toLocationId) {
     return { error: "Source and destination locations must be different." };
@@ -69,7 +76,7 @@ export async function createStockTransfer(payload: CreateTransferPayload): Promi
       .in("id", missingProductIds);
 
     for (const prod of missingProducts ?? []) {
-      const seedQty = (prod.location_id === payload.fromLocationId || !prod.location_id) ? (prod.stock_quantity ?? 0) : 0;
+      const seedQty = prod.location_id === payload.fromLocationId ? (prod.stock_quantity ?? 0) : 0;
       if (seedQty > 0) {
         await supabase.from("product_stock_levels").upsert(
           {
@@ -117,7 +124,7 @@ export async function createStockTransfer(payload: CreateTransferPayload): Promi
     
       created_by: context.userId
     })
-    .select("id")
+    .select("id, transfer_number")
     .single();
 
   if (transferError || !transfer) {
@@ -147,6 +154,16 @@ export async function createStockTransfer(payload: CreateTransferPayload): Promi
     return { error: message };
   }
 
+  await createNotification({
+    orgId: context.orgId,
+    locationId: payload.toLocationId,
+    title: "Stock transfer awaiting receipt",
+    message: `Transfer #${String(transfer.transfer_number).padStart(4, "0")} is on its way. Review and receive it from Stock Transfer History.`,
+    type: "stock_transfer_received",
+    entityType: "stock_transfers",
+    entityId: transfer.id,
+  });
+
   revalidatePath("/inventory/transfers");
   revalidatePath("/inventory");
   return { transferId: transfer.id };
@@ -157,50 +174,107 @@ export async function updateTransferStatus(transferId: string, status: TransferS
   if (!context) {
     return { error: "You don't have permission to update transfers." };
   }
-
-  const supabase = await createClient();
-  if (status === "received" && !can(context.role, "inventory.manage")) {
-    const { data: destination } = await supabase
-      .from("stock_transfers")
-      .select("to_location_id")
-      .eq("id", transferId)
-      .eq("org_id", context.orgId)
-      .maybeSingle();
-    if (!destination || !context.allowedLocationIds.includes(destination.to_location_id)) {
-      return { error: "Only the receiving branch can accept this transfer." };
-    }
-  } else if (status !== "received" && !can(context.role, "inventory.manage")) {
+  const permissionTab = status === "received" || status === "completed" ? "approvals" : "transfer_history";
+  const permissionAction = permissionTab === "approvals" ? "approve" : "edit";
+  if (!await canTabPermission("inventory", "stock_transfer", permissionTab, permissionAction)) {
     return { error: "You don't have permission to update transfers." };
   }
-  const updates: Database["public"]["Tables"]["stock_transfers"]["Update"] = {
-    status,
-    completed_at: status === "completed" ? new Date().toISOString() : null
-  };
-  if (status === "received") {
+
+  const supabase = await createClient();
+  const isInventoryManager = await canPermission("transfers", "edit");
+  const { data: transfer } = await supabase
+    .from("stock_transfers")
+    .select("from_location_id, to_location_id")
+    .eq("id", transferId)
+    .eq("org_id", context.orgId)
+    .maybeSingle();
+  if (!transfer) return { error: "Transfer was not found or is not available to your account." };
+
+  const nextStatus = status === "received" ? "completed" : status;
+  const canAccessTransfer = !context.isBranchScoped
+    || context.allowedLocationIds.includes(transfer.from_location_id)
+    || context.allowedLocationIds.includes(transfer.to_location_id);
+  if (!canAccessTransfer) {
+    return { error: "You can only update transfers involving your assigned branches." };
+  }
+  const canReceiveAtDestination = context.allowedLocationIds.includes(transfer.to_location_id);
+  if (nextStatus === "completed" && context.isBranchScoped && !canReceiveAtDestination) {
+    return { error: "Only the receiving branch can complete this transfer." };
+  }
+  if (!isInventoryManager && (nextStatus !== "completed" || !canReceiveAtDestination)) {
+    return { error: "You don't have permission to update transfers." };
+  }
+  const updates: Database["public"]["Tables"]["stock_transfers"]["Update"] = { status: nextStatus };
+  if (nextStatus === "completed") {
     updates.received_at = new Date().toISOString();
     updates.received_by = context.userId;
+    updates.completed_at = new Date().toISOString();
   }
-  const { error } = await supabase
+  // Authorization and branch scope are checked above. Use the admin client
+  // for this narrowly scoped update because table RLS only knows org roles.
+  const updateClient = createAdminClient();
+  const { data: updatedTransfer, error } = await updateClient
     .from("stock_transfers")
     .update(updates)
     .eq("id", transferId)
-    .eq("org_id", context.orgId);
+    .eq("org_id", context.orgId)
+    .select("id, status")
+    .maybeSingle();
 
-  if (error) return { error: error.message };
+  if (error) return { error: `Could not update transfer status: ${error.message}` };
+  if (!updatedTransfer) return { error: "Transfer was not found or could not be updated." };
+  if (updatedTransfer.status !== nextStatus) {
+    return { error: `Transfer status was not updated. Current status: ${updatedTransfer.status}.` };
+  }
 
-  if (status === "completed") {
-    await supabase
+  let warning: string | undefined;
+  if (nextStatus === "completed") {
+    const { error: requestUpdateError } = await updateClient
       .from("stock_requests")
       .update({ status: "completed", completed_at: new Date().toISOString() })
       .eq("transfer_id", transferId)
       .eq("org_id", context.orgId);
+    if (requestUpdateError) {
+      warning = `Transfer was received, but its linked stock request could not be updated: ${requestUpdateError.message}`;
+      console.error("[transfers] Failed to complete linked stock request:", requestUpdateError);
+    }
+    const { data: request } = await updateClient
+      .from("stock_requests")
+      .select("id, request_number, requested_by, requesting_location_id")
+      .eq("transfer_id", transferId)
+      .eq("org_id", context.orgId)
+      .maybeSingle();
+    if (request) {
+      const audit = await recordAuditEvent(updateClient, {
+        orgId: context.orgId,
+        actorId: context.userId,
+        action: "stock_request_fulfilled",
+        entityType: "stock_request",
+        entityId: request.id,
+        module: "Inventory",
+        description: "Fulfilled a stock request through a transfer",
+        newValues: { transfer_id: transferId, status: "completed" },
+      });
+      if (audit.error) console.error("[transfers] Failed to record stock request fulfillment audit:", audit.error);
+      await createNotification({
+        orgId: context.orgId,
+        userId: request.requested_by,
+        locationId: request.requesting_location_id,
+        title: "Stock request fulfilled",
+        message: `Request REQ-${String(request.request_number).padStart(4, "0")} has been fulfilled.`,
+        type: "general",
+        entityType: "stock_requests",
+        entityId: request.id,
+      });
+    }
     revalidatePath("/inventory/stock-requests");
+    revalidatePath("/inventory/stock-requests/history");
   }
 
   revalidatePath("/inventory/transfers");
   revalidatePath(`/inventory/transfers/${transferId}`);
   revalidatePath("/inventory");
-  return { success: true };
+  return { success: true, warning };
 }
 
 export interface TransferItemDetail {
@@ -213,7 +287,7 @@ export interface TransferItemDetail {
 
 export async function getTransferItems(transferId: string): Promise<TransferItemDetail[]> {
   const context = await getCurrentOrgContext();
-  if (!context) return [];
+  if (!context || !await canTabPermission("inventory", "stock_transfer", "transfer_history", "view")) return [];
 
   const supabase = await createClient();
   const { data } = await supabase
@@ -236,7 +310,7 @@ export async function getTransferItems(transferId: string): Promise<TransferItem
 
 export async function deleteTransfer(transferId: string) {
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "inventory.manage")) {
+  if (!context || !await canTabPermission("inventory", "stock_transfer", "transfer_history", "delete")) {
     return { error: "You don't have permission to delete transfers." };
   }
 

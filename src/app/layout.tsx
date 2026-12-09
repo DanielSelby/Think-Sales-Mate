@@ -1,36 +1,34 @@
 import type { Metadata } from "next";
-import { Inter, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
-
-const sans = Inter({
-  subsets: ["latin"],
-  variable: "--font-body",
-  weight: ["300", "400", "500", "600", "700", "800"],
-  display: "swap",
-});
-
-const display = Inter({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["400", "500", "600", "700", "800"],
-  display: "swap",
-});
-
-const mono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-mono"
-});
+import { PwaProvider } from "@/components/pwa/pwa-provider";
+import { AppAlertProvider } from "@/components/ui/app-alert-provider";
 
 export const metadata: Metadata = {
-  title: "SalesMate ERP",
-  description: "Run sales, inventory, accounting, and your team from one workspace."
+  title: "ThinkSales Pro",
+  description: "Run sales, inventory, accounting, and your team from one workspace.",
+  icons: {
+    icon: [
+      { url: "/thinksales-logo.svg", type: "image/svg+xml" },
+      { url: "/thinksales-logo.jpeg", type: "image/jpeg" },
+    ],
+    apple: "/thinksales-logo.jpeg",
+  },
+};
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0b3b91",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
-      <body className="font-body">{children}</body>
+    <html lang="en">
+      <body className="font-body">
+        <AppAlertProvider>{children}</AppAlertProvider>
+        <PwaProvider />
+      </body>
     </html>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition, useRef } from "react";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -38,6 +39,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createStockAdjustment } from "@/app/(dashboard)/inventory/adjustments/actions";
+import { SmartProductSummary, useSmartProductLocator } from "@/components/transactions/smart-product-locator";
+import { cn } from "@/lib/utils";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { MobileScannerPairing } from "@/components/pos/mobile-scanner-pairing";
 
 export interface AdjustLocation {
   id: string;
@@ -78,6 +83,7 @@ export interface StockAdjustmentFormProps {
   currentUserId?: string;
   /** Gates the actions that actually persist/finalize a count. Server re-checks this regardless. */
   canManage?: boolean;
+  mobileScannerEnabled?: boolean;
   initialCountType?: "stock_taking" | "adjustment_only";
 }
 
@@ -112,9 +118,7 @@ const DONUT_COLORS = {
   zero: "#94a3b8", // slate-400
 };
 
-function formatMoney(value: number) {
-  return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
-}
+import { formatMoney } from "@/lib/currency";
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -135,6 +139,7 @@ export function StockAdjustmentForm({
   currentUserName,
   currentUserId,
   canManage = true,
+  mobileScannerEnabled = false,
   initialCountType = "stock_taking",
 }: StockAdjustmentFormProps) {
   const router = useRouter();
@@ -163,6 +168,7 @@ export function StockAdjustmentForm({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [copiedRef, setCopiedRef] = useState<boolean>(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
 
   // Modals state
   const [showBarcodeScanner, setShowBarcodeScanner] = useState<boolean>(false);
@@ -176,7 +182,9 @@ export function StockAdjustmentForm({
   // stockQuantity, which is an org-wide total.
   function availableAt(product: AdjustableProduct | undefined, locationId: string) {
     if (!product) return 0;
-    return product.locationStocks?.[locationId] ?? product.stockQuantity ?? 0;
+    return product.locationStocks
+      ? product.locationStocks[locationId] ?? 0
+      : product.stockQuantity ?? 0;
   }
 
   function availableAtById(productId: string, locationId: string) {
@@ -212,6 +220,8 @@ export function StockAdjustmentForm({
   const [tableRows, setTableRows] = useState<TableCountRow[]>(() =>
     buildRowsForLocation(selectedLocationId, countType)
   );
+  const smartRows = tableRows.map((row) => ({ key: row.productId, productId: row.productId, quantity: row.countedStock }));
+  const smartLocator = useSmartProductLocator(smartRows);
 
   function handleLocationChange(newLocationId: string) {
     if (newLocationId === selectedLocationId) return;
@@ -370,7 +380,13 @@ export function StockAdjustmentForm({
   };
 
   const handleDeleteRow = (productId: string) => {
-    setTableRows((prev) => prev.filter((r) => r.productId !== productId));
+    setPendingDeleteProductId(productId);
+  };
+
+  const confirmDeleteRow = () => {
+    if (!pendingDeleteProductId) return;
+    setTableRows((prev) => prev.filter((r) => r.productId !== pendingDeleteProductId));
+    setPendingDeleteProductId(null);
   };
 
   const handleCopyRef = () => {
@@ -451,6 +467,32 @@ export function StockAdjustmentForm({
     setShowBarcodeScanner(false);
     setTimeout(() => setFeedbackMessage(null), 3500);
   };
+
+  function handlePhoneBarcode(barcode: string): string | null {
+    if (!selectedLocationId) return "Choose a warehouse/location before scanning.";
+
+    const query = barcode.trim().toLowerCase();
+    const existing = tableRows.find(
+      (row) => row.barcode?.trim().toLowerCase() === query || row.sku.trim().toLowerCase() === query,
+    );
+    if (existing) {
+      handleCountChange(existing.productId, existing.countedStock + 1);
+      setFeedbackMessage({
+        type: "success",
+        text: `Scanned: "${existing.name}". Quantity incremented to ${existing.countedStock + 1}.`,
+      });
+      return null;
+    }
+
+    const catalogMatch = products.find(
+      (product) => product.barcode?.trim().toLowerCase() === query || product.sku.trim().toLowerCase() === query,
+    );
+    if (!catalogMatch) return `No product found matching barcode/SKU "${barcode}".`;
+
+    handleAddProduct(catalogMatch);
+    setFeedbackMessage({ type: "success", text: `Scanned & added: "${catalogMatch.name}".` });
+    return null;
+  }
 
   // Export Count Sheet to Excel
   const handleExportSheet = () => {
@@ -587,7 +629,7 @@ export function StockAdjustmentForm({
               : "Draft saved.",
         });
         if (targetStatus === "completed") {
-          setTimeout(() => router.push("/inventory/history"), 1500);
+          // Navigate after the user has seen and dismissed the result dialog.
         }
       } catch (err) {
         setFeedbackMessage({
@@ -600,7 +642,7 @@ export function StockAdjustmentForm({
 
   if (locations.length === 0) {
     return (
-      <div className="mx-auto max-w-2xl">
+      <div className="stock-adjustment-page mx-auto max-w-2xl">
         <div className="rounded-2xl border border-dashed border-ledger-200 bg-white p-10 text-center dark:border-ledger-700 dark:bg-ink-900">
           <p className="text-sm text-ledger-500 dark:text-ledger-400">
             You need at least one location before you can take stock.{" "}
@@ -617,7 +659,7 @@ export function StockAdjustmentForm({
   const selectedPersonName = teamMembers.find((tm) => tm.id === selectedPersonId)?.name ?? currentUserName;
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-150">
+    <div className="stock-adjustment-page space-y-6 animate-in fade-in duration-150">
       {/* ── Top Header & Breadcrumb ─────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -672,35 +714,22 @@ export function StockAdjustmentForm({
 
       {/* ── Feedback Notification Banner ───────────────────────────────── */}
       {feedbackMessage && (
-        <div
-          className={`flex items-center justify-between rounded-xl p-3.5 text-xs ${
-            feedbackMessage.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60"
-              : "bg-alert-soft text-alert border border-red-200 dark:border-red-900"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedbackMessage.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0 text-alert" />
-            )}
-            <span className="font-medium">{feedbackMessage.text}</span>
-          </div>
-          <button
-            onClick={() => setFeedbackMessage(null)}
-            className="text-ledger-400 hover:text-ink-900 dark:hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <TransactionFeedback
+          kind={feedbackMessage.type}
+          message={feedbackMessage.text}
+          onClose={() => {
+            const shouldNavigate = feedbackMessage.type === "success" && status !== "draft";
+            setFeedbackMessage(null);
+            if (shouldNavigate) router.push("/inventory/history");
+          }}
+        />
       )}
 
       {/* ── Collapsible Header Parameters Card ──────────────────────────── */}
       <div className="rounded-2xl border border-ledger-100 bg-white shadow-card dark:border-ledger-700 dark:bg-ink-900 overflow-hidden">
         {/* Header Bar with Hide / Show Toggle */}
         <div className="flex items-center justify-between border-b border-ledger-100 px-6 py-3.5 dark:border-ledger-700">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-emerald-600" />
             <span className="font-semibold text-xs text-ink-900 dark:text-white">
               Adjustment Parameters &amp; Details
@@ -1370,11 +1399,20 @@ export function StockAdjustmentForm({
               <BarcodeIcon className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               Scan Barcode
             </Button>
+            <MobileScannerPairing
+              enabled={mobileScannerEnabled}
+              sourceModule="stock_adjustment"
+              locationId={selectedLocationId}
+              locationName={locations.find((location) => location.id === selectedLocationId)?.name ?? "Selected location"}
+              disabled={!selectedLocationId}
+              onBarcode={handlePhoneBarcode}
+            />
           </div>
         </div>
 
         {/* Counting Table */}
         <div className="overflow-hidden rounded-2xl border border-ledger-100 bg-white shadow-card dark:border-ledger-700 dark:bg-ink-900">
+          <SmartProductSummary products={products} rows={smartRows} onLocate={smartLocator.locate} className="m-3" />
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-ledger-100 bg-ledger-50/70 text-[11px] font-semibold uppercase tracking-wider text-ledger-500 dark:border-ledger-700 dark:bg-white/[0.03]">
@@ -1414,7 +1452,8 @@ export function StockAdjustmentForm({
                     return (
                       <tr
                         key={row.productId}
-                        className="transition-colors hover:bg-ledger-50/40 dark:hover:bg-white/[0.02]"
+                        ref={(element) => { smartLocator.rowRefs.current[row.productId] = element; }}
+                        className={cn("transition-colors hover:bg-ledger-50/40 dark:hover:bg-white/[0.02]", smartLocator.rowClassName(row.productId))}
                       >
                         {/* Row Number */}
                         <td className="px-3 py-3 text-center text-ledger-400 font-mono text-[11px]">
@@ -1679,17 +1718,24 @@ export function StockAdjustmentForm({
                 .map((p) => (
                   <div
                     key={p.id}
-                    onClick={() => handleAddProduct(p)}
-                    className="flex items-center justify-between rounded-xl border border-ledger-100 p-3 text-xs transition-colors hover:bg-emerald-50/50 hover:border-emerald-200 cursor-pointer dark:border-ledger-700 dark:hover:bg-white/[0.04]"
+                    className="flex items-center justify-between rounded-xl border border-ledger-100 p-3 text-xs transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 dark:border-ledger-700 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/30"
                   >
                     <div>
                       <p className="font-semibold text-ink-900 dark:text-white">{p.name}</p>
                       <p className="font-mono text-[11px] text-ledger-400">{p.sku}</p>
                     </div>
-                    <div className="text-right">
-                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                    <div className="flex items-center gap-3">
+                      <span className="text-right font-bold text-emerald-700 dark:text-emerald-400">
                         {availableAt(p, selectedLocationId)} in stock
                       </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleAddProduct(p)}
+                        className="rounded-xl bg-emerald-700 text-xs text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                      >
+                        + Select
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -1708,6 +1754,12 @@ export function StockAdjustmentForm({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={pendingDeleteProductId !== null}
+        description="Remove this product from the stock adjustment?"
+        onCancel={() => setPendingDeleteProductId(null)}
+        onConfirm={confirmDeleteRow}
+      />
     </div>
   );
 }

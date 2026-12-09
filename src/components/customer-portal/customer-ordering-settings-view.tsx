@@ -2,15 +2,27 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Copy, Check, MapPin, ShieldCheck, Bell, DollarSign, FileText, CheckCircle2, MessageSquare, Mail, Printer, Globe, Phone } from "lucide-react";
+import { Loader2, Copy, Check, MapPin, ShieldCheck, Bell, DollarSign, FileText, CheckCircle2, MessageSquare, Mail, Printer, Globe, Phone, Sun, Moon, ExternalLink } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { updatePortalSettings, type PortalSettings } from "@/app/(dashboard)/settings/customer-ordering/actions";
+import { updateBranchPortalSettings, updatePortalSettings, type PortalSettings } from "@/app/(dashboard)/settings/customer-ordering/actions";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
+
+interface BranchPortalDraft {
+  id: string;
+  name: string;
+  slug: string;
+  enabled: boolean;
+  requiresApproval: boolean | null;
+  url: string;
+}
 
 interface SettingsViewProps {
   initial: PortalSettings;
   portalUrl: string;
+  branchPortals: BranchPortalDraft[];
+  currency: string;
   companyProfile: {
     company_name: string | null;
     description: string | null;
@@ -23,12 +35,20 @@ interface SettingsViewProps {
   } | null;
 }
 
-export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfile }: SettingsViewProps) {
+export function CustomerOrderingSettingsView({ initial, portalUrl, branchPortals: initialBranchPortals, currency, companyProfile }: SettingsViewProps) {
   const router = useRouter();
   const [settings, setSettings] = React.useState<PortalSettings>(initial);
+  const [branchPortals, setBranchPortals] = React.useState(initialBranchPortals);
+  const [deliveryFeeDrafts, setDeliveryFeeDrafts] = React.useState({
+    standard: String(initial.standardDeliveryFee),
+    express: String(initial.expressDeliveryFee),
+    pickup: String(initial.pickupDeliveryFee),
+  });
   const [isPending, startTransition] = React.useTransition();
   const [notice, setNotice] = React.useState<{ text: string; type: "success" | "error" } | null>(null);
   const [copied, setCopied] = React.useState(false);
+  const [copiedBranchId, setCopiedBranchId] = React.useState<string | null>(null);
+  const [savingBranchId, setSavingBranchId] = React.useState<string | null>(null);
 
   function patch<K extends keyof PortalSettings>(key: K, value: PortalSettings[K]) {
     setSettings((prev) => {
@@ -46,14 +66,25 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
   }
 
   function save() {
+    const fees = {
+      standardDeliveryFee: Number(deliveryFeeDrafts.standard),
+      expressDeliveryFee: Number(deliveryFeeDrafts.express),
+      pickupDeliveryFee: Number(deliveryFeeDrafts.pickup),
+    };
+    if (
+      Object.values(deliveryFeeDrafts).some((value) => value.trim() === "") ||
+      Object.values(fees).some((fee) => !Number.isFinite(fee) || fee < 0 || fee > 9_999_999_999.99 || Math.abs(Math.round(fee * 100) - fee * 100) > 1e-8)
+    ) {
+      setNotice({ text: "Enter valid delivery fees with no more than two decimal places.", type: "error" });
+      return;
+    }
     startTransition(async () => {
-      const result = await updatePortalSettings(settings);
+      const result = await updatePortalSettings({ ...settings, ...fees });
       if (!result.ok) {
         setNotice({ text: result.error ?? "Failed to save settings.", type: "error" });
         return;
       }
       setNotice({ text: "Customer ordering settings saved successfully.", type: "success" });
-      setTimeout(() => setNotice(null), 3500);
       router.refresh();
     });
   }
@@ -62,6 +93,39 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
     navigator.clipboard.writeText(portalUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  }
+
+  function updateBranchDraft(branchId: string, patch: Partial<BranchPortalDraft>) {
+    setBranchPortals((branches) => branches.map((branch) => branch.id === branchId ? { ...branch, ...patch } : branch));
+  }
+
+  async function copyBranchUrl(branch: BranchPortalDraft) {
+    try {
+      await navigator.clipboard.writeText(branch.url);
+      setCopiedBranchId(branch.id);
+      setTimeout(() => setCopiedBranchId((id) => id === branch.id ? null : id), 2000);
+    } catch {
+      setNotice({ text: "Unable to copy the branch link. Please copy the URL manually.", type: "error" });
+    }
+  }
+
+  function saveBranch(branch: BranchPortalDraft) {
+    setSavingBranchId(branch.id);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await updateBranchPortalSettings({
+        branchId: branch.id,
+        customerPortalEnabled: branch.enabled,
+        requiresApproval: branch.requiresApproval,
+      });
+      setSavingBranchId(null);
+      if (!result.ok) {
+        setNotice({ text: result.error ?? `Failed to save ${branch.name} settings.`, type: "error" });
+        return;
+      }
+      setNotice({ text: `${branch.name} storefront settings saved.`, type: "success" });
+      router.refresh();
+    });
   }
 
   function printBusinessCard() {
@@ -135,17 +199,7 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
         </Button>
       </div>
 
-      {notice && (
-        <div className={cn(
-          "rounded-lg border px-4 py-3 text-sm flex items-center gap-2",
-          notice.type === "success" 
-            ? "border-signal/30 bg-signal-soft text-ink-900 dark:bg-signal/10 dark:text-white"
-            : "border-alert/30 bg-alert-soft text-alert"
-        )}>
-          {notice.type === "success" ? <CheckCircle2 className="h-4 w-4 text-signal shrink-0" /> : null}
-          <span>{notice.text}</span>
-        </div>
-      )}
+      {notice && <TransactionFeedback kind={notice.type} message={notice.text} onClose={() => setNotice(null)} />}
 
       {/* Storefront Link Card */}
       <Card accent="neutral" className="border-ledger-200/80 dark:border-ledger-700/80">
@@ -161,7 +215,7 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
               <button
                 onClick={copyUrl}
                 type="button"
-                className="flex items-center justify-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-ledger-700 shadow-sm border border-ledger-200 hover:bg-ledger-50 dark:bg-ink-800 dark:border-ledger-600 dark:text-ledger-200"
+                className="customer-ordering-copy-link flex items-center justify-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-ledger-700 shadow-sm border border-ledger-200 hover:bg-ledger-50 dark:bg-ink-800 dark:border-ledger-600 dark:text-ledger-200"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-signal" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? "Copied Link" : "Copy Link"}
@@ -183,6 +237,104 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
           )}
         </CardContent>
       </Card>
+
+      <Card accent="neutral" className="border-ledger-200/80 dark:border-ledger-700/80">
+        <CardHeader className="pb-2">
+          <CardTitle className="normal-case tracking-normal text-sm font-semibold text-ink-900 dark:text-white">
+            Branch Storefront Feature
+          </CardTitle>
+          <p className="text-xs leading-relaxed text-ledger-500 dark:text-ledger-400">
+            This feature is off by default. Enable it to publish separate storefront links for branches and configure branch-specific order routing. Your existing organization storefront stays available either way.
+          </p>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <ToggleRow
+            label="Enable branch storefronts"
+            description={settings.branchStorefrontsEnabled
+              ? "Branch storefront links are available. Save changes to apply this setting."
+              : "Branch-specific storefront links are hidden and unavailable to customers."}
+            checked={settings.branchStorefrontsEnabled}
+            onChange={(enabled) => patch("branchStorefrontsEnabled", enabled)}
+          />
+        </CardContent>
+      </Card>
+
+      {settings.branchStorefrontsEnabled && (
+      <Card accent="neutral" className="border-ledger-200/80 dark:border-ledger-700/80">
+        <CardHeader className="pb-2">
+          <CardTitle className="normal-case tracking-normal text-sm font-semibold text-ink-900 dark:text-white flex items-center gap-2">
+            <MapPin className="h-4 w-4 text-signal" />
+            Branch Storefronts
+          </CardTitle>
+          <p className="text-xs leading-relaxed text-ledger-500 dark:text-ledger-400">
+            Choose which branches customers can browse and set whether orders from each branch link need approval. The organization storefront above remains available.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3 pt-0">
+          {branchPortals.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-ledger-200 p-4 text-sm text-ledger-500 dark:border-ledger-700 dark:text-ledger-400">
+              No active branches are available to configure.
+            </p>
+          ) : branchPortals.map((branch) => (
+            <div key={branch.id} className="rounded-xl border border-ledger-200 bg-ledger-50/50 p-4 dark:border-ledger-700 dark:bg-white/[0.02]">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-ink-900 dark:text-white">{branch.name}</p>
+                  <p className="mt-1 text-xs text-ledger-500 dark:text-ledger-400">
+                    {branch.enabled ? "Products stocked at this branch are included in the main storefront." : "This branch is hidden from the main storefront and its branch link is disabled."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={branch.enabled}
+                  aria-label={`Show ${branch.name} products in the customer portal`}
+                  onClick={() => updateBranchDraft(branch.id, { enabled: !branch.enabled })}
+                  className={cn(
+                    "relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-signal/40",
+                    branch.enabled ? "bg-signal" : "bg-ledger-200 dark:bg-ledger-700"
+                  )}
+                >
+                  <span className={cn("pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform", branch.enabled ? "translate-x-5" : "translate-x-0")} />
+                </button>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <label className="block text-xs font-medium text-ledger-600 dark:text-ledger-300">
+                  Orders from this branch
+                  <select
+                    value={branch.requiresApproval === null ? "inherit" : branch.requiresApproval ? "approval" : "direct"}
+                    onChange={(event) => updateBranchDraft(branch.id, {
+                      requiresApproval: event.target.value === "inherit" ? null : event.target.value === "approval",
+                    })}
+                    className="mt-1 block h-10 w-full rounded-md border border-ledger-200 bg-white px-3 text-sm text-ink-900 outline-none focus:border-signal dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
+                  >
+                    <option value="inherit">Use organization approval setting</option>
+                    <option value="approval">Send to approval center first</option>
+                    <option value="direct">Send directly to branch</option>
+                  </select>
+                </label>
+                <Button variant="secondary" size="sm" disabled={isPending || savingBranchId === branch.id} onClick={() => saveBranch(branch)}>
+                  {savingBranchId === branch.id ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Check className="mr-1.5 h-4 w-4" />}
+                  Save Branch
+                </Button>
+              </div>
+              <div className="mt-3 flex flex-col gap-2 rounded-lg border border-ledger-100 bg-white p-2 dark:border-ledger-700 dark:bg-ink-900 sm:flex-row sm:items-center">
+                <code className="min-w-0 flex-1 truncate px-2 font-mono text-xs text-ledger-700 dark:text-ledger-300">{branch.url}</code>
+                <div className="flex shrink-0 gap-2">
+                  <button type="button" onClick={() => copyBranchUrl(branch)} className="inline-flex items-center gap-1.5 rounded-md border border-ledger-200 px-3 py-1.5 text-xs font-medium text-ledger-700 hover:bg-ledger-50 dark:border-ledger-600 dark:text-ledger-200 dark:hover:bg-ink-800">
+                    {copiedBranchId === branch.id ? <Check className="h-3.5 w-3.5 text-signal" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedBranchId === branch.id ? "Copied" : "Copy link"}
+                  </button>
+                  <a href={branch.url} target="_blank" rel="noreferrer" aria-label={`Open ${branch.name} storefront`} className="inline-flex items-center gap-1.5 rounded-md bg-signal px-3 py-1.5 text-xs font-medium text-white hover:bg-signal/90">
+                    <ExternalLink className="h-3.5 w-3.5" /> Open
+                  </a>
+                </div>
+              </div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+      )}
 
       <Card accent="signal" className="border-ledger-200/80 dark:border-ledger-700/80 print:shadow-none">
         <CardHeader className="flex-row items-center justify-end pb-3">
@@ -281,6 +433,42 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
       </Card>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card accent="signal" className="lg:col-span-2 border-ledger-200/80 dark:border-ledger-700/80">
+          <CardHeader className="pb-3">
+            <CardTitle className="normal-case tracking-normal text-base font-semibold text-ink-900 dark:text-white flex items-center gap-2">
+              {settings.portalTheme === "dark" ? <Moon className="h-5 w-5 text-signal" /> : <Sun className="h-5 w-5 text-signal" />}
+              Customer Portal Theme
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <ToggleRow
+              label="Use Dark Theme"
+              description="Controls the public customer ordering portal appearance. This does not change the staff dashboard theme."
+              checked={settings.portalTheme === "dark"}
+              onChange={(enabled) => patch("portalTheme", enabled ? "dark" : "light")}
+            />
+            <div className="mt-4">
+              <label htmlFor="portal-color-theme" className="text-sm font-medium text-ink-900 dark:text-white">Portal Color Theme</label>
+              <p className="mt-1 text-xs text-ledger-500 dark:text-ledger-400">Choose the accent palette customers see across the ordering portal.</p>
+              <select
+                id="portal-color-theme"
+                value={settings.portalColorTheme}
+                onChange={(event) => patch("portalColorTheme", event.target.value as PortalSettings["portalColorTheme"])}
+                className="customer-ordering-theme-select mt-2 h-10 w-full max-w-md rounded-md border border-ledger-200 bg-white px-3 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
+              >
+                <option value="fintech">Fintech Blue</option>
+                <option value="green">Forest Green</option>
+                <option value="navy">Navy &amp; Gold</option>
+                <option value="teal">Teal &amp; Sand</option>
+                <option value="plum">Plum &amp; Blush</option>
+                <option value="royal">Royal Blue</option>
+                <option value="harvest">Harvest</option>
+                <option value="eclipse">Eclipse</option>
+              </select>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Branch / Location Selection Setting (Key requirement) */}
         <Card accent="signal" className="lg:col-span-2 border-ledger-200/80 dark:border-ledger-700/80">
           <CardHeader className="pb-3">
@@ -345,14 +533,14 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
               onChange={(v) => patch("scheduleEnabled", v)}
             />
             {settings.scheduleEnabled && (
-              <div className="grid grid-cols-1 gap-3 rounded-lg border border-ledger-100 bg-ledger-50/50 p-3 dark:border-ledger-700 dark:bg-white/[0.02] sm:grid-cols-3">
+              <div className="customer-ordering-active-hours grid grid-cols-1 gap-3 rounded-lg border border-ledger-100 bg-ledger-50/50 p-3 dark:border-ledger-700 dark:bg-white/[0.02] sm:grid-cols-3">
                 <label className="text-xs font-medium text-ledger-600 dark:text-ledger-300">
                   Opens at
                   <input
                     type="time"
                     value={settings.activeFrom}
                     onChange={(event) => patch("activeFrom", event.target.value)}
-                    className="mt-1 block w-full rounded-md border border-ledger-200 bg-white px-2 py-1.5 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
+                    className="customer-ordering-active-hours-input mt-1 block w-full rounded-md border border-ledger-200 bg-white px-2 py-1.5 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
                   />
                 </label>
                 <label className="text-xs font-medium text-ledger-600 dark:text-ledger-300">
@@ -361,7 +549,7 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
                     type="time"
                     value={settings.activeUntil}
                     onChange={(event) => patch("activeUntil", event.target.value)}
-                    className="mt-1 block w-full rounded-md border border-ledger-200 bg-white px-2 py-1.5 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
+                    className="customer-ordering-active-hours-input mt-1 block w-full rounded-md border border-ledger-200 bg-white px-2 py-1.5 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
                   />
                 </label>
                 <label className="text-xs font-medium text-ledger-600 dark:text-ledger-300">
@@ -371,7 +559,7 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
                     value={settings.scheduleTimezone}
                     onChange={(event) => patch("scheduleTimezone", event.target.value)}
                     placeholder="Africa/Accra"
-                    className="mt-1 block w-full rounded-md border border-ledger-200 bg-white px-2 py-1.5 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
+                    className="customer-ordering-active-hours-input mt-1 block w-full rounded-md border border-ledger-200 bg-white px-2 py-1.5 text-sm text-ink-900 dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
                   />
                 </label>
                 <p className="text-xs text-ledger-500 dark:text-ledger-400 sm:col-span-3">
@@ -379,18 +567,9 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
                 </p>
               </div>
             )}
-            <ToggleRow
-              label="Require Customer Account"
-              description="Require customers to create or log in to an account before submitting orders."
-              checked={settings.requireCustomerAccount}
-              onChange={(v) => patch("requireCustomerAccount", v)}
-            />
-            <ToggleRow
-              label="Allow Guest Orders"
-              description="Allow visitors to place orders immediately with just their name, phone, and address without an account."
-              checked={settings.allowGuestOrders}
-              onChange={(v) => patch("allowGuestOrders", v)}
-            />
+            <p className="rounded-lg border border-ledger-100 bg-ledger-50/50 p-3 text-xs text-ledger-600 dark:border-ledger-700 dark:bg-white/[0.02] dark:text-ledger-300">
+              Customer sign-in and account creation are not available yet. The storefront currently uses guest checkout with contact details.
+            </p>
             <ToggleRow
               label="Allow Customers to View Order Status"
               description="Provide customers with a live order tracking URL to monitor review, picking, and delivery stages."
@@ -422,11 +601,40 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
               onChange={(v) => patch("allowOrderNotes", v)}
             />
             <ToggleRow
+              label="Allow Customers to Download Completed Invoices"
+              description="Show a printable invoice download button on the customer tracking page after an order is completed."
+              checked={settings.allowCustomerInvoiceDownload}
+              onChange={(v) => patch("allowCustomerInvoiceDownload", v)}
+            />
+            <ToggleRow
               label="Allow Customer Delivery Selection"
               description="Let customers choose between Standard Delivery, Express Delivery, or In-store Pickup."
               checked={settings.allowCustomerSelectDelivery}
               onChange={(v) => patch("allowCustomerSelectDelivery", v)}
             />
+            <div className="rounded-lg border border-ledger-100 bg-ledger-50/50 p-4 dark:border-ledger-700 dark:bg-white/[0.02]">
+              <p className="text-sm font-medium text-ink-900 dark:text-white">Delivery fees ({currency})</p>
+              <p className="mt-0.5 text-xs text-ledger-500 dark:text-ledger-400">
+                These fees are applied by the server and included in the order total. Use 0 for free delivery or pickup.
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <DeliveryFeeInput
+                  label="Standard delivery"
+                  value={deliveryFeeDrafts.standard}
+                  onChange={(value) => setDeliveryFeeDrafts((current) => ({ ...current, standard: value }))}
+                />
+                <DeliveryFeeInput
+                  label="Express delivery"
+                  value={deliveryFeeDrafts.express}
+                  onChange={(value) => setDeliveryFeeDrafts((current) => ({ ...current, express: value }))}
+                />
+                <DeliveryFeeInput
+                  label="Pickup / collection"
+                  value={deliveryFeeDrafts.pickup}
+                  onChange={(value) => setDeliveryFeeDrafts((current) => ({ ...current, pickup: value }))}
+                />
+              </div>
+            </div>
           </CardContent>
         </Card>
 
@@ -466,7 +674,7 @@ export function CustomerOrderingSettingsView({ initial, portalUrl, companyProfil
           <CardContent className="space-y-4 pt-0">
             <ToggleRow
               label="Send Email Notifications"
-              description="Send automated transactional emails for Order Received, Order Approved, Out for Delivery, and Delivered events."
+              description="Email customers when an order is received, approved, picking or packing starts/completes, dispatched, delivered, or rejected."
               checked={settings.sendEmailNotifications}
               onChange={(v) => patch("sendEmailNotifications", v)}
             />
@@ -522,5 +730,31 @@ function ToggleRow({
         />
       </button>
     </div>
+  );
+}
+
+function DeliveryFeeInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block text-xs font-medium text-ledger-600 dark:text-ledger-300">
+      {label}
+      <input
+        type="number"
+        min="0"
+        max="9999999999.99"
+        step="0.01"
+        inputMode="decimal"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-1 block h-9 w-full rounded-md border border-ledger-200 bg-white px-3 text-sm text-ink-900 outline-none focus:border-signal dark:border-ledger-600 dark:bg-ink-800 dark:text-white"
+      />
+    </label>
   );
 }

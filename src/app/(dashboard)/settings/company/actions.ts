@@ -3,12 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
-import { can } from "@/lib/rbac";
+import { canPermission } from "@/lib/rbac/permissions";
+import type { SalesInvoiceTemplate } from "@/lib/sales/invoice-format";
 
 async function requireAdmin() {
   const context = await getCurrentOrgContext();
   if (!context) return { error: "Your session expired — please sign in again." } as const;
-  if (!can(context.role, "settings.edit")) {
+  if (!await canPermission("settings", "edit")) {
     return { error: "You don't have permission to edit the company profile." } as const;
   }
   return { context } as const;
@@ -22,6 +23,8 @@ export interface CompanyProfileFields {
   industry?: string;
   businessEmail: string;
   businessPhone: string;
+  whatsappBusinessNumber?: string;
+  customerPortalWhatsAppMessage?: string;
   website?: string;
   tin?: string;
   description?: string;
@@ -38,6 +41,11 @@ export interface CompanyProfileFields {
   contactPhone?: string;
   defaultSalesTaxPercent?: number;
   showLogoOnInvoices?: boolean;
+  showContactOnInvoices?: boolean;
+  salesInvoiceTemplate?: SalesInvoiceTemplate;
+  invoiceSlogan?: string;
+  invoiceThankYouMessage?: string;
+  invoiceTermsAndConditions?: string;
   showInfoOnReceipts?: boolean;
   enableBarcodeOnDocuments?: boolean;
   facebookUrl?: string;
@@ -52,6 +60,15 @@ export async function saveCompanyProfile(fields: CompanyProfileFields) {
 
   if (!fields.companyName.trim()) return { error: "Company name is required." };
   if (!fields.businessEmail.trim()) return { error: "Business email is required." };
+  const rawWhatsAppNumber = fields.whatsappBusinessNumber?.trim() ?? "";
+  const normalizedWhatsAppNumber = rawWhatsAppNumber.replace(/[\s().-]/g, "");
+  if (normalizedWhatsAppNumber && !/^\+?[1-9]\d{7,14}$/.test(normalizedWhatsAppNumber)) {
+    return { error: "Enter the WhatsApp number with its country code, such as +15551234567." };
+  }
+  const customerPortalWhatsAppMessage = fields.customerPortalWhatsAppMessage?.trim() ?? "";
+  if (customerPortalWhatsAppMessage.length > 300) {
+    return { error: "The WhatsApp prefilled message must be 300 characters or fewer." };
+  }
 
   const supabase = await createClient();
   const { error } = await supabase.from("company_profile").upsert(
@@ -64,6 +81,8 @@ export async function saveCompanyProfile(fields: CompanyProfileFields) {
       industry: fields.industry || null,
       business_email: fields.businessEmail.trim(),
       business_phone: fields.businessPhone || null,
+      whatsapp_business_number: normalizedWhatsAppNumber ? normalizedWhatsAppNumber.replace(/^\+/, "") : null,
+      customer_portal_whatsapp_message: customerPortalWhatsAppMessage || null,
       website: fields.website || null,
       tin: fields.tin || null,
       description: fields.description || null,
@@ -80,6 +99,11 @@ export async function saveCompanyProfile(fields: CompanyProfileFields) {
       contact_phone: fields.contactPhone || null,
       default_sales_tax_percent: fields.defaultSalesTaxPercent ?? 0,
       show_logo_on_invoices: fields.showLogoOnInvoices ?? true,
+      show_contact_on_invoices: fields.showContactOnInvoices ?? true,
+      sales_invoice_template: fields.salesInvoiceTemplate ?? "standard",
+      invoice_slogan: fields.invoiceSlogan?.trim() || null,
+      invoice_thank_you_message: fields.invoiceThankYouMessage?.trim() || null,
+      invoice_terms_and_conditions: fields.invoiceTermsAndConditions?.trim() || null,
       show_info_on_receipts: fields.showInfoOnReceipts ?? true,
       enable_barcode_on_documents: fields.enableBarcodeOnDocuments ?? false,
       facebook_url: fields.facebookUrl || null,
@@ -99,6 +123,43 @@ export async function saveCompanyProfile(fields: CompanyProfileFields) {
 export interface UploadLogoResult {
   error?: string;
   logoUrl?: string;
+}
+
+export interface UploadPortalHeroResult {
+  error?: string;
+  heroUrl?: string;
+}
+
+export async function uploadCustomerPortalHero(formData: FormData): Promise<UploadPortalHeroResult> {
+  const check = await requireAdmin();
+  if ("error" in check) return { error: check.error };
+
+  const file = formData.get("hero") as File | null;
+  if (!file || file.size === 0) return { error: "Choose a hero artwork file first." };
+  if (file.size > 8 * 1024 * 1024) return { error: "Hero artwork must be under 8MB." };
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    return { error: "Hero artwork must be a JPG, PNG, or WebP image." };
+  }
+
+  const supabase = await createClient();
+  const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+  const path = `${check.context.orgId}/customer-portal-hero.${ext}`;
+  const { error: uploadError } = await supabase.storage.from("company-assets").upload(path, file, {
+    contentType: file.type,
+    upsert: true,
+  });
+  if (uploadError) return { error: uploadError.message };
+
+  const { data: publicUrl } = supabase.storage.from("company-assets").getPublicUrl(path);
+  const heroUrl = `${publicUrl.publicUrl}?v=${Date.now()}`;
+  const { error } = await supabase.from("company_profile").upsert(
+    { org_id: check.context.orgId, customer_portal_hero_url: heroUrl, updated_at: new Date().toISOString() },
+    { onConflict: "org_id" }
+  );
+  if (error) return { error: error.message };
+
+  revalidatePath("/settings/company");
+  return { heroUrl };
 }
 
 export async function uploadCompanyLogo(formData: FormData): Promise<UploadLogoResult> {

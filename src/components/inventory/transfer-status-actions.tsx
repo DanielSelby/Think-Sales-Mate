@@ -1,36 +1,62 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { updateTransferStatus } from "@/app/(dashboard)/inventory/transfers/actions";
 import type { TransferStatus } from "@/types/database";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 
-export function TransferStatusActions({ transferId, status }: { transferId: string; status: TransferStatus }) {
+export function TransferStatusActions({
+  transferId,
+  status,
+  canManage,
+  canReceive,
+}: {
+  transferId: string;
+  status: TransferStatus;
+  canManage: boolean;
+  canReceive: boolean;
+}) {
   const [isPending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
 
   function handleUpdate(next: TransferStatus) {
+    setNotice(null);
     startTransition(() => {
-      updateTransferStatus(transferId, next);
+      updateTransferStatus(transferId, next).then((result) => {
+        if (result?.error) setNotice({ kind: "error", text: result.error });
+        else {
+          setNotice(result.warning
+            ? { kind: "warning", text: result.warning }
+            : { kind: "success", text: `Transfer ${next.replace("_", " ")} successfully.` });
+          window.setTimeout(() => window.location.reload(), 700);
+        }
+      }).catch(() => setNotice({ kind: "error", text: "Unable to update the transfer. Please try again." }));
     });
   }
 
   if (status === "completed" || status === "cancelled" || status === "received") return null;
 
   return (
-    <div className="flex gap-2">
-      {status === "pending" && (
+    <div className="space-y-3">
+      {notice && <TransactionFeedback kind={notice.kind} message={notice.text} onClose={() => setNotice(null)} />}
+      <div className="flex gap-2">
+      {canManage && status === "pending" && (
         <Button size="sm" variant="outline" disabled={isPending} onClick={() => handleUpdate("in_transit")}>
           Mark in transit
         </Button>
       )}
-      {(status === "pending" || status === "in_transit") && (
-        <Button size="sm" disabled={isPending} onClick={() => handleUpdate("received")}>
-          Mark received
+      {(status === "pending" || status === "in_transit") && canReceive && (
+        <Button size="sm" disabled={isPending} onClick={() => handleUpdate("completed")}>
+          Receive Stock (Complete)
         </Button>
       )}
-      <Button size="sm" variant="destructive" disabled={isPending} onClick={() => handleUpdate("cancelled")}>
-        Cancel transfer
-      </Button>
+      {canManage && (
+        <Button size="sm" variant="destructive" disabled={isPending} onClick={() => handleUpdate("cancelled")}>
+          Cancel transfer
+        </Button>
+      )}
+      </div>
     </div>
   );
 }

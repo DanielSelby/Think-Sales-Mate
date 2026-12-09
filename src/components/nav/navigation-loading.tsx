@@ -1,20 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { AppLoading } from "@/components/ui/app-loading";
 
 export function NavigationLoading() {
   const pathname = usePathname();
-  const [loading, setLoading] = useState(false);
-  const [startedAt, setStartedAt] = useState(0);
+  const searchParams = useSearchParams();
+  const routeKey = `${pathname}?${searchParams.toString()}`;
+  const [loadingRoute, setLoadingRoute] = useState<string | null>(null);
+  const loading = loadingRoute !== null && loadingRoute !== routeKey;
 
   useEffect(() => {
     if (!loading) return;
-    const elapsed = Date.now() - startedAt;
-    const timer = window.setTimeout(() => setLoading(false), Math.max(0, 600 - elapsed));
+    const timer = window.setTimeout(() => setLoadingRoute(null), 10000);
     return () => window.clearTimeout(timer);
-  }, [loading, pathname, startedAt]);
+  }, [loading, routeKey]);
 
   useEffect(() => {
     const beginNavigation = (event: Event) => {
@@ -24,10 +25,9 @@ export function NavigationLoading() {
       if (!target) return;
       const href = target.getAttribute("href");
       if (!href || !href.startsWith("/") || href.startsWith("//")) return;
-      const destination = href.split("#")[0].split("?")[0];
-      if (destination === pathname) return;
-      setStartedAt(Date.now());
-      setLoading(true);
+      const destination = new URL(href, window.location.origin);
+      if (`${destination.pathname}?${destination.searchParams.toString()}` === routeKey) return;
+      setLoadingRoute(`${destination.pathname}?${destination.searchParams.toString()}`);
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -35,9 +35,9 @@ export function NavigationLoading() {
     };
 
     const handlePopState = () => {
-      if (window.location.pathname !== pathname) {
-        setStartedAt(Date.now());
-        setLoading(true);
+      const currentRouteKey = `${window.location.pathname}?${new URLSearchParams(window.location.search).toString()}`;
+      if (currentRouteKey !== routeKey) {
+        setLoadingRoute(currentRouteKey);
       }
     };
 
@@ -49,7 +49,7 @@ export function NavigationLoading() {
       document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [pathname]);
+  }, [pathname, routeKey]);
 
   return loading ? <AppLoading /> : null;
 }

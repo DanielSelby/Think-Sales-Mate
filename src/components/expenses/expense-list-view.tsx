@@ -5,10 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import {
-  Search, Filter, Plus, Download, Upload, X, RefreshCw, Wallet, CalendarDays,
+  Search, Filter, Plus, Download, Upload, X, RefreshCw, FileText, Wallet, CalendarDays,
   CalendarClock, Clock3, AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { KpiSummaryCard } from "@/components/charts/kpi-summary-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -19,10 +20,12 @@ import {
   DISPLAY_STATUS_LABEL, DISPLAY_STATUS_TONE, deriveDisplayStatus, formatExpenseNumber, type DisplayStatus,
 } from "@/lib/expenses/format";
 import { ExpenseRowMenu } from "@/components/expenses/expense-row-menu";
-import { KpiFlipCard } from "@/components/charts/kpi-flip-card";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 import { useAppStore, THEMES } from "@/store/useAppStore";
 import { bulkApproveExpenses, bulkDeleteExpenses } from "@/app/(dashboard)/expenses/actions";
 import type { ExpenseStatus, ExpensePaymentStatus } from "@/types/database";
+import { ExpenseNavigation, type ExpenseWorkspaceView } from "@/components/expenses/expense-navigation";
+import { ExpenseWorkspaceView as ExpenseWorkspaceContent, type ExpenseAttachmentRow, type ExpenseBudgetRow } from "@/components/expenses/expense-workspace-view";
 
 export interface ExpenseRow {
   id: string;
@@ -38,6 +41,9 @@ export interface ExpenseRow {
   dueDate: string | null;
   paidOn: string | null;
   department: string | null;
+  isRecurring: boolean;
+  recurringFrequency: string | null;
+  nextRecurrenceDate: string | null;
 }
 
 export interface ExpenseKpis {
@@ -55,12 +61,16 @@ interface ExpenseListViewProps {
   expenses: ExpenseRow[];
   kpis: ExpenseKpis;
   currency: string;
+  initialCategory?: string;
   categories: string[];
   paymentMethods: string[];
   departments: string[];
   locations: { id: string; name: string }[];
   categoryBreakdown: CategorySlice[];
   recentActivity: ExpenseActivity[];
+  view: ExpenseWorkspaceView;
+  budgets: ExpenseBudgetRow[];
+  attachments: ExpenseAttachmentRow[];
 }
 
 const STATUS_TABS: { key: "all" | DisplayStatus; label: string }[] = [
@@ -76,14 +86,14 @@ const DONUT_COLORS = ["#1d8f5e", "#a8781f", "#68655c", "#b8402f", "#b3ab97", "#8
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50];
 
 export function ExpenseListView({
-  expenses, kpis, currency, categories, paymentMethods, departments, categoryBreakdown, recentActivity,
+  expenses, kpis, currency, initialCategory = "all", categories, paymentMethods, departments, categoryBreakdown, recentActivity, view = "list", budgets, attachments,
 }: ExpenseListViewProps) {
   const router = useRouter();
   const { activeTheme } = useAppStore();
   const theme = THEMES[activeTheme];
-  const [activeTab, setActiveTab] = React.useState<"all" | DisplayStatus>("all");
+  const [activeTab, setActiveTab] = React.useState<"all" | DisplayStatus>(view === "approvals" ? "pending_approval" : "all");
   const [query, setQuery] = React.useState("");
-  const [category, setCategory] = React.useState("all");
+  const [category, setCategory] = React.useState(initialCategory);
   const [paymentMethod, setPaymentMethod] = React.useState("all");
   const [department, setDepartment] = React.useState("all");
   const [selected, setSelected] = React.useState<string[]>([]);
@@ -94,7 +104,6 @@ export function ExpenseListView({
 
   function showNotice(message: string, tone: "success" | "error" = "success") {
     setNotice({ message, tone });
-    setTimeout(() => setNotice(null), 4000);
   }
 
   const withDisplayStatus = React.useMemo(
@@ -112,7 +121,9 @@ export function ExpenseListView({
     const q = query.trim().toLowerCase();
     return withDisplayStatus.filter((e) => {
       if (activeTab !== "all" && e.displayStatus !== activeTab) return false;
-      if (category !== "all" && e.category !== category) return false;
+      if (category === "payroll") {
+        if (!/salary|payroll/i.test(`${e.category} ${e.description ?? ""}`)) return false;
+      } else if (category !== "all" && e.category !== category) return false;
       if (paymentMethod !== "all" && e.paymentMethod !== paymentMethod) return false;
       if (department !== "all" && e.department !== department) return false;
       if (q) {
@@ -192,19 +203,36 @@ export function ExpenseListView({
   const donutTotal = categoryBreakdown.reduce((sum, c) => sum + c.total, 0);
   const maxCategoryTotal = Math.max(1, ...categoryBreakdown.map((c) => c.total));
 
+  if (view !== "list" && view !== "approvals") {
+    return (
+      <div className="space-y-5 pb-16">
+        <ExpenseNavigation active={view} />
+        <ExpenseWorkspaceContent
+          view={view}
+          expenses={expenses}
+          kpis={kpis}
+          currency={currency}
+          categoryBreakdown={categoryBreakdown}
+          budgets={budgets}
+          attachments={attachments}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="expenses-page space-y-6 animate-in fade-in duration-150 pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ledger-100 pb-5 dark:border-ledger-700">
         <div>
-          <h1 className="font-display text-2xl font-semibold text-ink-900 dark:text-white">Expenses</h1>
-          <p className="mt-0.5 text-sm text-ledger-500 dark:text-ledger-400">{expenses.length} expenses recorded</p>
+          <h1 className="font-display text-2xl font-bold text-ink-900 dark:text-white">{view === "approvals" ? "Expense Approval Queue" : "Expenses"}</h1>
+          <p className="mt-0.5 text-xs text-ledger-400">{view === "approvals" ? `${counts.pending_approval} awaiting approval` : `${expenses.length} expenses recorded`}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="md"><Upload className="h-4 w-4" /> Import</Button>
-          <Button variant="outline" size="md" onClick={exportCsv}><Download className="h-4 w-4" /> Export</Button>
+          <Button variant="outline" size="md" className="h-10 gap-1.5 rounded-xl"><Upload className="h-4 w-4" /> Import</Button>
+          <Button variant="outline" size="md" className="h-10 gap-1.5 rounded-xl" onClick={exportCsv}><Download className="h-4 w-4" /> Export</Button>
           <Link
             href="/expenses/new"
-            className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 text-sm font-medium text-white shadow-sm transition-all active:scale-[0.98]"
+            className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-xs font-semibold text-white shadow-sm transition-all active:scale-[0.98]"
             style={{ background: theme.colors.primary }}
             onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = theme.colors.primaryMid; }}
             onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = theme.colors.primary; }}
@@ -214,29 +242,22 @@ export function ExpenseListView({
         </div>
       </div>
 
-      {notice && (
-        <div className={cn(
-          "flex items-center justify-between gap-2 rounded-md border px-4 py-2.5 text-sm",
-          notice.tone === "success" ? "border-signal/30 bg-signal-soft text-ink-900 dark:bg-signal/10 dark:text-white" : "border-alert/30 bg-alert-soft text-alert"
-        )}>
-          {notice.message}
-          <button onClick={() => setNotice(null)}><X className="h-3.5 w-3.5" /></button>
-        </div>
-      )}
+      <ExpenseNavigation active={view} />
+
+      {notice && <TransactionFeedback kind={notice.tone} message={notice.message} onClose={() => setNotice(null)} />}
 
       <div className="space-y-5">
           {/* KPIs */}
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5">
-            <KpiFlipCard color="green" label="Total Expenses" value={formatCurrency(filteredKpis.totalExpenses, currency)} icon={<Wallet className="h-full w-full" />} detail="Sum of every expense matching the current filters." featured />
-            <KpiFlipCard color="blue" label="This Month" value={formatCurrency(filteredKpis.thisMonth, currency)} icon={<CalendarDays className="h-full w-full" />} detail="Filtered expenses dated from the 1st of this month onward." />
-            <KpiFlipCard color="teal" label="This Week" value={formatCurrency(filteredKpis.thisWeek, currency)} icon={<CalendarClock className="h-full w-full" />} detail="Filtered expenses dated within the last 7 days." />
-            <KpiFlipCard color="amber" label="Pending Approval" value={formatCurrency(filteredKpis.pendingApproval, currency)} icon={<Clock3 className="h-full w-full" />} detail="Filtered expenses still awaiting approval." />
-            <KpiFlipCard color="red" label="Overdue" value={formatCurrency(filteredKpis.overdue, currency)} icon={<AlertTriangle className="h-full w-full" />} detail="Filtered expenses past their due date and still unpaid." />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <KpiSummaryCard icon={<Wallet className="h-5 w-5" />} iconClass="bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400" label="Total Expenses" value={formatCurrency(filteredKpis.totalExpenses, currency)} detail="Sum of every expense matching the current filters." />
+            <KpiSummaryCard icon={<CalendarDays className="h-5 w-5" />} iconClass="bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400" label="This Month" value={formatCurrency(filteredKpis.thisMonth, currency)} detail="Filtered expenses dated from the 1st of this month onward." />
+            <KpiSummaryCard icon={<CalendarClock className="h-5 w-5" />} iconClass="bg-teal-50 text-teal-600 dark:bg-teal-950/40 dark:text-teal-400" label="This Week" value={formatCurrency(filteredKpis.thisWeek, currency)} detail="Filtered expenses dated within the last 7 days." />
+            <KpiSummaryCard icon={<Clock3 className="h-5 w-5" />} iconClass="bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400" label="Pending Approval" value={formatCurrency(filteredKpis.pendingApproval, currency)} detail="Filtered expenses still awaiting approval." />
+            <KpiSummaryCard icon={<AlertTriangle className="h-5 w-5" />} iconClass="bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400" label="Overdue" value={formatCurrency(filteredKpis.overdue, currency)} detail="Filtered expenses past their due date and still unpaid." />
           </div>
 
           {/* Filters */}
-          <Card accent="neutral">
-            <CardContent className="pt-5">
+          <div className="space-y-3 rounded-2xl border border-white bg-white p-4 shadow-card dark:border-white/10 dark:bg-ink-900">
               <div className="flex flex-wrap items-end gap-3">
                 <div className="relative min-w-[220px] flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ledger-400" />
@@ -246,6 +267,7 @@ export function ExpenseListView({
                   <label className="mb-1 block text-xs font-medium text-ledger-500">Category</label>
                   <Select value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
                     <option value="all">All Categories</option>
+                    <option value="payroll">Salary &amp; Payroll</option>
                     {categories.map((c) => <option key={c} value={c}>{c}</option>)}
                   </Select>
                 </div>
@@ -268,8 +290,7 @@ export function ExpenseListView({
                   <RefreshCw className="h-4 w-4" /> Clear
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+          </div>
 
           {/* Tabs + bulk */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -298,41 +319,57 @@ export function ExpenseListView({
           </div>
 
           {/* Table */}
-          <Card accent="neutral" className="overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="sticky top-0 z-10 bg-white dark:bg-ink-900">
-                  <tr className="border-b border-ledger-100 text-ink-900 dark:border-ledger-700 dark:text-white">
-                    <th className="w-10 px-4 py-3"><input type="checkbox" checked={allChecked} onChange={toggleAll} className="h-4 w-4 rounded border-ledger-300 accent-signal" /></th>
-                    <th className="px-3 py-3 font-semibold">Date</th>
-                    <th className="px-3 py-3 font-semibold">Expense No.</th>
-                    <th className="px-3 py-3 font-semibold">Category</th>
-                    <th className="px-3 py-3 font-semibold">Description</th>
-                    <th className="px-3 py-3 font-semibold">Vendor</th>
-                    <th className="px-3 py-3 font-semibold">Payment Method</th>
-                    <th className="px-3 py-3 text-right font-semibold">Amount</th>
-                    <th className="px-3 py-3 font-semibold">Status</th>
-                    <th className="px-3 py-3 font-semibold">Paid On</th>
-                    <th className="px-3 py-3 pr-4 text-right font-semibold">Actions</th>
+          <div className="overflow-hidden rounded-2xl border border-white bg-white shadow-card dark:border-white/10 dark:bg-ink-900">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ledger-100 p-4 dark:border-ledger-700">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+                  <FileText className="h-4 w-4" />
+                </div>
+                <h3 className="text-xs font-semibold text-ink-900 dark:text-white">
+                  Expense History ({filtered.length} records)
+                </h3>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-ledger-500">
+                <span className="hidden sm:inline text-[11px]">Show:</span>
+                <Select value={rowsPerPage} onChange={(e) => { setRowsPerPage(Number(e.target.value)); setPage(1); }} className="h-8 w-auto rounded-xl">
+                  {ROWS_PER_PAGE_OPTIONS.map((n) => <option key={n} value={n}>{n} per page</option>)}
+                </Select>
+              </div>
+            </div>
+            <div className="expense-history-table-scroll overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-ledger-100 bg-ledger-50/70 text-[11px] font-semibold text-ledger-500 dark:border-ledger-700 dark:bg-white/[0.02]">
+                  <tr>
+                    <th className="w-10 px-4 py-3"></th>
+                    <th className="px-4 py-3">DATE</th>
+                    <th className="px-4 py-3">EXPENSE NO.</th>
+                    <th className="px-4 py-3">CATEGORY</th>
+                    <th className="px-4 py-3">DESCRIPTION</th>
+                    <th className="px-4 py-3">VENDOR</th>
+                    <th className="px-4 py-3">PAYMENT METHOD</th>
+                    <th className="px-4 py-3 text-right">AMOUNT</th>
+                    <th className="px-4 py-3">STATUS</th>
+                    <th className="px-4 py-3">PAID ON</th>
+                    <th className="px-4 py-3 pr-4 text-center">ACTIONS</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-ledger-100 dark:divide-ledger-700">
+                <tbody className="divide-y divide-ledger-100 dark:divide-ledger-700/50">
                   {pageRows.length === 0 && (
                     <tr><td colSpan={11} className="px-4 py-12 text-center text-ledger-400">No expenses match your filters.</td></tr>
                   )}
                   {pageRows.map((e) => (
                     <tr key={e.id} className="hover:bg-ledger-50/60 dark:hover:bg-white/[0.03]">
                       <td className="px-4 py-3"><input type="checkbox" checked={selected.includes(e.id)} onChange={() => toggleRow(e.id)} className="h-4 w-4 rounded border-ledger-300 accent-signal" /></td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{new Date(e.date).toLocaleDateString("en-GH", { day: "2-digit", month: "short", year: "numeric" })}</td>
-                      <td className="px-3 py-3 font-mono text-[13px] text-signal">{formatExpenseNumber(e.expenseNumber)}</td>
-                      <td className="px-3 py-3"><Badge tone="neutral">{e.category}</Badge></td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{e.description ?? "—"}</td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{e.vendor ?? "—"}</td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{e.paymentMethod ?? "—"}</td>
-                      <td className="px-3 py-3 text-right font-mono font-medium text-ink-900 dark:text-white">{formatCurrency(e.amount, currency)}</td>
-                      <td className="px-3 py-3"><Badge tone={DISPLAY_STATUS_TONE[e.displayStatus]}>{DISPLAY_STATUS_LABEL[e.displayStatus]}</Badge></td>
-                      <td className="px-3 py-3 text-ledger-600 dark:text-ledger-300">{e.paidOn ? new Date(e.paidOn).toLocaleDateString("en-GH", { day: "2-digit", month: "short" }) : "—"}</td>
-                      <td className="px-3 py-3 pr-4">
+                      <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{new Date(e.date).toLocaleDateString("en-GH", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                      <td className="px-4 py-3 font-mono text-[13px] text-signal">{formatExpenseNumber(e.expenseNumber)}</td>
+                      <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{e.category}</td>
+                      <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{e.description ?? "—"}</td>
+                      <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{e.vendor ?? "—"}</td>
+                      <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{e.paymentMethod ?? "—"}</td>
+                      <td className="px-4 py-3 text-right font-medium text-ink-900 dark:text-white">{formatCurrency(e.amount, currency)}</td>
+                      <td className="px-4 py-3"><Badge tone={DISPLAY_STATUS_TONE[e.displayStatus]}>{DISPLAY_STATUS_LABEL[e.displayStatus]}</Badge></td>
+                      <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{e.paidOn ? new Date(e.paidOn).toLocaleDateString("en-GH", { day: "2-digit", month: "short" }) : "—"}</td>
+                      <td className="px-4 py-3 pr-4">
                         <ExpenseRowMenu
                           expenseId={e.id}
                           expenseNumber={e.expenseNumber}
@@ -359,9 +396,7 @@ export function ExpenseListView({
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-2 text-sm text-ledger-500">
                   Rows per page
-                  <Select value={rowsPerPage} onChange={(e) => { setRowsPerPage(Number(e.target.value)); setPage(1); }} className="h-8 w-20">
-                    {ROWS_PER_PAGE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
-                  </Select>
+                  <span className="font-semibold text-ink-900 dark:text-white">{rowsPerPage}</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={clampedPage === 1} className="rounded-md border border-ledger-200 p-2 text-ledger-500 hover:bg-ledger-50 disabled:opacity-40 dark:border-ledger-700">‹</button>
@@ -370,12 +405,12 @@ export function ExpenseListView({
                 </div>
               </div>
             </div>
-          </Card>
+          </div>
       </div>
 
       {/* Analytics — full-width row below the table */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        <Card accent="neutral">
+        <Card accent="neutral" className="border-white dark:border-white/10">
           <CardHeader className="pb-2"><CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">Expense Overview</CardTitle></CardHeader>
           <CardContent className="pt-0">
             {donutTotal === 0 ? <p className="text-sm text-ledger-400">No expenses yet.</p> : (
@@ -407,14 +442,14 @@ export function ExpenseListView({
           </CardContent>
         </Card>
 
-        <Card accent="neutral">
+        <Card accent="neutral" className="border-white dark:border-white/10">
           <CardHeader className="pb-2"><CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">Top Expense Categories</CardTitle></CardHeader>
           <CardContent className="space-y-3 pt-0">
             {categoryBreakdown.map((c) => (
               <div key={c.category}>
                 <div className="mb-1 flex items-center justify-between text-sm">
                   <span className="truncate text-ink-900 dark:text-white">{c.category}</span>
-                  <span className="font-mono text-xs text-ledger-500">{formatCurrency(c.total, currency)}</span>
+                  <span className="text-xs text-ledger-500">{formatCurrency(c.total, currency)}</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-ledger-100 dark:bg-white/[0.06]">
                   <div className="h-1.5 rounded-full bg-signal" style={{ width: `${(c.total / maxCategoryTotal) * 100}%` }} />
@@ -424,7 +459,7 @@ export function ExpenseListView({
           </CardContent>
         </Card>
 
-        <Card accent="neutral">
+        <Card accent="neutral" className="border-white dark:border-white/10">
           <CardHeader className="pb-2"><CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">Recent Expense Activity</CardTitle></CardHeader>
           <CardContent className="space-y-3 pt-0">
             {recentActivity.length === 0 && <p className="text-sm text-ledger-400">No recent activity.</p>}

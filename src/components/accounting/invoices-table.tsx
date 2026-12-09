@@ -2,20 +2,19 @@
 
 import { useState, useTransition } from "react";
 import { markInvoicePaid, voidInvoice } from "@/app/(dashboard)/accounting/invoices/actions";
-import { formatCurrency } from "@/lib/sales/format";
 
 export interface InvoiceRow {
   id: string;
   invoiceNumber: number;
   customerName: string;
   amount: number;
+  amountPaid: number;
+  sourceCateringEventId: string | null;
   status: "draft" | "sent" | "paid" | "overdue" | "void";
   dueDate: string;
 }
 
-function formatMoney(value: number) {
-  return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
-}
+import { formatCurrencyAmount, type CurrencyConfig } from "@/lib/currency";
 
 const STATUS_STYLES: Record<InvoiceRow["status"], string> = {
   draft: "bg-ledger-100 text-ledger-600 dark:bg-white/10 dark:text-ledger-300",
@@ -25,7 +24,7 @@ const STATUS_STYLES: Record<InvoiceRow["status"], string> = {
   void: "bg-ledger-100 text-ledger-400 dark:bg-white/5 dark:text-ledger-500"
 };
 
-export function InvoicesTable({ invoices, canManage, currency }: { invoices: InvoiceRow[]; canManage: boolean; currency: string }) {
+export function InvoicesTable({ invoices, canManage, currencyConfig }: { invoices: InvoiceRow[]; canManage: boolean; currencyConfig: CurrencyConfig }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +64,9 @@ export function InvoicesTable({ invoices, canManage, currency }: { invoices: Inv
               <th className="px-4 py-3">Customer</th>
               <th className="px-4 py-3">Due</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Amount</th>
+              <th className="px-4 py-3 text-right">Invoice total</th>
+              <th className="px-4 py-3 text-right">Paid</th>
+              <th className="px-4 py-3 text-right">Balance due</th>
               {canManage && <th className="px-4 py-3" />}
             </tr>
           </thead>
@@ -74,6 +75,7 @@ export function InvoicesTable({ invoices, canManage, currency }: { invoices: Inv
               <tr key={invoice.id} className="border-b border-ledger-50 last:border-0 dark:border-ledger-700/50">
                 <td className="px-4 py-3 font-medium text-ink-900 dark:text-white">
                   #{String(invoice.invoiceNumber).padStart(4, "0")}
+                  {invoice.sourceCateringEventId && <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-semibold text-orange-700">Catering</span>}
                 </td>
                 <td className="px-4 py-3 text-ledger-600 dark:text-ledger-300">{invoice.customerName}</td>
                 <td className="px-4 py-3 text-ledger-500 dark:text-ledger-400">
@@ -84,10 +86,12 @@ export function InvoicesTable({ invoices, canManage, currency }: { invoices: Inv
                     {invoice.status}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-right figure text-ink-900 dark:text-white">{formatCurrency(invoice.amount, currency)}</td>
+                <td className="px-4 py-3 text-right figure text-ink-900 dark:text-white">{formatCurrencyAmount(invoice.amount, currencyConfig)}</td>
+                <td className="px-4 py-3 text-right figure text-ledger-600 dark:text-ledger-300">{formatCurrencyAmount(invoice.amountPaid, currencyConfig)}</td>
+                <td className="px-4 py-3 text-right figure font-semibold text-ink-900 dark:text-white">{formatCurrencyAmount(Math.max(0, invoice.amount - invoice.amountPaid), currencyConfig)}</td>
                 {canManage && (
                   <td className="px-4 py-3">
-                    {(invoice.status === "sent" || invoice.status === "overdue") && (
+                    {(invoice.status === "sent" || invoice.status === "overdue") && !invoice.sourceCateringEventId && (
                       <div className="flex justify-end gap-3">
                         <button
                           onClick={() => handleMarkPaid(invoice.id)}

@@ -15,42 +15,72 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
-import type { TaxRateConfig, TaxFilingSummary } from "@/types/accounting";
+import { formatCurrencyAmount } from "@/lib/currency";
+import type { TaxFilingSummary, TaxRateConfig } from "@/types/accounting";
+import { fileAccountingTaxReturn, saveTaxRate } from "@/app/(dashboard)/accounting/actions";
+import { useRouter } from "next/navigation";
 
-export function TaxManagementTab() {
+export function TaxManagementTab({ liveSummary, initialTaxRates = [], initialTaxFilings = [] }: { liveSummary?: { periodLabel: string; grossSales: number; outputTax: number; inputTax: number }; initialTaxRates?: TaxRateConfig[]; initialTaxFilings?: TaxFilingSummary[] }) {
   const {
-    taxRates,
-    taxFilings,
     currentCurrency,
-    updateTaxRate,
-    fileTaxReturn,
+    currencyConfig,
   } = useAccountingStore();
+  const router = useRouter();
+  const taxRates = initialTaxRates;
+  const taxFilings = initialTaxFilings;
 
   const [activeSubTab, setActiveSubTab] = useState<"summary" | "setup" | "audit">("summary");
   const [isFilingModalOpen, setIsFilingModalOpen] = useState(false);
+  const [isRateModalOpen, setIsRateModalOpen] = useState(false);
+  const [editingRate, setEditingRate] = useState<TaxRateConfig | null>(null);
+  const [rateForm, setRateForm] = useState({ name: "", code: "", rate: "0", appliesTo: "both" as TaxRateConfig["appliesTo"], description: "", isCompound: false, isActive: true });
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Live Tax Calculations based on May 2026 sales & purchases
-  const grossSales = 125430.0;
+  const grossSales = liveSummary?.grossSales ?? 0;
   const exemptSales = 0.0;
   const taxableSales = grossSales - exemptSales;
 
-  // Output taxes
-  const standardVAT = taxableSales * 0.15; // 18,814.50
-  const nhil = taxableSales * 0.025; // 3,135.75
-  const getFund = taxableSales * 0.025; // 3,135.75
-  const covidLevy = taxableSales * 0.01; // 1,254.30
-  const totalOutputTax = standardVAT + nhil + getFund + covidLevy; // 26,340.30
+  const standardVAT = liveSummary?.outputTax ?? 0;
+  const nhil = 0;
+  const getFund = 0;
+  const covidLevy = 0;
+  const totalOutputTax = standardVAT;
 
-  // Input taxes from purchases & expenses
-  const inputTaxDeductions = 14210.0;
-  const withholdingTaxCredited = 1520.0;
-  const netTaxPayable = totalOutputTax - inputTaxDeductions - withholdingTaxCredited; // 10,610.30
+  const inputTaxDeductions = liveSummary?.inputTax ?? 0;
+  const withholdingTaxCredited = 0;
+  const netTaxPayable = totalOutputTax - inputTaxDeductions;
+  const periodLabel = liveSummary?.periodLabel ?? "Current reporting period";
+  const money = (value: number) => formatCurrencyAmount(value, currencyConfig);
 
-  const handleFileReturn = (e: React.FormEvent) => {
+  const openRateForm = (rate?: TaxRateConfig) => {
+    setEditingRate(rate ?? null);
+    setRateForm(rate ? { name: rate.name, code: rate.code, rate: String(rate.rate), appliesTo: rate.appliesTo, description: rate.description, isCompound: rate.isCompound, isActive: rate.isActive } : { name: "", code: "", rate: "0", appliesTo: "both", description: "", isCompound: false, isActive: true });
+    setIsRateModalOpen(true);
+  };
+
+  const handleSaveRate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isSaving) return;
+    setIsSaving(true);
+    const result = await saveTaxRate({ id: editingRate?.id, name: rateForm.name, code: rateForm.code, rate: Number(rateForm.rate), appliesTo: rateForm.appliesTo, description: rateForm.description, isCompound: rateForm.isCompound, isActive: rateForm.isActive });
+    setIsSaving(false);
+    if (!result.ok) {
+      setSuccessMsg(result.error ?? "Could not save tax rate.");
+      return;
+    }
+    setIsRateModalOpen(false);
+    setSuccessMsg("Tax rate saved.");
+    router.refresh();
+    setTimeout(() => setSuccessMsg(null), 4000);
+  };
+
+  const handleFileReturn = async (e: React.FormEvent) => {
     e.preventDefault();
-    fileTaxReturn({
-      period: "May 2026",
+    if (isSaving) return;
+    setIsSaving(true);
+    const result = await fileAccountingTaxReturn({
+      period: periodLabel,
       grossSales,
       exemptSales,
       taxableSales,
@@ -63,8 +93,15 @@ export function TaxManagementTab() {
       withholdingTaxCredited,
       netTaxPayable,
     });
+    if (!result.ok) {
+      setIsSaving(false);
+      setSuccessMsg(result.error ?? "Could not record tax filing.");
+      return;
+    }
+    setIsSaving(false);
     setIsFilingModalOpen(false);
     setSuccessMsg("Monthly GRA Tax Filing successfully recorded and logged in tax audit trail.");
+    router.refresh();
     setTimeout(() => setSuccessMsg(null), 4000);
   };
 
@@ -85,7 +122,7 @@ export function TaxManagementTab() {
     const worksheet = XLSX.utils.json_to_sheet(data);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Tax Filing Summary");
-    XLSX.writeFile(workbook, `Tax_Filing_Summary_May_2026.xlsx`);
+    XLSX.writeFile(workbook, `Tax_Filing_Summary_${periodLabel.replace(/[^a-z0-9]+/gi, "-")}.xlsx`);
   };
 
   return (
@@ -156,7 +193,7 @@ export function TaxManagementTab() {
             <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <p className="text-xs text-slate-400">Total Output Tax (Collected)</p>
               <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-                {currentCurrency} {totalOutputTax.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                {money(totalOutputTax)}
               </p>
               <p className="mt-0.5 text-xs text-slate-500">VAT + NHIL + GETFund + COVID</p>
             </div>
@@ -164,7 +201,7 @@ export function TaxManagementTab() {
             <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <p className="text-xs text-slate-400">Input Tax Deductions (Paid)</p>
               <p className="mt-1 font-display text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                {currentCurrency} {inputTaxDeductions.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                {money(inputTaxDeductions)}
               </p>
               <p className="mt-0.5 text-xs text-slate-500">Allowable purchases deduction</p>
             </div>
@@ -172,7 +209,7 @@ export function TaxManagementTab() {
             <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <p className="text-xs text-slate-400">Withholding Tax Credits</p>
               <p className="mt-1 font-display text-lg font-bold text-purple-600 dark:text-purple-400">
-                {currentCurrency} {withholdingTaxCredited.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                {money(withholdingTaxCredited)}
               </p>
               <p className="mt-0.5 text-xs text-slate-500">WHT certificates received</p>
             </div>
@@ -180,9 +217,9 @@ export function TaxManagementTab() {
             <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4 shadow-sm dark:border-blue-950/40 dark:bg-blue-950/20">
               <p className="text-xs font-semibold text-blue-700 dark:text-blue-300">Net Tax Payable (Due to GRA)</p>
               <p className="mt-1 font-display text-xl font-bold text-blue-600 dark:text-blue-400">
-                {currentCurrency} {netTaxPayable.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                {money(netTaxPayable)}
               </p>
-              <p className="mt-0.5 text-xs text-slate-500">Due by June 15, 2026</p>
+              <p className="mt-0.5 text-xs text-slate-500">Based on {periodLabel}</p>
             </div>
           </div>
 
@@ -191,53 +228,53 @@ export function TaxManagementTab() {
             <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
               GRA Tax Calculation Breakdown (Ghana Revenue Authority)
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">Computed automatically from POS and sales ledger</p>
+            <p className="text-xs text-slate-400 mt-0.5">Computed from recorded sales and purchase tax amounts for {periodLabel}</p>
 
             <div className="mt-4 divide-y divide-slate-100 text-xs dark:divide-slate-800">
               <div className="flex justify-between py-2.5">
                 <span className="font-medium text-slate-700 dark:text-slate-300">Gross Sales Revenue</span>
-                <span className="font-mono font-semibold">{currentCurrency} {grossSales.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span className="font-mono font-semibold">{money(grossSales)}</span>
               </div>
               <div className="flex justify-between py-2.5">
                 <span className="font-medium text-slate-700 dark:text-slate-300">Exempt &amp; Zero-Rated Supplies</span>
-                <span className="font-mono">{currentCurrency} {exemptSales.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span className="font-mono">{money(exemptSales)}</span>
               </div>
               <div className="flex justify-between py-2.5 font-bold bg-slate-50/50 px-2 rounded-lg dark:bg-slate-800/40">
                 <span>Net Taxable Sales</span>
-                <span className="font-mono">{currentCurrency} {taxableSales.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span className="font-mono">{money(taxableSales)}</span>
               </div>
               <div className="flex justify-between py-2.5 pl-4 text-slate-600 dark:text-slate-400">
-                <span>• Value Added Tax (VAT 15%)</span>
-                <span className="font-mono">{currentCurrency} {standardVAT.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span>• Recorded output tax</span>
+                <span className="font-mono">{money(standardVAT)}</span>
               </div>
               <div className="flex justify-between py-2.5 pl-4 text-slate-600 dark:text-slate-400">
-                <span>• National Health Insurance Levy (NHIL 2.5%)</span>
-                <span className="font-mono">{currentCurrency} {nhil.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span>• NHIL (separately recorded)</span>
+                <span className="font-mono">{money(nhil)}</span>
               </div>
               <div className="flex justify-between py-2.5 pl-4 text-slate-600 dark:text-slate-400">
-                <span>• Ghana Education Trust Fund (GETFund 2.5%)</span>
-                <span className="font-mono">{currentCurrency} {getFund.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span>• GETFund (separately recorded)</span>
+                <span className="font-mono">{money(getFund)}</span>
               </div>
               <div className="flex justify-between py-2.5 pl-4 text-slate-600 dark:text-slate-400">
-                <span>• COVID-19 Health Recovery Levy (1%)</span>
-                <span className="font-mono">{currentCurrency} {covidLevy.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span>• COVID-19 levy (separately recorded)</span>
+                <span className="font-mono">{money(covidLevy)}</span>
               </div>
               <div className="flex justify-between py-2.5 font-bold text-slate-900 dark:text-white">
                 <span>Total Output Tax Liability</span>
-                <span className="font-mono text-rose-500">{currentCurrency} {totalOutputTax.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                <span className="font-mono text-rose-500">{money(totalOutputTax)}</span>
               </div>
               <div className="flex justify-between py-2.5 text-emerald-600">
                 <span>Less: Permissible Input Tax Deductions</span>
-                <span className="font-mono font-semibold">({currentCurrency} {inputTaxDeductions.toLocaleString("en-US", { minimumFractionDigits: 2 })})</span>
+                <span className="font-mono font-semibold">({money(inputTaxDeductions)})</span>
               </div>
               <div className="flex justify-between py-2.5 text-purple-600">
                 <span>Less: Withholding Tax Credits (WHT)</span>
-                <span className="font-mono font-semibold">({currentCurrency} {withholdingTaxCredited.toLocaleString("en-US", { minimumFractionDigits: 2 })})</span>
+                <span className="font-mono font-semibold">({money(withholdingTaxCredited)})</span>
               </div>
               <div className="flex justify-between py-3 font-bold text-sm bg-blue-50 px-3 rounded-xl dark:bg-blue-950/40 text-blue-900 dark:text-blue-200">
                 <span>Net Tax Payable</span>
                 <span className="font-mono text-blue-700 dark:text-blue-300">
-                  {currentCurrency} {netTaxPayable.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                  {money(netTaxPayable)}
                 </span>
               </div>
             </div>
@@ -248,6 +285,11 @@ export function TaxManagementTab() {
       {/* ── 2. TAX RATES & LEVIES SETUP SUB-TAB ── */}
       {activeSubTab === "setup" && (
         <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex justify-end border-b border-slate-100 p-3 dark:border-slate-800">
+            <button type="button" onClick={() => openRateForm()} className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700">
+              <Plus className="h-3.5 w-3.5" /> Add Tax Rate
+            </button>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -271,15 +313,38 @@ export function TaxManagementTab() {
                     <td className="px-4 py-3 capitalize text-slate-600 dark:text-slate-300">{rate.appliesTo}</td>
                     <td className="px-4 py-3 text-slate-500 max-w-sm truncate">{rate.description}</td>
                     <td className="px-4 py-3 text-center">
-                      <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                        Active
-                      </span>
+                      <button type="button" onClick={() => openRateForm(rate)} className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {rate.isActive ? "Active" : "Inactive"} · Edit
+                      </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {isRateModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form onSubmit={handleSaveRate} className="w-full max-w-md space-y-3 rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">{editingRate ? "Edit Tax Rate" : "Add Tax Rate"}</h3>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <input required placeholder="Tax name" value={rateForm.name} onChange={(e) => setRateForm({ ...rateForm, name: e.target.value })} className="rounded-xl border p-2 dark:border-slate-700 dark:bg-slate-800" />
+              <input required placeholder="Code" value={rateForm.code} onChange={(e) => setRateForm({ ...rateForm, code: e.target.value })} className="rounded-xl border p-2 dark:border-slate-700 dark:bg-slate-800" />
+              <input required min="0" step="0.01" type="number" placeholder="Rate %" value={rateForm.rate} onChange={(e) => setRateForm({ ...rateForm, rate: e.target.value })} className="rounded-xl border p-2 dark:border-slate-700 dark:bg-slate-800" />
+              <select value={rateForm.appliesTo} onChange={(e) => setRateForm({ ...rateForm, appliesTo: e.target.value as TaxRateConfig["appliesTo"] })} className="rounded-xl border p-2 dark:border-slate-700 dark:bg-slate-800">
+                <option value="both">Sales &amp; Purchases</option><option value="sales">Sales</option><option value="purchases">Purchases</option>
+              </select>
+            </div>
+            <textarea placeholder="Description" value={rateForm.description} onChange={(e) => setRateForm({ ...rateForm, description: e.target.value })} className="w-full rounded-xl border p-2 text-xs dark:border-slate-700 dark:bg-slate-800" />
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={rateForm.isCompound} onChange={(e) => setRateForm({ ...rateForm, isCompound: e.target.checked })} /> Compound tax</label>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={rateForm.isActive} onChange={(e) => setRateForm({ ...rateForm, isActive: e.target.checked })} /> Active</label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setIsRateModalOpen(false)} className="rounded-xl border px-3 py-2 text-xs">Cancel</button>
+              <button type="submit" disabled={isSaving} className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{isSaving ? "Saving…" : "Save Rate"}</button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -291,28 +356,17 @@ export function TaxManagementTab() {
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">Historical record of tax submissions and assessments</p>
 
-          <div className="mt-4 space-y-3 text-xs">
-            <div className="rounded-xl border border-slate-100 p-3.5 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40 flex items-start justify-between">
-              <div>
-                <p className="font-semibold text-slate-800 dark:text-white">April 2026 Monthly VAT &amp; Levies Return Filed</p>
-                <p className="text-slate-500 text-[11px] mt-0.5">Reference: GRA-RET-2026-04 · Net Tax Paid: GHS 9,840.00 via GCB Bank</p>
-                <p className="text-[10px] text-slate-400 font-mono mt-1">Submitted: May 14, 2026 · Officer: Daniel K. Selby</p>
+          <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            {taxFilings.length === 0 ? "No tax filings have been recorded for this organization." : (
+              <div className="space-y-2">
+                {taxFilings.map((filing, index) => (
+                  <div key={`${filing.period}-${filing.filedAt ?? index}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">{filing.period}</span>
+                    <span>{formatCurrencyAmount(filing.netTaxPayable, currencyConfig)} payable</span>
+                  </div>
+                ))}
               </div>
-              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                Acknowledged by GRA
-              </span>
-            </div>
-
-            <div className="rounded-xl border border-slate-100 p-3.5 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40 flex items-start justify-between">
-              <div>
-                <p className="font-semibold text-slate-800 dark:text-white">Q1 2026 Withholding Tax Remittance</p>
-                <p className="text-slate-500 text-[11px] mt-0.5">WHT Certificates: 14 suppliers · Total: GHS 4,280.00</p>
-                <p className="text-[10px] text-slate-400 font-mono mt-1">Submitted: April 15, 2026 · Officer: Daniel K. Selby</p>
-              </div>
-              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                Certified
-              </span>
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -325,21 +379,21 @@ export function TaxManagementTab() {
               Confirm Monthly Tax Return Submission
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              You are preparing to submit the official GRA return for <b>May 2026</b> with a net payable amount of <b>{currentCurrency} {netTaxPayable.toLocaleString()}</b>.
+              You are preparing to submit the tax return for <b>{periodLabel}</b> with a net payable amount of <b>{formatCurrencyAmount(netTaxPayable, currencyConfig)}</b>.
             </p>
 
             <div className="mt-4 rounded-xl bg-slate-50 p-3.5 border border-slate-200 dark:bg-slate-800 text-xs space-y-1.5 font-mono">
               <div className="flex justify-between">
                 <span>Output Tax:</span>
-                <span>{currentCurrency} {totalOutputTax.toFixed(2)}</span>
+                <span>{money(totalOutputTax)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Input Deductions:</span>
-                <span>({currentCurrency} {inputTaxDeductions.toFixed(2)})</span>
+                <span>({money(inputTaxDeductions)})</span>
               </div>
               <div className="flex justify-between font-bold border-t border-slate-200 pt-1 text-blue-600">
                 <span>Net Due:</span>
-                <span>{currentCurrency} {netTaxPayable.toFixed(2)}</span>
+                <span>{money(netTaxPayable)}</span>
               </div>
             </div>
 
@@ -356,7 +410,7 @@ export function TaxManagementTab() {
                 onClick={handleFileReturn}
                 className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm"
               >
-                Confirm &amp; Record Filing
+                {isSaving ? "Recording…" : "Confirm & Record Filing"}
               </button>
             </div>
           </div>

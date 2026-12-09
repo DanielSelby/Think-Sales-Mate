@@ -2,12 +2,16 @@
 
 import { useState, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Search, Bell, Sun, Moon, ChevronDown, Check, LogOut, Settings, Package, CheckCircle2, MapPin, MessageSquare, Building2, Coins } from "lucide-react";
+import Link from "next/link";
+import { Search, Bell, Sun, Moon, ChevronDown, Check, LogOut, Settings, Package, CheckCircle2, MapPin, MessageSquare, Building2, Coins, ShoppingCart, PanelLeftClose, PanelLeftOpen, Menu, Gauge, Users, CalendarDays } from "lucide-react";
 import { CommandBar } from "./command-bar";
+import { RefreshButton } from "@/components/refresh-button";
 import { useAppStore, THEMES, type ThemeKey } from "@/store/useAppStore";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/sales/format";
+import { formatOrganizationExpiryDate } from "@/lib/organization-access-expiry";
+import type { OrganizationUsageSummary } from "@/lib/organizations/usage-summary";
 
 const THEME_OPTIONS: { key: ThemeKey; label: string }[] = [
   { key: "fintech", label: "Fintech Blue" },
@@ -18,6 +22,9 @@ const THEME_OPTIONS: { key: ThemeKey; label: string }[] = [
   { key: "eclipse", label: "Eclipse"      },
   { key: "harvest", label: "Harvest"      },
   { key: "royal",   label: "Royal Blue"   },
+  { key: "orangeBlack", label: "Orange & Black" },
+  { key: "emberOnyx", label: "Ember & Onyx" },
+  { key: "greenWhite", label: "Green & White" },
 ];
 
 interface NotificationItem {
@@ -28,108 +35,148 @@ interface NotificationItem {
   is_read: boolean;
   entity_id: string | null;
   created_at: string;
+  location_id: string | null;
 }
 
-export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, allowedLocationIds = [], canViewAllBranches = false, canChangeTheme = false }: { orgName: string; logoUrl?: string | null; userName?: string | null; userRole?: string | null; allowedLocationIds?: string[]; canViewAllBranches?: boolean; canChangeTheme?: boolean }) {
-  const { activeTheme, setTheme, commandBarOpen, setCommandBarOpen } = useAppStore();
+export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: initialUserName, userEmail: initialUserEmail, avatarUrl: initialAvatarUrl, userRole, allowedLocationIds = [], canViewAllBranches = false, canChangeTheme = false, organizationUsage, organizationAccessExpiresAt, onOpenMobileSidebar }: { userId: string; orgId: string; currency: string; orgName: string; logoUrl?: string | null; userName?: string | null; userEmail: string; avatarUrl?: string | null; userRole?: string | null; allowedLocationIds?: string[]; canViewAllBranches?: boolean; canChangeTheme?: boolean; organizationUsage: OrganizationUsageSummary | null; organizationAccessExpiresAt: string | null; onOpenMobileSidebar: () => void }) {
+  const { activeTheme, setTheme, darkMode, setDarkMode, commandBarOpen, setCommandBarOpen, sidebarCollapsed, toggleSidebar } = useAppStore();
   const theme   = THEMES[activeTheme];
   const sidebar = theme.sidebar;
   const topbar  = theme.topbar;
   const router  = useRouter();
 
-  const [darkMode,          setDarkMode]          = useState(false);
   const [showThemes,        setShowThemes]        = useState(false);
   const [showUser,          setShowUser]          = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showOrganizationInfo, setShowOrganizationInfo] = useState(false);
+  const [hoverOrganizationInfo, setHoverOrganizationInfo] = useState(false);
   const [userName,         setUserName]         = useState(initialUserName ?? "");
-  const [userEmail,         setUserEmail]         = useState("");
+  const [avatarUrl,        setAvatarUrl]        = useState<string | null>(initialAvatarUrl ?? null);
+  const [userEmail] = useState(initialUserEmail);
   const [notifications,     setNotifications]     = useState<NotificationItem[]>([]);
   const [unreadCount,       setUnreadCount]       = useState(0);
+  const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const [branchOptions,     setBranchOptions]     = useState<Array<{ id: string; name: string }>>([]);
   const [currencyOptions,   setCurrencyOptions]   = useState<Array<{ code: string; label: string }>>([]);
   const [popupNotification, setPopupNotification] = useState<NotificationItem | null>(null);
   const previousNotificationIds = useRef<Set<string>>(new Set());
+  const popupTimeout = useRef<number | null>(null);
+  const popupQueue = useRef<NotificationItem[]>([]);
+  const allowedLocationKey = allowedLocationIds.join(",");
+
+  useEffect(() => () => {
+    if (popupTimeout.current !== null) window.clearTimeout(popupTimeout.current);
+  }, []);
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const supabase = createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          setUserEmail(user.email ?? "");
-          const name = initialUserName
-            || user.user_metadata?.full_name
-            || user.user_metadata?.name
-            || user.email?.split("@")[0]
-            || "User";
-          setUserName(name);
+    document.documentElement.classList.toggle("dark", darkMode);
+    document.documentElement.style.colorScheme = darkMode ? "dark" : "light";
+  }, [darkMode]);
 
-          const { data: membership } = await supabase
-            .from("organization_members")
-            .select("org_id, organizations(currency)")
-            .eq("user_id", user.id)
-            .eq("status", "active")
-            .limit(1)
-            .maybeSingle();
-
-          const organization = Array.isArray(membership?.organizations)
-            ? membership.organizations[0]
-            : membership?.organizations;
-          const orgId = membership?.org_id;
-          if (orgId) {
-            const { data: locations } = await supabase
-              .from("business_locations")
-              .select("id, name")
-              .eq("org_id", orgId)
-              .eq("is_active", true)
-              .order("name");
-            const options = canViewAllBranches
-              ? (locations ?? [])
-              : (locations ?? []).filter((location) => allowedLocationIds.includes(location.id));
-            setBranchOptions(options);
-            const selectedBranch = useAccountingStore.getState().currentBranch;
-            const masterLocationId = document.cookie.split("; ").find((item) => item.startsWith("master_location_id="))?.split("=")[1];
-            const masterLocation = options.find((location) => location.id === decodeURIComponent(masterLocationId ?? ""));
-            if (masterLocation) {
-              useAccountingStore.getState().setBranch(masterLocation.name);
-            } else if (!canViewAllBranches && selectedBranch === "all" && options.length > 0) {
-              useAccountingStore.getState().setBranch(options[0].name);
-            } else if (selectedBranch !== "all" && options.length > 0 && !options.some((location) => location.name === selectedBranch)) {
-              useAccountingStore.getState().setBranch(options[0].name);
-            }
+  useEffect(() => {
+    const supabase = createClient();
+    let cancelled = false;
+    const applyNotifications = (notifs: NotificationItem[]) => {
+      if (cancelled) return;
+      const fresh = notifs.filter((notification) => !previousNotificationIds.current.has(notification.id));
+      if (previousNotificationIds.current.size > 0 && fresh.length > 0) {
+        popupQueue.current.push(...fresh.reverse());
+        const showNextNotification = () => {
+          const next = popupQueue.current.shift();
+          if (!next) {
+            setPopupNotification(null);
+            popupTimeout.current = null;
+            return;
           }
-          if (organization?.currency) {
-            const code = organization.currency;
-            setCurrencyOptions([{ code, label: code }]);
-            useAccountingStore.getState().setCurrency(code);
-          }
-
-          // Fetch recent notifications
-          const { data: notifs } = await supabase
-            .from("notifications")
-            .select("id, title, message, type, is_read, entity_id, created_at")
-            .order("created_at", { ascending: false })
-            .limit(10);
-
-          if (notifs) {
-            const fresh = notifs.filter((notification) => !previousNotificationIds.current.has(notification.id));
-            if (previousNotificationIds.current.size > 0 && fresh.length > 0) {
-              const latest = fresh[0] as NotificationItem;
-              setPopupNotification(latest);
-              playNotificationBeep(latest.type);
-              window.setTimeout(() => setPopupNotification(null), 5000);
-            }
-            previousNotificationIds.current = new Set(notifs.map((notification) => notification.id));
-            setNotifications(notifs as NotificationItem[]);
-            setUnreadCount(notifs.filter((n) => !n.is_read).length);
-          }
-        }
-      } catch { /* silent */ }
+          setPopupNotification(next);
+          playNotificationBeep(next.type);
+          popupTimeout.current = window.setTimeout(showNextNotification, 10000);
+        };
+        if (popupTimeout.current === null) showNextNotification();
+      }
+      previousNotificationIds.current = new Set(notifs.map((notification) => notification.id));
+      setNotifications(notifs);
+      setUnreadCount(notifs.filter((notification) => !notification.is_read).length);
+      setUnreadMessageCount(notifs.filter((notification) =>
+        !notification.is_read && /message|chat|communication/i.test(notification.type)
+      ).length);
     };
-    load();
-    const refreshTimer = window.setInterval(load, 5000);
-    return () => window.clearInterval(refreshTimer);
-  }, [initialUserName, allowedLocationIds, canViewAllBranches]);
+    const loadNotifications = async () => {
+      try {
+        let query = supabase
+          .from("notifications")
+          .select("id, title, message, type, is_read, entity_id, created_at, location_id")
+          .eq("org_id", orgId)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (!canViewAllBranches) {
+          const visibleLocations = allowedLocationIds.length
+            ? `,location_id.in.(${allowedLocationIds.join(",")})`
+            : "";
+          query = query.or(`user_id.eq.${userId}${visibleLocations}`);
+        }
+        const { data, error } = await query;
+        if (error) throw error;
+        applyNotifications((data ?? []) as NotificationItem[]);
+      } catch (error) {
+        if (!cancelled) console.error("Notifications could not be refreshed:", error);
+      }
+    };
+    const loadInitialData = async () => {
+      try {
+        let notificationQuery = supabase
+          .from("notifications")
+          .select("id, title, message, type, is_read, entity_id, created_at, location_id")
+          .eq("org_id", orgId)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (!canViewAllBranches) {
+          const visibleLocations = allowedLocationIds.length
+            ? `,location_id.in.(${allowedLocationIds.join(",")})`
+            : "";
+          notificationQuery = notificationQuery.or(`user_id.eq.${userId}${visibleLocations}`);
+        }
+        const [locationResult, notificationResult] = await Promise.all([
+          supabase.from("business_locations").select("id, name").eq("org_id", orgId).eq("is_active", true).order("name"),
+          notificationQuery,
+        ]);
+        if (locationResult.error) throw locationResult.error;
+        if (notificationResult.error) throw notificationResult.error;
+        if (cancelled) return;
+        setUserName(initialUserName ?? "");
+        setAvatarUrl(initialAvatarUrl ?? null);
+        const options = canViewAllBranches
+          ? (locationResult.data ?? [])
+          : (locationResult.data ?? []).filter((location) => allowedLocationIds.includes(location.id));
+        setBranchOptions(options);
+        const selectedBranch = useAccountingStore.getState().currentBranch;
+        const masterLocationId = document.cookie.split("; ").find((item) => item.startsWith("master_location_id="))?.split("=")[1];
+        const masterLocation = options.find((location) => location.id === decodeURIComponent(masterLocationId ?? ""));
+        if (masterLocation) {
+          useAccountingStore.getState().setBranch(masterLocation.name);
+        } else if (!canViewAllBranches && selectedBranch === "all" && options.length > 0) {
+          useAccountingStore.getState().setBranch(options[0].name);
+        } else if (selectedBranch !== "all" && options.length > 0 && !options.some((location) => location.name === selectedBranch)) {
+          useAccountingStore.getState().setBranch(options[0].name);
+        }
+        if (currency) {
+          setCurrencyOptions([{ code: currency, label: currency }]);
+          useAccountingStore.getState().setCurrency(currency);
+        }
+        applyNotifications((notificationResult.data ?? []) as NotificationItem[]);
+      } catch (error) {
+        if (!cancelled) console.error("Navigation user data could not be loaded:", error);
+      }
+    };
+    void loadInitialData();
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadNotifications();
+    }, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(refreshTimer);
+    };
+  }, [initialUserName, initialAvatarUrl, userId, orgId, currency, allowedLocationKey, allowedLocationIds, canViewAllBranches]);
 
   const initials = userName
     ? userName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)
@@ -146,6 +193,7 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
     await supabase.from("notifications").update({ is_read: true }).eq("is_read", false);
     setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
     setUnreadCount(0);
+    setUnreadMessageCount(0);
   };
 
   const { currentBranch, setBranch, currentCurrency, setCurrency } = useAccountingStore();
@@ -153,6 +201,7 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
   const searchParams = useSearchParams();
   const [showBranches, setShowBranches] = useState(false);
   const [showCurrencies, setShowCurrencies] = useState(false);
+  const organizationInfoOpen = showOrganizationInfo || hoverOrganizationInfo;
 
   const selectBranch = (branch: { id: string; name: string } | null) => {
     setBranch(branch?.name ?? "all");
@@ -181,13 +230,31 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
     <>
     <CommandBar open={commandBarOpen} onClose={() => setCommandBarOpen(false)} />
     <header
-      className="flex h-14 items-center gap-3 px-5 shrink-0 relative z-30"
+      className="relative z-30 flex h-14 shrink-0 items-center gap-1 px-2 sm:gap-3 sm:px-5"
       style={{ background: topbar.background, borderBottom: `1px solid ${sidebar.borderColor}` }}
     >
-      {/* Search — opens command bar */}
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white md:flex"
+      >
+        {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+      </button>
+      <button
+        type="button"
+        onClick={onOpenMobileSidebar}
+        aria-label="Open navigation menu"
+        title="Open navigation menu"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white md:hidden"
+      >
+        <Menu className="h-5 w-5" />
+      </button>
+      {/* Global search — anchored to the far left */}
       <button
         onClick={() => setCommandBarOpen(true)}
-        className="flex items-center gap-2 h-8.5 w-72 rounded-xl border px-3 text-xs transition-all"
+        className="relative flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-xl border px-2 text-xs transition-all sm:w-[clamp(10rem,30vw,28rem)] sm:flex-none sm:px-3"
         style={{ borderColor: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.5)" }}
         onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = sidebar.hoverBackground; (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.8)"; }}
         onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "transparent"; (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.5)"; }}
@@ -199,18 +266,92 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
         </kbd>
       </button>
 
-      <div className="flex-1" />
-      <div className="hidden items-center gap-2 lg:flex">
-        <img src={logoUrl || "/thinksales-logo.jpeg"} alt="" width={28} height={28} className="h-7 w-7 rounded-lg object-cover" />
-        <span className="max-w-[180px] truncate text-xs font-semibold text-white/85">{orgName}</span>
+      {/* Organization branding — centered between search and actions */}
+      <div className="hidden min-w-0 flex-1 md:block" />
+      <div className="hidden max-w-[220px] shrink-0 items-center gap-2 lg:flex">
+        <img src={logoUrl || "/thinksales-logo.jpeg"} alt="" width={32} height={32} className="h-8 w-8 rounded-lg object-cover" />
+        <span className="truncate text-sm font-semibold text-white/90">{orgName}</span>
       </div>
+      <div className="hidden min-w-0 flex-1 md:block" />
 
+      <RefreshButton className="hidden shrink-0 text-white/70 hover:bg-white/10 sm:flex" />
+      <Link
+        href="/pos"
+        aria-label="Open POS"
+        title="Open POS"
+        className={`flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-all ${
+          pathname === "/pos" ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10"
+        }`}
+      >
+        <ShoppingCart className="h-4 w-4" />
+        <span className="hidden sm:inline">POS</span>
+      </Link>
+      <div
+        className="relative shrink-0"
+        onMouseEnter={() => setHoverOrganizationInfo(true)}
+        onMouseLeave={() => setHoverOrganizationInfo(false)}
+      >
+        <button
+          type="button"
+          aria-label="Organization capacity and expiry"
+          aria-expanded={organizationInfoOpen}
+          aria-controls="organization-capacity-popover"
+          title="Organization capacity and expiry"
+          onClick={() => setShowOrganizationInfo((open) => !open)}
+          className="flex h-8 w-8 items-center justify-center rounded-xl text-white/80 transition-colors hover:bg-white/10"
+        >
+          <Gauge className="h-4 w-4" />
+        </button>
+        {organizationInfoOpen && (
+          <section
+            id="organization-capacity-popover"
+            role="region"
+            aria-label="Organization capacity and expiry"
+            className="absolute right-0 top-10 z-50 w-64 rounded-xl border border-slate-200 bg-white p-3 text-slate-800 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          >
+            <h2 className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Organization capacity
+            </h2>
+            {organizationUsage ? <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-xs">
+                  <Users className="h-3.5 w-3.5 text-slate-500" />
+                  Users <span className="text-[10px] text-slate-500">(active + invited)</span>
+                </span>
+                <strong className="text-xs tabular-nums">
+                  {organizationUsage.members} / {organizationUsage.userLimit ?? "Unlimited"}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-xs">
+                  <Building2 className="h-3.5 w-3.5 text-slate-500" />
+                  Branches
+                </span>
+                <strong className="text-xs tabular-nums">
+                  {organizationUsage.branches} / {organizationUsage.branchLimit ?? "Unlimited"}
+                </strong>
+              </div>
+            </div> : <p className="text-xs text-slate-500 dark:text-slate-400">Organization capacity details are unavailable. Please refresh and try again.</p>}
+            <div className="mt-3 flex items-start justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+              <span className="flex items-center gap-2 text-xs">
+                <CalendarDays className="h-3.5 w-3.5 text-slate-500" />
+                Access expires
+              </span>
+              <strong className="text-right text-xs">
+                {organizationAccessExpiresAt
+                  ? formatOrganizationExpiryDate(organizationAccessExpiresAt)
+                  : "No expiry date"}
+              </strong>
+            </div>
+          </section>
+        )}
+      </div>
       {/* Branch Selector */}
       <div className="relative">
         <button
           disabled={branchOptions.length === 0}
-          onClick={() => { setShowBranches(v => !v); setShowCurrencies(false); setShowThemes(false); setShowUser(false); setShowNotifications(false); }}
-          className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all text-white/80 hover:bg-white/10"
+          onClick={() => { setShowBranches(v => !v); setShowCurrencies(false); setShowThemes(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          className="flex shrink-0 items-center gap-1.5 h-8 px-1.5 sm:px-2.5 rounded-xl text-xs font-medium transition-all text-white/80 hover:bg-white/10"
         >
           <Building2 className="h-3.5 w-3.5 text-white/60" />
           <span className="hidden sm:block">{branchOptions.length > 0 ? (currentBranch === "all" ? "All Branches" : currentBranch) : "No locations"}</span>
@@ -254,11 +395,11 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
       {/* Currency Selector */}
       <div className="relative">
         <button
-          onClick={() => { setShowCurrencies(v => !v); setShowBranches(false); setShowThemes(false); setShowUser(false); setShowNotifications(false); }}
-          className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all text-white/80 hover:bg-white/10"
+          onClick={() => { setShowCurrencies(v => !v); setShowBranches(false); setShowThemes(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          className="flex shrink-0 items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all text-white/80 hover:bg-white/10"
         >
           <Coins className="h-3.5 w-3.5 text-white/60" />
-          <span>{currencyOptions.find(c => c.code === currentCurrency)?.label || currentCurrency}</span>
+          <span className="hidden sm:inline">{currencyOptions.find(c => c.code === currentCurrency)?.label || currentCurrency}</span>
           <ChevronDown className="w-3 h-3 opacity-60" />
         </button>
         {showCurrencies && (
@@ -288,8 +429,8 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
       {/* Theme picker */}
       <div className="relative">
         <button
-          onClick={() => { if (!canChangeTheme) return; setShowThemes(v => !v); setShowUser(false); setShowNotifications(false); }}
-          className="flex items-center gap-2 h-8 px-3 rounded-xl text-xs font-semibold transition-all"
+          onClick={() => { if (!canChangeTheme) return; setShowThemes(v => !v); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          className="flex items-center gap-2 h-8 px-1.5 sm:px-3 rounded-xl text-xs font-semibold transition-all"
           style={{ color: "rgba(255,255,255,0.7)" }}
           onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = sidebar.hoverBackground }}
           onMouseLeave={e => { if (!showThemes) (e.currentTarget as HTMLElement).style.background = "transparent" }}
@@ -336,7 +477,9 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
 
       {/* Dark mode */}
       <button
-        onClick={() => { setDarkMode(v => !v); document.documentElement.classList.toggle("dark"); }}
+        onClick={() => setDarkMode(!darkMode)}
+        aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+        title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
         className="flex h-8 w-8 items-center justify-center rounded-xl transition-all"
         style={{ color: "rgba(255,255,255,0.7)" }}
         onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = sidebar.hoverBackground }}
@@ -348,7 +491,7 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
       {/* Notifications Popover */}
       <div className="relative">
         <button
-          onClick={() => { setShowNotifications(v => !v); setShowUser(false); setShowThemes(false); }}
+          onClick={() => { setShowNotifications(v => !v); setShowUser(false); setShowThemes(false); setShowOrganizationInfo(false); }}
           className="relative flex h-8 w-8 items-center justify-center rounded-xl transition-all text-white/70 hover:bg-white/10"
         >
           <Bell className="h-4 w-4" />
@@ -382,30 +525,41 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
       {/* Messages Icon */}
       <div className="relative">
         <button
-          onClick={() => router.push("/crm")}
-          className="relative flex h-8 w-8 items-center justify-center rounded-xl transition-all text-white/70 hover:bg-white/10"
+          onClick={() => router.push("/communication")}
+          className="relative hidden h-8 w-8 items-center justify-center rounded-xl transition-all text-white/70 hover:bg-white/10 sm:flex"
         >
           <MessageSquare className="h-4 w-4" />
-          <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white shadow-sm">
-            5
-          </span>
+          {unreadMessageCount > 0 && (
+            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white shadow-sm">
+              {unreadMessageCount}
+            </span>
+          )}
         </button>
       </div>
 
       {/* User profile menu */}
       <div className="relative">
         <button
-          onClick={() => { setShowUser(v => !v); setShowThemes(false); setShowNotifications(false); }}
-          className="flex items-center gap-2.5 h-9 px-2 rounded-xl transition-all hover:bg-white/10"
+          onClick={() => { setShowUser(v => !v); setShowThemes(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          className="flex items-center gap-1 sm:gap-2.5 h-9 px-1 sm:px-2 rounded-xl transition-all hover:bg-white/10"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 font-semibold text-xs text-white ring-2 ring-white/20 shrink-0">
-            {initials}
-          </div>
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={`${userName || "User"} profile`}
+              className="h-8 w-8 rounded-full object-cover ring-2 ring-white/20"
+              onError={() => setAvatarUrl(null)}
+            />
+          ) : (
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 font-semibold text-xs text-white ring-2 ring-white/20 shrink-0">
+              {initials}
+            </div>
+          )}
           <div className="text-left hidden md:block">
             <p className="text-xs font-semibold text-white leading-tight">{userName || "User"}</p>
             <p className="text-[10px] text-white/60 leading-tight">{userRole ? userRole.replace(/_/g, " ") : "User"}</p>
           </div>
-          <ChevronDown className="h-3 w-3 text-white/60" />
+          <ChevronDown className="hidden h-3 w-3 text-white/60 sm:block" />
         </button>
         {showUser && (
           <>
@@ -415,10 +569,19 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
               {/* User info header */}
               <div className="px-3 py-3 border-b border-slate-100">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold text-white shrink-0"
-                    style={{ background: theme.colors.primary }}>
-                    {initials}
-                  </div>
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={`${userName || "User"} profile`}
+                      className="h-8 w-8 rounded-lg object-cover shrink-0"
+                      onError={() => setAvatarUrl(null)}
+                    />
+                  ) : (
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold text-white shrink-0"
+                      style={{ background: theme.colors.primary }}>
+                      {initials}
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-800 truncate">{userName || "User"}</p>
                     <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
@@ -441,30 +604,61 @@ export function TopNav({ orgName, logoUrl, userName: initialUserName, userRole, 
         )}
       </div>
     </header>
-    {popupNotification && <div className="fixed right-5 top-20 z-[60] w-80 rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900"><div className="flex items-start gap-3"><span className="rounded-full bg-blue-100 p-2 text-blue-600"><Bell className="h-4 w-4" /></span><div className="min-w-0"><p className="text-sm font-semibold text-slate-900 dark:text-white">{popupNotification.title}</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-300">{popupNotification.message}</p></div><button onClick={() => setPopupNotification(null)} className="text-xs text-slate-400">×</button></div></div>}
+    {popupNotification && (
+      <div role="alert" className="fixed right-5 top-20 z-[60] w-80 rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div className="flex items-start gap-3">
+          <span className="rounded-full bg-blue-100 p-2 text-blue-600"><Bell className="h-4 w-4" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">{popupNotification.title}</p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-300">{popupNotification.message}</p>
+            {popupNotification.type === "stock_transfer_received" && (
+              <Link
+                href="/inventory/transfers"
+                className="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline dark:text-blue-300"
+              >
+                Open stock transfers
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
     </>
   );
 }
 
 function playNotificationBeep(type: string) {
   if (typeof window === "undefined") return;
-  const context = new AudioContext();
+  const AudioContextConstructor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextConstructor) return;
+  const context = new AudioContextConstructor();
   const rejected = type.includes("reject");
-  const transaction = type.includes("order") || type.includes("sale") || type.includes("transaction") || type.includes("product");
+  const warning = type.includes("warning") || type.includes("pending") || type.includes("approval");
+  const transaction = type.includes("order") || type.includes("sale") || type.includes("purchase") || type.includes("transfer") || type.includes("expense") || type.includes("transaction") || type.includes("product");
   const first = context.createOscillator();
   const second = context.createOscillator();
+  const third = context.createOscillator();
   const gain = context.createGain();
-  first.type = rejected ? "sawtooth" : transaction ? "triangle" : "sine";
+  first.type = rejected ? "sawtooth" : transaction ? "square" : "sine";
   second.type = first.type;
-  first.frequency.value = rejected ? 260 : transaction ? 740 : 880;
-  second.frequency.value = rejected ? 180 : transaction ? 1040 : 880;
-  gain.gain.setValueAtTime(transaction ? 0.22 : 0.05, context.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + (transaction ? 0.55 : rejected ? 0.28 : 0.16));
+  third.type = first.type;
+  first.frequency.value = rejected ? 260 : warning ? 520 : transaction ? 760 : 900;
+  second.frequency.value = rejected ? 180 : warning ? 420 : transaction ? 1040 : 900;
+  third.frequency.value = rejected ? 130 : warning ? 320 : transaction ? 1280 : 900;
+  const duration = rejected || warning ? 0.7 : transaction ? 0.95 : 0.6;
+  gain.gain.setValueAtTime(0.001, context.currentTime);
+  gain.gain.linearRampToValueAtTime(rejected || warning ? 0.42 : 0.58, context.currentTime + 0.025);
+  gain.gain.setValueAtTime(rejected || warning ? 0.42 : 0.58, context.currentTime + duration * 0.65);
+  gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + duration);
   first.connect(gain).connect(context.destination);
   second.connect(gain);
+  third.connect(gain);
   first.start();
-  second.start(context.currentTime + (transaction ? 0.12 : 0));
-  first.stop(context.currentTime + (transaction ? 0.32 : rejected ? 0.28 : 0.16));
-  second.stop(context.currentTime + (transaction ? 0.55 : rejected ? 0.28 : 0.16));
-  void context.resume();
+  second.start(context.currentTime + 0.1);
+  third.start(context.currentTime + 0.2);
+  first.stop(context.currentTime + duration);
+  second.stop(context.currentTime + duration);
+  third.stop(context.currentTime + duration);
+  void context.resume().catch(() => undefined);
+  window.setTimeout(() => void context.close(), (duration + 0.2) * 1000);
 }

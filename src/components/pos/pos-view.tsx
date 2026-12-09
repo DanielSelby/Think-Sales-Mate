@@ -8,51 +8,81 @@ import {
   Search, Package, Loader2, UserPlus, Pause, FileText, Banknote, CreditCard, Smartphone,
   X, Trash2, Inbox, ChevronsLeft, XCircle, Briefcase, Calculator as CalculatorIcon,
  RotateCcw, Keyboard, PlusCircle, Plus, Delete, History, Layers, Tag, CheckCircle2, Printer, Pencil, Calendar, ChevronsRight,
-  Lock, Download, Users, User,
+  Lock, Download, Menu, ShoppingCart, Maximize, ArrowLeft, Undo2,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { formatCurrency } from "@/lib/sales/format";
-import { buildBrandedInvoiceHtml } from "@/lib/sales/invoice-template";
+import { formatCurrency, formatPosReceiptNumber } from "@/lib/sales/format";
+import { buildBrandedInvoiceHtml, waitForInvoiceImages } from "@/lib/sales/invoice-template";
+import { InvoiceFormatSelect } from "@/components/sales/invoice-format-select";
+import { InvoiceTemplateSelect } from "@/components/sales/invoice-template-select";
+import { useInvoiceFormat, useInvoiceTemplate, type SalesInvoiceTemplate } from "@/lib/sales/invoice-format";
+import { addDaysToIsoDate } from "@/lib/sales/payment-terms";
 import { useAppStore, THEMES } from "@/store/useAppStore";
 import {
   completeSale, parkSale, listHeldSales, resumeHeldSale, deleteHeldSale, searchCustomers, addCustomer,
   getRecentPosSales, getSaleForEdit, updateSale, getInvoiceData,
-  getCashiersToday, getRegisterSummary, closeRegister, listRegisterClosures,
-  type CartItemInput, type CustomerOption, type HeldSaleSummary, type RecentSale, type NewContactInput,
-  type CashierOption, type RegisterSummary, type RegisterClosureRecord,
+  getRegisterSummary, closeRegister, listRegisterClosures, approveRegisterClosure,
+  type ActivePosRegisterSession, type CartItemInput, type CustomerOption, type HeldSaleSummary, type RecentSale, type NewContactInput,
+  type RegisterSummary, type RegisterClosureRecord,
 } from "@/app/(dashboard)/pos/actions";
 import type { HeldSaleKind } from "@/types/database";
 import { CrossBranchStockButton } from "@/components/inventory/cross-branch-stock-button";
+import { enqueueOfflineOperation } from "@/lib/offline/queue";
+import { isOfflineTransactionsEnabled } from "@/lib/offline/cache";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
+import { OutOfStockFeedback, type OutOfStockItem } from "@/components/transactions/out-of-stock-feedback";
+import { StockLimitFeedback, StockLimitNotice, type StockLimitWarning } from "@/components/transactions/stock-limit-feedback";
+import { playStockWarningSound } from "@/lib/sales/stock-warning-sound";
+import { CustomerBalancePop } from "@/components/sales/customer-balance-pop";
+import { SmartProductSummary, useSmartProductLocator } from "@/components/transactions/smart-product-locator";
+import { RegisterApprovalSuccessDialog } from "@/components/pos/register-approval-success-dialog";
+import { MobileScannerPairing } from "@/components/pos/mobile-scanner-pairing";
 
 export interface PosProduct {
   id: string;
+  locationId: string | null;
   name: string;
   sku: string;
   barcode: string | null;
   category: string | null;
   brand: string | null;
   unitPrice: number;
+  wholesalePrice: number | null;
+  vipPrice: number | null;
+  specialPrice: number | null;
+  costPrice: number;
   stockQuantity: number;
   imageUrl?: string | null;
 }
 
 export interface LocationOption { id: string; name: string; }
+export interface MobileMoneyAccount { id: string; name: string; balance: number; }
 export interface StockLevel { productId: string; locationId: string; quantity: number; }
 
 interface PosViewProps {
+  orgId: string;
+  userId: string;
+  mobileScannerEnabled: boolean;
+  invoiceTemplate?: SalesInvoiceTemplate;
   products: PosProduct[];
-  categories: string[];
-  brands: string[];
   locations: LocationOption[];
   stockLevels: StockLevel[];
   currency: string;
   taxRatePercent: number;
   cashierName: string;
   canCheckCrossBranchStock: boolean;
+  canChoosePriceTier: boolean;
+  allowedPriceGroups: Array<"retail" | "wholesale" | "vip" | "special">;
+  useSystemPrices: boolean;
+  mobileMoneyAccounts: MobileMoneyAccount[];
+  cardAccounts: { id: string; name: string; accountNumber: string | null; balance: number }[];
+  canApproveRegisterClosures: boolean;
+  canAccessEndOfDay: boolean;
+  registerSessions: ActivePosRegisterSession[];
 }
 
 interface CartLine extends CartItemInput {
@@ -68,9 +98,19 @@ function isoToLocalDate(iso: string) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function PosView({ products, categories, brands, locations, stockLevels, currency, taxRatePercent, cashierName, canCheckCrossBranchStock }: PosViewProps) {
+function getTierPrice(product: PosProduct, tier: "retail" | "wholesale" | "vip" | "special") {
+  if (tier === "wholesale") return product.wholesalePrice ?? product.unitPrice;
+  if (tier === "vip") return product.vipPrice ?? product.unitPrice;
+  if (tier === "special") return product.specialPrice ?? product.unitPrice;
+  return product.unitPrice;
+}
+
+export function PosView({ orgId, userId, mobileScannerEnabled, invoiceTemplate, products, locations, stockLevels, currency, taxRatePercent, cashierName, canCheckCrossBranchStock, canChoosePriceTier, allowedPriceGroups, useSystemPrices, mobileMoneyAccounts, cardAccounts, canApproveRegisterClosures, canAccessEndOfDay, registerSessions }: PosViewProps) {
   const router = useRouter();
-  const { activeTheme, setSidebarCollapsed } = useAppStore();
+  const { activeTheme, darkMode, setSidebarCollapsed } = useAppStore();
+  const [invoiceFormat, setInvoiceFormat] = useInvoiceFormat(userId);
+  const [savedInvoiceTemplate, setSavedInvoiceTemplate] = useInvoiceTemplate(userId);
+  const activeInvoiceTemplate = savedInvoiceTemplate ?? invoiceTemplate ?? "standard";
   const theme = THEMES[activeTheme];
 
   // The POS screen needs the full width — collapse the nav sidebar on
@@ -84,24 +124,38 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
 
   const [browseTab, setBrowseTab] = React.useState<"category" | "brands">("category");
   const [cartWidthPercent, setCartWidthPercent] = React.useState(30);
-         const [expandMenuOpen, setExpandMenuOpen] = React.useState(false);
+  const [expandMenuOpen, setExpandMenuOpen] = React.useState(false);
+  const [mobileRegisterView, setMobileRegisterView] = React.useState<"products" | "cart">("products");
+  const [posActionMenuOpen, setPosActionMenuOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [searchDropdownOpen, setSearchDropdownOpen] = React.useState(false);
+  const uniqueProductSearchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => () => {
+    if (uniqueProductSearchTimer.current) clearTimeout(uniqueProductSearchTimer.current);
+  }, []);
+  const [stockFilter, setStockFilter] = React.useState<"all" | "available">("all");
   const [activeCategory, setActiveCategory] = React.useState("all");
   const [activeBrand, setActiveBrand] = React.useState("all");
+  const [priceTier, setPriceTier] = React.useState<"retail" | "wholesale" | "vip" | "special">(allowedPriceGroups[0] ?? "retail");
   const [cart, setCart] = React.useState<CartLine[]>([]);
+  const [stockLimitFeedback, setStockLimitFeedback] = React.useState<StockLimitWarning | null>(null);
+  const overStockLines = React.useRef(new Set<string>());
+  const smartLocator = useSmartProductLocator(cart);
   const [priceEditLine, setPriceEditLine] = React.useState<CartLine | null>(null);
   const [cartAddSignal, setCartAddSignal] = React.useState(0);
   const cartListRef = React.useRef<HTMLDivElement>(null);
   const [locationId, setLocationId] = React.useState(locations[0]?.id ?? "");
+  const registerSession = registerSessions.find((session) => session.locationId === locationId);
   const [selectResetKey, setSelectResetKey] = React.useState(0);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [customer, setCustomer] = React.useState<CustomerOption | null>(null);
   const [customerQuery, setCustomerQuery] = React.useState("");
   const [customerResults, setCustomerResults] = React.useState<CustomerOption[]>([]);
   const [customerOpen, setCustomerOpen] = React.useState(false);
+  const [customerBalanceNotice, setCustomerBalanceNotice] = React.useState<{ name: string; balance: number } | null>(null);
   const [addContactOpen, setAddContactOpen] = React.useState(false);
   const [saleDate, setSaleDate] = React.useState(() => isoToLocalDate(new Date().toISOString()));
+  const [dueDate, setDueDate] = React.useState(() => isoToLocalDate(new Date().toISOString()));
   const [discountAmount, setDiscountAmount] = React.useState(0);
   const [shippingAmount, setShippingAmount] = React.useState(0);
   const [paymentMethod, setPaymentMethod] = React.useState("Cash");
@@ -110,6 +164,8 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
   const [isPending, startTransition] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [transactionFeedback, setTransactionFeedback] = React.useState<{ kind: "success" | "error"; message: string } | null>(null);
+  const [outOfStockFeedback, setOutOfStockFeedback] = React.useState<{ item: OutOfStockItem; message: string } | null>(null);
 
   const [heldOpen, setHeldOpen] = React.useState(false);
   const [heldKind, setHeldKind] = React.useState<HeldSaleKind>("hold");
@@ -124,18 +180,23 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
 
   const [calcOpen, setCalcOpen] = React.useState(false);
   const [multiPayOpen, setMultiPayOpen] = React.useState(false);
+  const [multiPayMode, setMultiPayMode] = React.useState<"full" | "partial">("full");
   const [multiPay, setMultiPay] = React.useState({ cash: 0, card: 0, momo: 0 });
+  const [momoAccountId, setMomoAccountId] = React.useState("");
+  const [cardAccountId, setCardAccountId] = React.useState("");
+  const [momoPaymentOpen, setMomoPaymentOpen] = React.useState(false);
 
   const [registerOpen, setRegisterOpen] = React.useState(false);
   const [registerTab, setRegisterTab] = React.useState<"close" | "history">("close");
-  const [registerScope, setRegisterScope] = React.useState<"all" | "individual">("all");
-  const [registerCashierId, setRegisterCashierId] = React.useState<string | null>(null);
-  const [cashiersToday, setCashiersToday] = React.useState<CashierOption[]>([]);
   const [registerSummary, setRegisterSummary] = React.useState<RegisterSummary | null>(null);
   const [registerLoading, setRegisterLoading] = React.useState(false);
   const [registerClosing, setRegisterClosing] = React.useState(false);
+  const [registerActualCash, setRegisterActualCash] = React.useState("");
+  const [registerDenominations, setRegisterDenominations] = React.useState<Record<string, number>>({});
+  const [registerVarianceReason, setRegisterVarianceReason] = React.useState("");
   const [historyList, setHistoryList] = React.useState<RegisterClosureRecord[]>([]);
   const [historyLoading, setHistoryLoading] = React.useState(false);
+  const [registerApprovalPromptOpen, setRegisterApprovalPromptOpen] = React.useState(false);
 
   const [now, setNow] = React.useState(() => new Date());
   React.useEffect(() => {
@@ -167,53 +228,137 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
     return map;
   }, [stockLevels]);
 
-  // Products scoped to the selected branch: a product that has NEVER been
-  // assigned to any specific location (no rows at all in product_stock_levels)
-  // is shown everywhere using its org-wide total. A product that IS tracked
-  // per-location only shows — with that branch's real quantity — at
-  // branches it's actually stocked at.
+  // Keep the branch-visible catalog searchable, but use only this location's
+  // quantity. Zero-stock items remain visible and are rendered unavailable.
   const locationProducts = React.useMemo(() => {
-    if (!locationId) return products;
-    return products
-      .map((p) => {
-        const rows = stockByProduct.get(p.id);
-        if (!rows) return p;
-        return { ...p, stockQuantity: rows.get(locationId) ?? 0 };
-      })
-      .filter((p) => {
-        const rows = stockByProduct.get(p.id);
-        return Boolean(rows && (rows.get(locationId) ?? 0) > 0);
-      });
+    if (!locationId) return [];
+    return products.flatMap((p) => {
+      const locationStock = stockByProduct.get(p.id);
+      if (p.locationId !== locationId && !locationStock?.has(locationId)) return [];
+      return [{ ...p, stockQuantity: locationStock?.get(locationId) ?? 0 }];
+    });
   }, [products, stockByProduct, locationId]);
+  const categories = React.useMemo(
+    () => Array.from(new Set(locationProducts.map((product) => product.category).filter((category): category is string => Boolean(category)))),
+    [locationProducts]
+  );
+  const brands = React.useMemo(
+    () => Array.from(new Set(locationProducts.map((product) => product.brand).filter((brand): brand is string => Boolean(brand)))),
+    [locationProducts]
+  );
 
   const filteredProducts = React.useMemo(() => {
     const q = query.trim().toLowerCase();
     return locationProducts.filter((p) => {
+      if (stockFilter === "available" && p.stockQuantity <= 0) return false;
       if (activeCategory !== "all" && p.category !== activeCategory) return false;
       if (activeBrand !== "all" && p.brand !== activeBrand) return false;
       if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q) && !(p.barcode ?? "").toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [locationProducts, query, activeCategory, activeBrand]);
+  }, [locationProducts, query, activeCategory, activeBrand, stockFilter]);
+
+  function showOutOfStock(product: OutOfStockItem, message?: string) {
+    setError(null);
+    const availableMatch = message?.match(/only\s+(\d+)\s+unit/i);
+    const availableStock = availableMatch
+      ? Number(availableMatch[1])
+      : message && /out of stock|insufficient[_ ]stock/i.test(message)
+        ? 0
+        : product.stockQuantity;
+    setOutOfStockFeedback({
+      item: {
+        ...product,
+        availableStock,
+      },
+      message: message ?? "Sorry! This item is currently out of stock. Please check back later or explore similar products.",
+    });
+  }
+
+  function browseSimilarProduct(product: OutOfStockItem) {
+    setQuery("");
+    if (product.brand) {
+      setBrowseTab("brands");
+      setActiveBrand(product.brand);
+    } else if (product.category) {
+      setBrowseTab("category");
+      setActiveCategory(product.category);
+    } else {
+      setBrowseTab("category");
+      setActiveCategory("all");
+      setActiveBrand("all");
+    }
+    setSearchDropdownOpen(false);
+    setOutOfStockFeedback(null);
+  }
 
   // Adding a product opens the price/description popup on that line — a
   // new line at qty 1, or the existing line with its quantity bumped.
   function addToCart(product: PosProduct) {
     if (product.stockQuantity <= 0) {
-      setError(`${product.name} is out of stock.`);
+      showOutOfStock(product);
       return;
     }
     const existing = cart.find((l) => l.productId === product.id);
     if (existing && existing.quantity >= product.stockQuantity) {
-      setError(`Only ${product.stockQuantity} unit(s) of ${product.name} available.`);
+      showOutOfStock(product, `Only ${product.stockQuantity} unit(s) of ${product.name} are available at this location.`);
       return;
     }
     const line: CartLine = existing
-      ? { ...existing, quantity: existing.quantity + 1, maxStock: product.stockQuantity }
-      : { key: crypto.randomUUID(), productId: product.id, name: product.name, sku: product.sku, unitPrice: product.unitPrice, quantity: 1, discountPercent: 0, taxPercent: taxRatePercent, maxStock: product.stockQuantity, description: "" };
+      ? { ...existing, quantity: existing.quantity + 1, unitPrice: getTierPrice(product, priceTier), priceTier, maxStock: product.stockQuantity }
+      : { key: crypto.randomUUID(), productId: product.id, name: product.name, sku: product.sku, unitPrice: getTierPrice(product, priceTier), quantity: 1, discountPercent: 0, taxPercent: taxRatePercent, maxStock: product.stockQuantity, description: "", priceTier };
     setCart((prev) => (existing ? prev.map((l) => (l.productId === product.id ? line : l)) : [...prev, line]));
-    setPriceEditLine(line);
+    if (!useSystemPrices) setPriceEditLine(line);
     setCartAddSignal((n) => n + 1);
+  }
+
+  function handleMobileBarcode(barcode: string): string | null {
+    const value = barcode.trim().toLowerCase();
+    const product = locationProducts.find((candidate) =>
+      candidate.sku.trim().toLowerCase() === value || (candidate.barcode ?? "").trim().toLowerCase() === value,
+    );
+    if (!product) return `No product with barcode "${barcode}" is available at this branch.`;
+    const existing = cart.find((line) => line.productId === product.id);
+    if (product.stockQuantity <= 0 || (existing && existing.quantity >= product.stockQuantity)) {
+      return `Not enough stock for "${product.name}" at this branch.`;
+    }
+    addToCart(product);
+    return null;
+  }
+
+  function clearUniqueProductSearchTimer() {
+    if (uniqueProductSearchTimer.current) {
+      clearTimeout(uniqueProductSearchTimer.current);
+      uniqueProductSearchTimer.current = null;
+    }
+  }
+
+  function handleProductSearchChange(value: string) {
+    setQuery(value);
+    setSearchDropdownOpen(true);
+    clearUniqueProductSearchTimer();
+
+    const q = value.trim().toLowerCase();
+    if (q.length < 2) return;
+    const matches = locationProducts.filter((product) =>
+      (stockFilter !== "available" || product.stockQuantity > 0)
+      && (activeCategory === "all" || product.category === activeCategory)
+      && (activeBrand === "all" || product.brand === activeBrand)
+      && (
+        product.name.toLowerCase().includes(q)
+        || product.sku.toLowerCase().includes(q)
+        || (product.barcode ?? "").toLowerCase().includes(q)
+      )
+    );
+    if (matches.length !== 1 || matches[0].stockQuantity <= 0) return;
+
+    const product = matches[0];
+    uniqueProductSearchTimer.current = setTimeout(() => {
+      uniqueProductSearchTimer.current = null;
+      addToCart(product);
+      setQuery("");
+      setSearchDropdownOpen(false);
+    }, 500);
   }
 
   // Navigates to the real product-creation page. If there's anything in
@@ -237,6 +382,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
     const exact = locationProducts.find((p) => p.sku.toLowerCase() === q || (p.barcode ?? "").toLowerCase() === q);
     if (exact) {
       e.preventDefault();
+      clearUniqueProductSearchTimer();
       addToCart(exact);
       setQuery("");
     }
@@ -250,7 +396,23 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
     }));
   }
   function setQtyDirect(key: string, value: number) {
-    setCart((prev) => prev.map((l) => (l.key === key ? { ...l, quantity: Math.max(1, Math.min(l.maxStock, value || 1)) } : l)));
+    const line = cart.find((item) => item.key === key);
+    if (!line) return;
+    const quantity = Math.max(1, value || 1);
+    if (quantity > line.maxStock) {
+      if (!overStockLines.current.has(key)) playStockWarningSound();
+      overStockLines.current.add(key);
+      setStockLimitFeedback({
+        lineKey: key,
+        name: line.name,
+        quantity,
+        availableStock: line.maxStock,
+      });
+    } else {
+      overStockLines.current.delete(key);
+      setStockLimitFeedback((current) => current?.lineKey === key ? null : current);
+    }
+    setCart((prev) => prev.map((item) => (item.key === key ? { ...item, quantity } : item)));
   }
   function updateLinePrice(key: string, unitPrice: number) {
     setCart((prev) => prev.map((l) => (l.key === key ? { ...l, unitPrice } : l)));
@@ -260,15 +422,27 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
     setCart((prev) => prev.map((l) => (l.key === key ? { ...l, description } : l)));
     setPriceEditLine((prev) => (prev && prev.key === key ? { ...prev, description } : prev));
   }
+  function changePriceTier(tier: "retail" | "wholesale" | "vip" | "special") {
+    setPriceTier(tier);
+    setCart((current) => current.map((line) => {
+      const product = products.find((item) => item.id === line.productId);
+      return product ? { ...line, unitPrice: getTierPrice(product, tier), priceTier: tier } : line;
+    }));
+  }
   function removeLine(key: string) {
     setCart((prev) => prev.filter((l) => l.key !== key));
+    overStockLines.current.delete(key);
+    setStockLimitFeedback((current) => current?.lineKey === key ? null : current);
   }
   function clearCart() {
     setCart([]);
+    overStockLines.current.clear();
+    setStockLimitFeedback(null);
     setCustomer(null);
     setDiscountAmount(0);
     setShippingAmount(0);
     setSaleDate(isoToLocalDate(new Date().toISOString()));
+    setDueDate(isoToLocalDate(new Date().toISOString()));
     setEditingSaleId(null);
   }
   function handleVoid() {
@@ -293,15 +467,45 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
   }, 0);
   const total = Math.max(0, subtotal - itemsDiscount - discountAmount + taxTotal + shippingAmount);
   const itemCount = cart.reduce((sum, l) => sum + l.quantity, 0);
+  const hasCostWarning = cart.some((line) => {
+    const product = products.find((item) => item.id === line.productId);
+    return product && [product.unitPrice, product.wholesalePrice, product.vipPrice, product.specialPrice].some((price) => price != null && price <= product.costPrice);
+  });
 
   React.useEffect(() => {
     if (!customerOpen) return;
-    const t = setTimeout(() => { searchCustomers(customerQuery).then(setCustomerResults); }, 200);
-    return () => clearTimeout(t);
+    let active = true;
+    const t = setTimeout(() => {
+      searchCustomers(customerQuery)
+        .then((results) => {
+          if (!active) return;
+          setCustomerResults(results);
+          const normalizedQuery = customerQuery.trim().toLocaleLowerCase();
+          const exactMatch = normalizedQuery
+            ? results.find((result) => result.name.trim().toLocaleLowerCase() === normalizedQuery)
+            : undefined;
+          setCustomerBalanceNotice(exactMatch && (exactMatch.outstanding ?? 0) > 0
+            ? { name: exactMatch.name, balance: exactMatch.outstanding ?? 0 }
+            : null);
+        })
+        .catch((searchError: unknown) => {
+          if (active) setError(searchError instanceof Error ? searchError.message : "Could not load customer information.");
+        });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [customerQuery, customerOpen]);
 
+  const dismissCustomerBalanceNotice = React.useCallback(() => setCustomerBalanceNotice(null), []);
+
+  if (!registerSession) {
+    return <div role="alert" className="p-6 text-sm text-alert">No open register session is available for this branch. Reopen the register before continuing.</div>;
+  }
+
   function buildCartInput(): CartItemInput[] {
-   return cart.map((l) => ({ productId: l.productId, name: l.name, sku: l.sku, unitPrice: l.unitPrice, quantity: l.quantity, discountPercent: l.discountPercent, taxPercent: l.taxPercent, description: l.description }));  }
+   return cart.map((l) => ({ productId: l.productId, name: l.name, sku: l.sku, unitPrice: l.unitPrice, quantity: l.quantity, discountPercent: l.discountPercent, taxPercent: l.taxPercent, description: l.description, priceTier }));  }
 
   // Accepts an explicit method so quick-pay buttons (Cash/Card/MOMO/Credit)
   // don't race React's async state batching — setPaymentMethod(x) followed
@@ -312,7 +516,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       setError("Couldn't load the invoice for that sale.");
       return;
     }
-    const html = buildBrandedInvoiceHtml(data);
+    const html = buildBrandedInvoiceHtml({ ...data, invoiceTemplate: activeInvoiceTemplate, printFormat: invoiceFormat });
     const win = window.open("", "_blank", "width=850,height=950");
     if (!win) {
       setError("Your browser blocked the receipt window — allow pop-ups for this site to print receipts.");
@@ -320,30 +524,94 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
     }
     win.document.write(html);
     win.document.close();
+    await waitForInvoiceImages(win);
     win.focus();
     win.print();
   }
 
-  function handleCompleteSale(methodOverride?: string) {
+  function handleCompleteSale(methodOverride?: string, paymentAllocations?: Array<{ paymentMethod: string; accountId?: string | null; amount: number }>) {
     setError(null);
     if (cart.length === 0) return setError("Cart is empty.");
+    const overstockLine = cart.find((line) => line.quantity > line.maxStock);
+    if (overstockLine) {
+      return setError(`Reduce ${overstockLine.name} to ${overstockLine.maxStock} unit(s) or less before completing this sale.`);
+    }
     if (!locationId) return setError("Select a branch/location.");
+    if (!registerSession) return setError("Open a register for the selected branch before processing a sale.");
     const method = methodOverride ?? paymentMethod;
     setPaymentMethod(method);
-    startTransition(async () => {
-      const result = await completeSale({
-        locationId, customerId: customer?.id ?? null, customerName: customer?.name ?? null,
-        orderNote: null, items: buildCartInput(), discountAmount, shippingAmount, paymentMethod: method,
-        saleDate,
-      });
-      if (!result.ok) {
-        setError(result.error ?? "Something went wrong.");
+
+    if (!navigator.onLine) {
+      if (!isOfflineTransactionsEnabled()) {
+        setError("Offline transactions are disabled in General Settings. Reconnect before completing this sale.");
         return;
       }
-      showNotice(`Sale completed — ${method}`);
-      if (result.saleId) printInvoice(result.saleId);
+      const cartItems = buildCartInput();
+      const offlinePayload = {
+        orgId,
+        posRegisterSessionId: registerSession.id,
+        locationId,
+        customerId: customer?.id ?? null,
+        customerName: customer?.name ?? null,
+        customerPhone: customer?.phone ?? null,
+        orderNote: null,
+        items: cartItems,
+        subtotal,
+        discountAmount: itemsDiscount + discountAmount,
+        taxAmount: taxTotal,
+        shippingAmount,
+        paymentMethod: method,
+        paymentAllocations,
+        amountPaid: paymentAllocations?.length
+          ? paymentAllocations.reduce((sum, allocation) => sum + Math.max(0, allocation.amount), 0)
+          : /^credit$/i.test(method.trim()) ? 0 : total,
+        saleDate,
+        dueDate,
+        priceTier,
+        total,
+      };
+      try {
+        enqueueOfflineOperation("sale", offlinePayload);
+      } catch (error) {
+        setError(error instanceof Error ? `Could not save this sale offline: ${error.message}` : "Could not save this sale offline.");
+        return;
+      }
+      showNotice("Offline sale queued — it will sync automatically when you reconnect.");
       clearCart();
       router.refresh();
+      return;
+    }
+
+    startTransition(async () => {
+      const result = await completeSale({
+        registerSessionId: registerSession.id,
+        locationId, customerId: customer?.id ?? null, customerName: customer?.name ?? null,
+        orderNote: null, items: buildCartInput(), discountAmount, shippingAmount, paymentMethod: method, priceTier, paymentAllocations,
+        saleDate,
+        dueDate,
+      });
+      if (!result.ok) {
+        const message = result.error ?? "Something went wrong. Review the transaction and try again.";
+        if (/out of stock|only \d+ unit|insufficient[_ ]stock/i.test(message)) {
+          const affectedLine = cart.find((line) => message.toLowerCase().includes(line.name.toLowerCase()));
+          const affectedProduct = affectedLine ? products.find((product) => product.id === affectedLine.productId) : undefined;
+          showOutOfStock(affectedProduct ?? { name: affectedLine?.name ?? "Selected product", category: null, brand: null }, message);
+          setTransactionFeedback(null);
+        } else {
+          setTransactionFeedback({ kind: "error", message });
+          setError(message);
+          if (/register session|register still appears open|register before retrying/i.test(message)) {
+            router.refresh();
+          }
+        }
+        return;
+      }
+      setTransactionFeedback({
+        kind: "success",
+        message: result.warning ?? `Sale completed successfully using ${method}.`,
+      });
+      if (result.saleId) printInvoice(result.saleId);
+      clearCart();
     });
   }
 
@@ -356,16 +624,24 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       const result = await updateSale(editingSaleId, {
         locationId, customerId: customer?.id ?? null, customerName: customer?.name ?? null,
         orderNote: null, items: buildCartInput(), discountAmount, shippingAmount, paymentMethod,
-        saleDate,
+        saleDate, dueDate,
       });
       if (!result.ok) {
-        setError(result.error ?? "Something went wrong.");
+        const message = result.error ?? "Something went wrong. Review the transaction and try again.";
+        if (/out of stock|only \d+ unit|insufficient[_ ]stock/i.test(message)) {
+          const affectedLine = cart.find((line) => message.toLowerCase().includes(line.name.toLowerCase()));
+          const affectedProduct = affectedLine ? products.find((product) => product.id === affectedLine.productId) : undefined;
+          showOutOfStock(affectedProduct ?? { name: affectedLine?.name ?? "Selected product", category: null, brand: null }, message);
+          setTransactionFeedback(null);
+        } else {
+          setTransactionFeedback({ kind: "error", message });
+          setError(message);
+        }
         return;
       }
-      showNotice("Sale updated");
       clearCart();
       setRecentOpen(false);
-      router.refresh();
+      setTransactionFeedback({ kind: "success", message: "Sale updated successfully." });
     });
   }
 
@@ -396,6 +672,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       setDiscountAmount(sale.discountAmount);
       setShippingAmount(sale.shippingAmount);
       setSaleDate(sale.saleDate);
+      setDueDate(sale.dueDate ?? sale.saleDate);
       setEditingSaleId(id);
       setRecentOpen(false);
       showNotice("Editing sale — update the cart, then press Update Sale.");
@@ -471,61 +748,101 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
   function openRegisterDialog() {
     setRegisterOpen(true);
     setRegisterTab("close");
-    setRegisterScope("all");
-    setRegisterCashierId(null);
     setRegisterSummary(null);
-    reloadRegisterSummary("all", null);
-    getCashiersToday(locationId).then(setCashiersToday);
+    setRegisterActualCash("");
+    setRegisterDenominations({});
+    setRegisterVarianceReason("");
+    reloadRegisterSummary();
   }
 
-  function reloadRegisterSummary(scope: "all" | "individual", cashierId: string | null) {
-    setRegisterLoading(true);
-    getRegisterSummary(locationId, scope === "individual" ? cashierId : null).then((s) => {
-      setRegisterSummary(s);
-      setRegisterLoading(false);
-    });
+  function openRegisterDetails() {
+    setRegisterOpen(true);
+    setRegisterTab("history");
+    if (historyList.length === 0) loadRegisterHistory();
   }
 
-  function handleRegisterScopeChange(scope: "all" | "individual") {
-    setRegisterScope(scope);
-    if (scope === "all") {
-      setRegisterCashierId(null);
-      reloadRegisterSummary("all", null);
-    } else if (registerCashierId) {
-      reloadRegisterSummary("individual", registerCashierId);
-    } else {
-      setRegisterSummary(null);
+  async function toggleFullScreen() {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not change full-screen mode.");
     }
+    setPosActionMenuOpen(false);
   }
 
-  function handleRegisterCashierChange(cashierId: string) {
-    setRegisterCashierId(cashierId);
-    reloadRegisterSummary("individual", cashierId);
+  function reloadRegisterSummary() {
+    if (!registerSession) {
+      setError("No open register session is available for the selected branch.");
+      return;
+    }
+    setRegisterLoading(true);
+    getRegisterSummary(locationId, registerSession.cashierId, true)
+      .then(setRegisterSummary)
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "Could not load the register summary.");
+      })
+      .finally(() => setRegisterLoading(false));
   }
 
   function handleCloseRegister() {
-    if (registerScope === "individual" && !registerCashierId) {
-      setError("Select which cashier to close.");
+    if (registerActualCash.trim() === "") {
+      setError("Enter the physical cash counted before closing the register.");
       return;
     }
     setRegisterClosing(true);
-    const cashierName = cashiersToday.find((c) => c.id === registerCashierId)?.name ?? null;
     startTransition(async () => {
-      const result = await closeRegister({ locationId, scope: registerScope, cashierId: registerCashierId, cashierName });
+      const denominationLines = Object.entries(registerDenominations)
+        .map(([denomination, quantity]) => ({ denomination: Number(denomination), quantity: Math.max(0, Math.floor(quantity)) }))
+        .filter((line) => line.denomination > 0 && line.quantity > 0);
+      const result = await closeRegister({
+        locationId,
+        actualCash: Number(registerActualCash) || 0,
+        varianceReason: registerVarianceReason.trim() || null,
+        denominations: denominationLines,
+      });
       setRegisterClosing(false);
       if (!result.ok) {
         setError(result.error ?? "Couldn't close the register.");
         return;
       }
-      showNotice("Register closed — recorded in history.");
-      loadRegisterHistory();
-      setRegisterTab("history");
+      router.replace(result.error ? "/pos/open-register?closed=1&auditWarning=1" : "/pos/open-register?closed=1");
+      router.refresh();
     });
   }
 
   function loadRegisterHistory() {
     setHistoryLoading(true);
-    listRegisterClosures(locationId).then((list) => { setHistoryList(list); setHistoryLoading(false); });
+    listRegisterClosures(locationId)
+      .then((list) => { setHistoryList(list); setHistoryLoading(false); })
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "Could not load register history.");
+        setHistoryLoading(false);
+      });
+  }
+
+  function handleRegisterApproval(id: string, status: "approved" | "rejected" | "reopened") {
+    startTransition(async () => {
+      const result = await approveRegisterClosure(id, status);
+      if (!result.ok) {
+        setError(result.error ?? "Could not update register closure.");
+        return;
+      }
+      if (status === "approved") {
+        setRegisterOpen(false);
+        if (canAccessEndOfDay) {
+          setRegisterApprovalPromptOpen(true);
+        } else {
+          router.replace("/pos/open-register?closed=1");
+        }
+        return;
+      }
+      showNotice(status === "reopened" ? "Register reopened." : "Register closure rejected.");
+      loadRegisterHistory();
+    });
   }
 
   function switchRegisterTab(tab: "close" | "history") {
@@ -543,7 +860,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       ["Sales total", s.salesTotal.toFixed(2)],
       ["Cash", s.cashTotal.toFixed(2)],
       ["Card", s.cardTotal.toFixed(2)],
-      ["Mobile Money", s.momoTotal.toFixed(2)],
+      ["MoMo", s.momoTotal.toFixed(2)],
       ["Other (credit/split)", s.otherTotal.toFixed(2)],
       ["Expenses", s.expensesTotal.toFixed(2)],
       ["Net", s.netTotal.toFixed(2)],
@@ -580,7 +897,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       ${rowHtml("Sales total", formatCurrency(s.salesTotal, currency))}
       ${rowHtml("Cash", formatCurrency(s.cashTotal, currency))}
       ${rowHtml("Card", formatCurrency(s.cardTotal, currency))}
-      ${rowHtml("Mobile Money", formatCurrency(s.momoTotal, currency))}
+      ${rowHtml("MoMo", formatCurrency(s.momoTotal, currency))}
       ${rowHtml("Other (credit/split)", formatCurrency(s.otherTotal, currency))}
       ${rowHtml("Expenses", formatCurrency(s.expensesTotal, currency))}
       ${rowHtml("Net", formatCurrency(s.netTotal, currency), true)}
@@ -591,34 +908,203 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
   }
 
   const multiPayTotal = multiPay.cash + multiPay.card + multiPay.momo;
+  const multiPayAmountsValid = [multiPay.cash, multiPay.card, multiPay.momo]
+    .every((amount) => Number.isFinite(amount) && amount >= 0);
+  const multiPayIsExact = Math.abs(multiPayTotal - total) < 0.01;
+  const multiPayHasCreditBalance = multiPayTotal < total - 0.01;
+  const partialPayNeedsDueDate = multiPayMode === "partial"
+    && multiPayHasCreditBalance
+    && Boolean(saleDate)
+    && (!dueDate || dueDate <= saleDate);
+  const multiPayConfirmDisabled = isPending
+    || !multiPayAmountsValid
+    || multiPayTotal <= 0
+    || multiPayTotal > total + 0.01
+    || (multiPayMode === "full" && !multiPayIsExact)
+    || (multiPayMode === "partial" && multiPayHasCreditBalance && !customer?.id)
+    || partialPayNeedsDueDate
+    || (multiPay.card > 0 && !cardAccountId)
+    || (multiPay.momo > 0 && !momoAccountId);
   function handleMultiPayConfirm() {
+    if (![multiPay.cash, multiPay.card, multiPay.momo].every((amount) => Number.isFinite(amount) && amount >= 0)) {
+      setError("Enter valid non-negative payment amounts.");
+      return;
+    }
+    if (multiPayTotal <= 0) {
+      setError("Enter an amount received. Use Credit Sale if the customer is paying nothing now.");
+      return;
+    }
+    if (multiPayTotal > total + 0.01) {
+      setError("Payment amounts cannot exceed the sale total.");
+      return;
+    }
+    if (multiPayMode === "full" && !multiPayIsExact) {
+      setError("For Multiple Pay, payment amounts must equal the full sale total.");
+      return;
+    }
+    if (multiPayTotal < total - 0.01 && !customer?.id) {
+      setError("Select a customer before saving a partial payment with a credit balance.");
+      return;
+    }
+    if (multiPayMode === "partial" && multiPayTotal < total - 0.01 && (!dueDate || dueDate <= saleDate)) {
+      setError("Set a payment due date after the sale date before confirming this credit payment.");
+      return;
+    }
+    if (multiPay.momo > 0 && !momoAccountId) {
+      setError("Select the MoMo account for this split payment.");
+      return;
+    }
+    if (multiPay.card > 0 && !cardAccountId) {
+      setError("Select the bank account that receives the card settlement.");
+      return;
+    }
+    const creditBalance = Math.max(0, total - multiPayTotal);
     const parts: string[] = [];
-    if (multiPay.cash > 0) parts.push(`Cash ${formatCurrency(multiPay.cash, currency)}`);
-    if (multiPay.card > 0) parts.push(`Card ${formatCurrency(multiPay.card, currency)}`);
-    if (multiPay.momo > 0) parts.push(`Mobile Money ${formatCurrency(multiPay.momo, currency)}`);
+    if (multiPay.cash > 0) parts.push(`Cash ${multiPay.cash.toFixed(2)}`);
+    if (multiPay.card > 0) parts.push(`Card ${multiPay.card.toFixed(2)}`);
+    if (multiPay.momo > 0) parts.push(`MoMo ${multiPay.momo.toFixed(2)}`);
+    if (creditBalance > 0.01) parts.push(`Credit ${creditBalance.toFixed(2)}`);
     setMultiPayOpen(false);
-    handleCompleteSale(`Split (${parts.join(", ")})`);
+    handleCompleteSale(`Split (${parts.join(", ")})`, [
+      ...(multiPay.cash > 0 ? [{ paymentMethod: "Cash", amount: multiPay.cash }] : []),
+      ...(multiPay.card > 0 ? [{ paymentMethod: "Card", accountId: cardAccountId, amount: multiPay.card }] : []),
+      ...(multiPay.momo > 0 ? [{ paymentMethod: "MoMo", accountId: momoAccountId, amount: multiPay.momo }] : []),
+    ]);
     setMultiPay({ cash: 0, card: 0, momo: 0 });
   }
 
   const dateLabel = now.toLocaleDateString(undefined, { day: "2-digit", month: "2-digit", year: "numeric" }) + " " + now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 
   return (
-    <div className="flex h-full flex-col gap-3">
+    <div className="pos-page flex min-h-0 h-full flex-col gap-3 overflow-x-hidden pb-16 lg:pb-0">
+      {customerBalanceNotice && (
+        <CustomerBalancePop
+          customerName={customerBalanceNotice.name}
+          balance={customerBalanceNotice.balance}
+          currency={currency}
+          onClose={dismissCustomerBalanceNotice}
+        />
+      )}
       {notice && <div className="rounded-md border border-signal/30 bg-signal-soft px-3 py-2 text-sm text-ink-900 dark:bg-signal/10 dark:text-white">{notice}</div>}
       {error && <div className="rounded-md border border-alert/30 bg-alert-soft px-3 py-2 text-sm text-alert">{error}</div>}
+      {transactionFeedback && <TransactionFeedback {...transactionFeedback} onClose={() => { setTransactionFeedback(null); router.refresh(); }} />}
+      {outOfStockFeedback && (
+        <OutOfStockFeedback
+          {...outOfStockFeedback}
+          onCheckAgain={() => { setOutOfStockFeedback(null); router.refresh(); }}
+          onBrowseSimilar={() => browseSimilarProduct(outOfStockFeedback.item)}
+          onClose={() => setOutOfStockFeedback(null)}
+        />
+      )}
+      {stockLimitFeedback && (
+        <StockLimitFeedback
+          warning={stockLimitFeedback}
+          onClose={() => setStockLimitFeedback(null)}
+        />
+      )}
+      {hasCostWarning && <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">One or more selected prices are at or below cost. This transaction will be flagged for review.</div>}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+        <span className="font-semibold">{registerSession.registerName} · Register Open · {registerSession.cashierName ?? cashierName} · {locations.find((location) => location.id === registerSession.locationId)?.name ?? "Assigned branch"}</span>
+        <div className="ml-auto flex items-center gap-3">
+          <Link href={`/pos/cash-drawer?location=${encodeURIComponent(locationId)}`} className="font-semibold underline underline-offset-2">Cash Drawer</Link>
+          {canCheckCrossBranchStock && (
+            <CrossBranchStockButton query={query} enabled={Boolean(query.trim()) && filteredProducts.length === 0} />
+          )}
+        </div>
+      </div>
 
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-ledger-100 bg-white p-2.5 dark:border-ledger-700 dark:bg-ink-900">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-ledger-500">Location:</span>
-          <select key={selectResetKey} value={locationId} onChange={(e) => handleLocationChange(e.target.value)} className="h-10 rounded-md border border-ledger-200 bg-white px-2 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white">            {locations.length === 0 && <option value="">No branch</option>}
-            {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+      <div className="pos-toolbar flex flex-col items-stretch gap-3 rounded-xl border border-ledger-100 bg-white p-2.5 sm:flex-row sm:flex-wrap sm:items-center dark:border-ledger-700 dark:bg-ink-900">
+        <div className="flex items-center justify-between gap-2 xl:hidden">
+          <div className="flex rounded-lg border border-ledger-200 p-1 dark:border-ledger-700" role="group" aria-label="POS view">
+            <button
+              type="button"
+              aria-pressed={mobileRegisterView === "products"}
+              onClick={() => setMobileRegisterView("products")}
+              className={cn("rounded-md px-3 py-1.5 text-xs font-semibold", mobileRegisterView !== "products" && "text-ledger-500")}
+              style={mobileRegisterView === "products" ? { background: theme.colors.primary, color: "#fff" } : undefined}
+            >
+              Products
+            </button>
+            <button
+              type="button"
+              aria-pressed={mobileRegisterView === "cart"}
+              onClick={() => setMobileRegisterView("cart")}
+              className={cn("flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold", mobileRegisterView !== "cart" && "text-ledger-500")}
+              style={mobileRegisterView === "cart" ? { background: theme.colors.primary, color: "#fff" } : undefined}
+            >
+              <ShoppingCart className="h-3.5 w-3.5" /> Cart ({cart.length})
+            </button>
+          </div>
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="More POS actions"
+              aria-expanded={posActionMenuOpen}
+              onClick={() => setPosActionMenuOpen((open) => !open)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-ledger-200 text-ledger-600 dark:border-ledger-700 dark:text-ledger-200"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            {posActionMenuOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close POS actions"
+                  className="fixed inset-0 z-40 cursor-default"
+                  onClick={() => setPosActionMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-full z-50 mt-2 flex max-h-[min(72vh,640px)] w-[min(90vw,320px)] flex-col gap-1 overflow-y-auto rounded-xl border border-ledger-200 bg-white p-2 shadow-xl dark:border-ledger-700 dark:bg-ink-900">
+                  <button type="button" onClick={() => { router.back(); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><ArrowLeft className="h-5 w-5 shrink-0 text-sky-500" /> Go Back</button>
+                  <button type="button" onClick={() => { openRecentTransactions(); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><History className="h-5 w-5 shrink-0 text-indigo-500" /> Recent Transactions</button>
+                  <button type="button" onClick={() => { openRegisterDialog(); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Lock className="h-5 w-5 shrink-0 text-rose-500" /> Close Register</button>
+                  <button type="button" onClick={() => { openRegisterDetails(); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Briefcase className="h-5 w-5 shrink-0 text-emerald-600" /> Register Details</button>
+                  <button type="button" onClick={() => { setCalcOpen(true); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><CalculatorIcon className="h-5 w-5 shrink-0 text-emerald-600" /> Calculator</button>
+                  <Link href="/sales" onClick={() => setPosActionMenuOpen(false)} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Undo2 className="h-5 w-5 shrink-0 text-rose-500" /> Sell Return</Link>
+                  <button type="button" onClick={() => { router.refresh(); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><RotateCcw className="h-5 w-5 shrink-0 text-blue-500" /> Refresh Stock</button>
+                  <button type="button" onClick={() => { searchInputRef.current?.focus(); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Keyboard className="h-5 w-5 shrink-0 text-blue-500" /> Focus Search / Scan</button>
+                  <button type="button" onClick={() => { handleVoid(); setPosActionMenuOpen(false); }} disabled={cart.length === 0} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-alert shadow-sm hover:bg-alert-soft disabled:opacity-40 dark:border-ledger-700 dark:bg-ink-900"><XCircle className="h-5 w-5 shrink-0" /> Void Sale</button>
+                  <button type="button" onClick={() => { openHeldList("hold"); setPosActionMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Pause className="h-5 w-5 shrink-0 text-slate-400" /> View Suspended Sales</button>
+                  <button type="button" onClick={() => { void toggleFullScreen(); }} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Maximize className="h-5 w-5 shrink-0 text-indigo-500" /> Full Screen</button>
+                  {registerSession && <Link href={`/pos/cash-drawer?location=${encodeURIComponent(locationId)}`} onClick={() => setPosActionMenuOpen(false)} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Package className="h-5 w-5 shrink-0 text-slate-500" /> Cash Drawer</Link>}
+                  <Link href="/accounting/expenses/new" onClick={() => setPosActionMenuOpen(false)} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><PlusCircle className="h-5 w-5 shrink-0 text-slate-900 dark:text-white" /> Add Expense</Link>
+                  <Link href="/sales" onClick={() => setPosActionMenuOpen(false)} className="flex w-full items-center gap-3 rounded-lg border border-ledger-200 bg-white px-3 py-2.5 text-sm font-semibold text-ledger-700 shadow-sm hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-200 dark:hover:bg-white/[0.06]"><Briefcase className="h-5 w-5 shrink-0 text-emerald-600" /> Register / All Sales</Link>
+                  {canCheckCrossBranchStock && (
+                    <div className="col-span-2 px-2 py-1">
+                      <CrossBranchStockButton query={query} enabled={Boolean(query.trim()) && filteredProducts.length === 0} />
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 rounded-lg p-1.5">
+          <span className="text-xs font-bold text-ink-900 dark:text-white">Location:</span>
+          <select key={selectResetKey} value={locationId} onChange={(e) => handleLocationChange(e.target.value)} className="h-10 min-w-0 flex-1 rounded-md border-0 bg-white px-2 text-sm font-bold text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:bg-slate-800 dark:text-white">            {locations.length === 0 && <option value="" className="dark:bg-slate-800 dark:text-white">No branch</option>}
+            {locations.map((l) => <option key={l.id} value={l.id} className="dark:bg-slate-800 dark:text-white">{l.name}</option>)}
           </select>
         </div>
-        <span className="flex h-10 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-white" style={{ background: theme.colors.primary }}>{dateLabel}</span>
+        <div className="flex h-10 items-center gap-1 rounded-md border border-ledger-200 p-1 dark:border-ledger-700" role="group" aria-label="Filter products by stock">
+          {(["all", "available"] as const).map((filter) => (
+            <button
+              key={filter}
+              type="button"
+              aria-pressed={stockFilter === filter}
+              onClick={() => setStockFilter(filter)}
+              className={cn("h-full rounded px-2.5 text-xs font-semibold transition-colors", stockFilter !== filter && "text-ledger-500 hover:bg-ledger-50 dark:hover:bg-white/[0.06]")}
+              style={stockFilter === filter ? { background: theme.colors.primary, color: "#fff" } : undefined}
+            >
+              {filter === "all" ? "Show All" : "Show Available"}
+            </button>
+          ))}
+        </div>
+        <span className="flex h-10 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold text-white sm:w-auto" style={{ background: theme.colors.primary }}>{dateLabel}</span>
+        <div className="flex items-center gap-1 rounded-md border border-ledger-200 p-1 dark:border-ledger-700">
+          {(["retail", "wholesale", "vip", "special"] as const).filter((tier) => allowedPriceGroups.includes(tier)).map((tier) => <button key={tier} type="button" disabled={!canChoosePriceTier} onClick={() => changePriceTier(tier)} className={cn("rounded px-2.5 py-1.5 text-xs font-semibold capitalize", priceTier !== tier && "text-ledger-500")} style={priceTier === tier ? { background: theme.colors.primary, color: "#fff" } : undefined}>{tier === "special" ? "S.P" : tier}</button>)}
+        </div>
 
-        <div className="ml-auto flex min-w-0 flex-1 items-center justify-around gap-4 px-3">
+        <div className="hidden min-w-0 items-center justify-around gap-4 px-3 xl:ml-auto xl:flex xl:flex-1">
           <button title="Back" onClick={() => router.back()} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-ledger-200 text-ledger-500 hover:bg-ledger-50 dark:border-ledger-700"><ChevronsLeft className="h-4 w-4" /></button>
           <button title="Void sale" onClick={handleVoid} disabled={cart.length === 0} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-alert/30 text-alert hover:bg-alert-soft disabled:opacity-40"><XCircle className="h-4 w-4" /></button>
           <Link href="/sales" title="Register / all sales" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-signal/30 text-signal hover:bg-signal-soft"><Briefcase className="h-4 w-4" /></Link>
@@ -629,8 +1115,15 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
           <button title="Close Register" onClick={openRegisterDialog} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-amber/40 text-amber hover:bg-amber-soft"><Lock className="h-4 w-4" /></button>
         </div>
 
-        <div className="ml-2 flex items-center gap-2 border-l border-ledger-200 pl-4 dark:border-ledger-700">
-          <CrossBranchStockButton query={query} enabled={canCheckCrossBranchStock && Boolean(query.trim()) && filteredProducts.length === 0} />
+        <div className="flex items-center justify-end gap-2 border-t border-ledger-200 pt-2 sm:ml-auto sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0 dark:border-ledger-700">
+          <MobileScannerPairing
+            enabled={mobileScannerEnabled}
+            sourceModule="pos"
+            locationId={locationId}
+            locationName={locations.find((location) => location.id === locationId)?.name ?? "Selected branch"}
+            disabled={!registerSession}
+            onBarcode={handleMobileBarcode}
+          />
           <Link href="/accounting/expenses/new">
             <Button
               size="sm"
@@ -649,11 +1142,11 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
           is dynamic (toggled by the expand button on the cart panel) since
           Tailwind can't interpolate an arbitrary grid-template from state. */}
       <div
-        className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[var(--pos-left)_var(--pos-right)]"
+        className="grid min-h-0 flex-none grid-cols-1 gap-3 xl:flex-1 xl:grid-cols-[var(--pos-left)_var(--pos-right)]"
         style={{ "--pos-left": `${100 - cartWidthPercent}%`, "--pos-right": `${cartWidthPercent}%` } as React.CSSProperties}      >
         {/* LEFT: images/grid */}
-        <div className="flex min-h-0 flex-col gap-3">
-          <div className="flex gap-2">
+        <div className={cn("min-h-0 flex-col gap-3", mobileRegisterView === "products" ? "flex" : "hidden xl:flex")}>
+          <div className="pos-category-switch flex gap-2">
             <button
               onClick={() => setBrowseTab("category")}
               className={cn("flex flex-1 items-center justify-center gap-2 rounded-md py-3 text-sm font-semibold text-white", browseTab !== "category" && "bg-ledger-300 dark:bg-ledger-700")}
@@ -671,7 +1164,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
           </div>
 
           {browseTab === "category" && (
-            <div className="flex flex-wrap gap-2">
+            <div className="pos-category-filters flex flex-wrap gap-2">
               <button
                 onClick={() => setActiveCategory("all")}
                 className={cn("rounded-full px-3 py-1.5 text-xs font-medium", activeCategory !== "all" && "border border-ledger-200 text-ledger-600 dark:border-ledger-700")}
@@ -692,7 +1185,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
             </div>
           )}
           {browseTab === "brands" && (
-            <div className="flex flex-wrap gap-2">
+            <div className="pos-category-filters flex flex-wrap gap-2">
               <button
                 onClick={() => setActiveBrand("all")}
                 className={cn("rounded-full px-3 py-1.5 text-xs font-medium", activeBrand !== "all" && "border border-ledger-200 text-ledger-600 dark:border-ledger-700")}
@@ -714,26 +1207,38 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
             </div>
           )}
 
-          <div className="grid flex-1 grid-cols-2 gap-3 overflow-y-auto pb-2 sm:grid-cols-3 lg:grid-cols-4">
+          <div
+            className="pos-product-grid grid grid-cols-2 gap-3 overflow-y-auto rounded-xl p-2 pb-2 sm:grid-cols-3 lg:grid-cols-4 xl:flex-1"
+          >
             {filteredProducts.length === 0 && <p className="col-span-full py-10 text-center text-sm text-ledger-400">No products match your search.</p>}
             {filteredProducts.map((p) => (
               <button
                 key={p.id}
                 onClick={() => addToCart(p)}
-                disabled={p.stockQuantity <= 0}
-                className="flex flex-col items-center rounded-md border border-ledger-100 bg-white p-2.5 text-center transition-all hover:border-signal hover:shadow-card-hover disabled:opacity-40 dark:border-ledger-700 dark:bg-ink-900"
+                aria-disabled={p.stockQuantity <= 0}
+                className={cn(
+                  "group flex flex-col items-center rounded-md bg-gradient-to-br from-white via-white to-slate-50 p-2.5 text-center shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),inset_-1px_-1px_0_rgba(148,163,184,0.1),0_2px_4px_rgba(15,23,42,0.06),0_8px_18px_rgba(15,23,42,0.08)] transition-all duration-200 dark:bg-none dark:shadow-[inset_1px_1px_0_rgba(255,255,255,0.06),inset_-1px_-1px_0_rgba(0,0,0,0.24),0_2px_5px_rgba(0,0,0,0.25),0_8px_18px_rgba(0,0,0,0.28)]",
+                  p.stockQuantity <= 0
+                    ? "cursor-not-allowed bg-slate-50 opacity-60 grayscale dark:bg-ink-950"
+                    : "hover:-translate-y-0.5 hover:shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),0_4px_8px_rgba(15,23,42,0.08),0_14px_24px_rgba(15,23,42,0.14)] dark:hover:shadow-[inset_1px_1px_0_rgba(255,255,255,0.08),0_4px_8px_rgba(0,0,0,0.3),0_14px_24px_rgba(0,0,0,0.4)]"
+                )}
+                style={darkMode ? { backgroundColor: theme.colors.primaryLight } : undefined}
               >
-                <div className="relative mb-2 flex h-20 w-full items-center justify-center overflow-hidden rounded-md border border-ledger-100 bg-white p-1.5 dark:border-ledger-700 dark:bg-ink-900">
+                <div className="pos-product-image relative mb-2 flex h-28 w-full items-center justify-center overflow-hidden rounded-md bg-gradient-to-br from-white to-slate-100 p-1.5 shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),inset_-1px_-1px_2px_rgba(148,163,184,0.16),0_2px_6px_rgba(15,23,42,0.1)] dark:from-slate-800 dark:to-slate-950 dark:shadow-[inset_1px_1px_0_rgba(255,255,255,0.08),inset_-1px_-1px_2px_rgba(0,0,0,0.3),0_2px_6px_rgba(0,0,0,0.3)]">
                   {p.imageUrl ? (
-                    <Image src={p.imageUrl} alt={p.name} fill className="object-contain" unoptimized />
+                    <Image src={p.imageUrl} alt={p.name} fill className={cn("object-contain transition-transform duration-200 group-hover:scale-[1.025]", p.stockQuantity <= 0 && "grayscale")} unoptimized />
                   ) : (
-                    <Package className="h-6 w-6 text-ledger-400" />
+                    <Package className="h-6 w-6 text-ledger-400 dark:text-slate-200" />
                   )}
                 </div>
-                <p className="line-clamp-2 text-[11px] font-medium leading-tight text-ink-900 dark:text-white">{p.name}</p>
-                <div className="mt-1 flex w-full items-center justify-between gap-1">
-                  <span className="font-mono text-xs text-ink-900 dark:text-white">{formatCurrency(p.unitPrice, currency)}</span>
-                  <span className={cn("text-[10px] font-medium", p.stockQuantity > 0 ? "text-signal" : "text-alert")}>({p.stockQuantity})</span>
+                <div className="pos-product-info w-full rounded-md px-1.5 pb-1 pt-0.5">
+                  <p className={cn("line-clamp-2 text-[11px] font-semibold leading-tight", p.stockQuantity <= 0 ? "text-slate-500 dark:text-ledger-400" : "text-ink-900 dark:text-white")}>{p.name}</p>
+                  <div className="mt-1 flex w-full items-center justify-between gap-1">
+                    <span className={cn("font-mono text-sm font-semibold", p.stockQuantity <= 0 ? "text-slate-500" : "text-ink-900 dark:text-white")}>{formatCurrency(getTierPrice(p, priceTier), currency)}</span>
+                    {p.stockQuantity > 0
+                      ? <span className="text-xs font-semibold text-signal">({p.stockQuantity})</span>
+                      : <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[9px] font-bold uppercase text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">Out of stock</span>}
+                  </div>
                 </div>
               </button>
             ))}
@@ -741,12 +1246,12 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
         </div>
 
         {/* RIGHT: customer + search + cart table + totals */}
-        <Card accent="signal" className="relative flex min-h-0 flex-col" style={{ borderLeftColor: theme.colors.primary }}>
+        <Card accent="signal" className={cn("pos-cart-panel relative min-h-0 flex-col border-2 border-ledger-300 bg-gradient-to-br from-white via-white to-slate-50 shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),inset_-1px_-1px_0_rgba(148,163,184,0.1),0_3px_7px_rgba(15,23,42,0.07),0_12px_28px_rgba(15,23,42,0.1)] hover:shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),0_5px_10px_rgba(15,23,42,0.08),0_18px_34px_rgba(15,23,42,0.16)] dark:border-ledger-600 dark:from-slate-900 dark:via-ink-900 dark:to-slate-950 dark:shadow-[inset_1px_1px_0_rgba(255,255,255,0.06),inset_-1px_-1px_0_rgba(0,0,0,0.24),0_3px_7px_rgba(0,0,0,0.25),0_12px_28px_rgba(0,0,0,0.3)] dark:hover:shadow-[inset_1px_1px_0_rgba(255,255,255,0.08),0_5px_10px_rgba(0,0,0,0.3),0_18px_34px_rgba(0,0,0,0.42)]", mobileRegisterView === "cart" ? "flex" : "hidden xl:flex")} style={{ borderLeftColor: theme.colors.primary }}>
           <div className="absolute -left-3 top-1/2 z-20 -translate-y-1/2">
             <button
               title="Resize the cart panel"
               onClick={() => setExpandMenuOpen((v) => !v)}
-              className="flex h-8 w-6 items-center justify-center rounded-md border border-ledger-200 bg-white text-ledger-500 shadow-card hover:bg-ledger-50 dark:border-ledger-700 dark:bg-ink-900 dark:text-ledger-300"
+              className="flex h-8 w-6 items-center justify-center rounded-md border border-slate-200 bg-gradient-to-br from-white to-slate-100 text-ledger-500 shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),0_2px_5px_rgba(15,23,42,0.16)] transition-all hover:-translate-y-0.5 hover:shadow-[inset_1px_1px_0_rgba(255,255,255,0.95),0_4px_8px_rgba(15,23,42,0.2)] dark:border-slate-700 dark:from-slate-800 dark:to-slate-950 dark:text-ledger-300 dark:shadow-[inset_1px_1px_0_rgba(255,255,255,0.08),0_2px_5px_rgba(0,0,0,0.35)] dark:hover:shadow-[inset_1px_1px_0_rgba(255,255,255,0.1),0_4px_8px_rgba(0,0,0,0.45)]"
             >
               {cartWidthPercent >= 50 ? <ChevronsRight className="h-3.5 w-3.5" /> : <ChevronsLeft className="h-3.5 w-3.5" />}
             </button>
@@ -767,26 +1272,35 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
               </div>
             )}
           </div>
-          <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-5">
-            <div className="grid grid-cols-2 gap-2">
+          <CardContent className="flex min-h-0 flex-col gap-3 pt-5 xl:flex-1">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="relative">
                 {customer ? (
                   <div className="flex h-10 items-center justify-between rounded-md border border-ledger-200 bg-white px-3 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white">
                     <span className="truncate">{customer.name}</span>
-                    <button onClick={() => setCustomer(null)} className="flex h-6 w-6 items-center justify-center rounded-full text-alert hover:bg-alert-soft">
+                    <button onClick={() => { setCustomer(null); setDueDate(saleDate); }} className="flex h-6 w-6 items-center justify-center rounded-full text-alert hover:bg-alert-soft">
                       <X className="h-4 w-4" strokeWidth={3} />
                     </button>
                   </div>
                 ) : (
                   <div className="flex gap-1">
                     <Input value={customerQuery} onFocus={() => setCustomerOpen(true)} onChange={(e) => { setCustomerQuery(e.target.value); setCustomerOpen(true); }} placeholder="Walk-In Customer" className="h-10" />
-                    <Button variant="outline" size="md" onClick={() => setAddContactOpen(true)} title="Add a new contact"><UserPlus className="h-4 w-4" /></Button>
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={() => setAddContactOpen(true)}
+                      title="Add a new contact"
+                      className="border-0 text-white shadow-sm transition-transform hover:scale-105 active:scale-95"
+                      style={{ background: theme.colors.primary }}
+                    >
+                      <UserPlus className="h-4 w-4" />
+                    </Button>
                   </div>
                 )}
                 {customerOpen && !customer && customerResults.length > 0 && (
                   <div className="absolute left-0 right-0 top-11 z-30 max-h-40 overflow-y-auto rounded-md border border-ledger-100 bg-white py-1 shadow-card-hover dark:border-ledger-700 dark:bg-ink-900">
                     {customerResults.map((c) => (
-                      <button key={c.id} onClick={() => { setCustomer(c); setCustomerOpen(false); setCustomerQuery(""); }} className="block w-full truncate px-3 py-2 text-left text-sm hover:bg-ledger-50 dark:hover:bg-white/[0.06]">
+                      <button key={c.id} onClick={() => { setCustomer(c); setDueDate(addDaysToIsoDate(saleDate, c.paymentTermsDays ?? 0)); setCustomerOpen(false); setCustomerQuery(""); setCustomerBalanceNotice((c.outstanding ?? 0) > 0 ? { name: c.name, balance: c.outstanding ?? 0 } : null); }} className="block w-full truncate px-3 py-2 text-left text-sm hover:bg-ledger-50 dark:hover:bg-white/[0.06]">
                         {c.name}{c.phone ? ` · ${c.phone}` : ""}
                       </button>
                     ))}
@@ -800,28 +1314,52 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
                   <Input
                     ref={searchInputRef}
                     value={query}
-                    onChange={(e) => { setQuery(e.target.value); setSearchDropdownOpen(true); }}
-                    onFocus={() => setSearchDropdownOpen(true)}
-                    onBlur={() => setTimeout(() => setSearchDropdownOpen(false), 150)}
+                    onChange={(e) => handleProductSearchChange(e.target.value)}
+                    onFocus={() => {
+                      setSearchDropdownOpen(true);
+                      const bounds = searchInputRef.current?.getBoundingClientRect();
+                      if (bounds && (bounds.bottom > window.innerHeight - 220 || bounds.top < 16)) {
+                        searchInputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+                      }
+                    }}
+                    onBlur={() => {
+                      clearUniqueProductSearchTimer();
+                      setTimeout(() => setSearchDropdownOpen(false), 150);
+                    }}
                     onKeyDown={onBarcodeEnter}
                     placeholder="Product name / SKU / scan barcode"
                     className="h-10 pl-9"
                   />
-                  {searchDropdownOpen && query.trim() && filteredProducts.length > 0 && (
+                  {searchDropdownOpen && filteredProducts.length > 0 && (
                     <div className="absolute left-0 right-0 top-11 z-30 max-h-72 overflow-y-auto rounded-md border border-ledger-100 bg-white py-1 shadow-card-hover dark:border-ledger-700 dark:bg-ink-900">
                       {filteredProducts.slice(0, 10).map((p) => (
                         <button
                           key={p.id}
+                          type="button"
+                          aria-disabled={p.stockQuantity <= 0}
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => { addToCart(p); setQuery(""); setSearchDropdownOpen(false); }}
-                          onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = theme.colors.primary + "20"; }}
-                          onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}
-                          disabled={p.stockQuantity <= 0}
-                          className="block w-full px-3 py-2 text-left disabled:opacity-50"
+                          onClick={() => {
+                            clearUniqueProductSearchTimer();
+                            addToCart(p);
+                            if (p.stockQuantity > 0) {
+                              setQuery("");
+                              setSearchDropdownOpen(false);
+                            }
+                          }}
+                          onMouseEnter={(e) => {
+                            (e.currentTarget as HTMLElement).style.background = p.stockQuantity > 0 ? theme.colors.primary + "20" : "#f1f5f9";
+                          }}
+                          onMouseLeave={(e) => {
+                            (e.currentTarget as HTMLElement).style.background = p.stockQuantity > 0 ? "transparent" : "";
+                          }}
+                          className={cn(
+                            "block w-full px-3 py-2 text-left transition-colors",
+                            p.stockQuantity <= 0 && "cursor-not-allowed bg-slate-100 opacity-65 dark:bg-ink-950"
+                          )}
                         >
-                          <p className="truncate text-sm font-medium text-ink-900 dark:text-white">{p.name}</p>
-                          <p className="text-xs text-ledger-400">
-                            Price: {formatCurrency(p.unitPrice, currency)} · {p.stockQuantity > 0 ? `${p.stockQuantity}Pc(s)` : "Out of stock"}
+                          <p className={cn("truncate text-sm font-medium", p.stockQuantity > 0 ? "text-ink-900 dark:text-white" : "text-slate-500 dark:text-ledger-400")}>{p.name}</p>
+                          <p className={cn("text-xs", p.stockQuantity > 0 ? "text-ledger-400" : "text-slate-500 dark:text-ledger-400")}>
+                            Price: {formatCurrency(getTierPrice(p, priceTier), currency)} · {p.stockQuantity > 0 ? `${p.stockQuantity}Pc(s)` : <span className="font-semibold text-rose-700 dark:text-rose-300">Out of stock</span>}
                           </p>
                         </button>
                       ))}
@@ -838,24 +1376,35 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
                   <Plus className="h-5 w-5" />
                 </button>
               </div>
-              {/* Select date — under the Walk-In Customer field. sale_date is a
-                  DATE column (no time component), so this is date-only. */}
-              <div className="relative col-span-1">
-                <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ledger-400" />
+              <label className="block min-w-0 space-y-1 text-[11px] text-ledger-500 dark:text-ledger-400">
+                Sale date
                 <input
                   type="date"
                   value={saleDate}
-                  onChange={(e) => setSaleDate(e.target.value)}
-                  className="h-10 w-full rounded-md border border-ledger-200 bg-white pl-9 pr-2 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                  onChange={(e) => {
+                    setSaleDate(e.target.value);
+                    setDueDate(addDaysToIsoDate(e.target.value, customer?.paymentTermsDays ?? 0));
+                  }}
+                  className="h-9 w-full min-w-0 rounded-md border border-ledger-200 bg-white px-2 text-xs dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
                 />
-              </div>
+              </label>
+              <label className="block min-w-0 space-y-1 text-[11px] text-ledger-500 dark:text-ledger-400">
+                Payment due date {customer ? `(Net ${customer.paymentTermsDays ?? 0})` : "(due on receipt)"}
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="h-9 w-full min-w-0 rounded-md border border-ledger-200 bg-white px-2 text-xs text-ink-900 dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                />
+              </label>
             </div>
 
+           <SmartProductSummary products={locationProducts} rows={cart} onLocate={smartLocator.locate} className="mb-3" />
            <div ref={cartListRef} className="min-h-0 flex-1 overflow-y-auto rounded-md border border-ledger-100 dark:border-ledger-700">
-             <table className="w-full text-[15px]">                <thead className="sticky top-0 border-b border-ledger-100 bg-ledger-50 text-sm font-bold text-ink-900 dark:border-ledger-700 dark:bg-white/[0.04] dark:text-white">
+             <table className="pos-cart-grid w-full text-[15px]">                <thead className="sticky top-0 border-b border-ledger-100 bg-ledger-50 text-sm font-bold text-ink-900 dark:border-ledger-700 dark:bg-white/[0.04] dark:text-white">
                   <tr>
                     <th className="px-2 py-2 text-left font-bold">Product</th>
-                    <th className="px-2 py-2 text-center font-bold">Quantity</th>
+                    <th className="w-36 px-2 py-2 text-center font-bold">Quantity</th>
                     <th className="px-2 py-2 text-right font-bold">Subtotal</th>
                     <th className="w-7 px-2 py-2" />
                   </tr>
@@ -865,24 +1414,39 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
                     <tr><td colSpan={4} className="py-10 text-center text-sm text-ledger-400">Cart is empty — click a product to add it.</td></tr>
                   )}
                   {cart.map((l) => (
-                    <tr key={l.key} className="border-b border-ledger-50 last:border-0 dark:border-white/5">
+                    <tr key={l.key} ref={(element) => { smartLocator.rowRefs.current[l.key] = element; }} className={cn("pos-cart-item border-b border-ledger-50 last:border-0 dark:border-white/5", smartLocator.rowClassName(l.key))}>
                       <td className="px-2 py-2">
-                        <p className="truncate font-medium text-ink-900 dark:text-white">{l.name}</p>
-                        <p className="text-xs text-ledger-400">{formatCurrency(l.unitPrice, currency)}</p>
+                        <p className="pos-cart-product-name truncate text-[15px] font-semibold text-ink-900 dark:text-white">{l.name}</p>
+                        <p className="mt-0.5 text-[13px] text-ledger-500 dark:text-ledger-300">{formatCurrency(l.unitPrice, currency)} <span className="text-ledger-400">each</span></p>
                       </td>
                       <td className="px-2 py-2">
                         <div className="flex items-center justify-center gap-1">
-                         <button onClick={() => updateQty(l.key, -1)} className="rounded border border-alert/30 px-1.5 text-alert hover:bg-alert-soft">−</button>
+                         <button onClick={() => updateQty(l.key, -1)} aria-label={`Decrease ${l.name} quantity`} className="h-9 w-9 rounded-lg border border-alert/30 text-base font-semibold text-alert transition hover:bg-alert-soft">−</button>
                           <input
                             type="number"
+                            min={1}
+                            max={l.maxStock}
                             value={l.quantity}
                             onChange={(e) => setQtyDirect(l.key, Number(e.target.value))}
-                            className="h-7 w-12 rounded border border-ledger-200 bg-white text-center text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                            className={cn(
+                              "h-9 w-20 rounded-lg border bg-white text-center text-base font-semibold dark:bg-ink-900 dark:text-white",
+                              l.quantity > l.maxStock
+                                ? "border-alert text-alert focus-visible:ring-alert/40 dark:border-red-500"
+                                : "border-ledger-200 dark:border-ledger-700"
+                            )}
                           />
-                          <button onClick={() => updateQty(l.key, 1)} className="rounded border border-signal/30 px-1.5 text-signal hover:bg-signal-soft">+</button>
+                          <button onClick={() => updateQty(l.key, 1)} aria-label={`Increase ${l.name} quantity`} className="h-9 w-9 rounded-lg border border-signal/30 text-base font-semibold text-signal transition hover:bg-signal-soft">+</button>
                         </div>
+                        {l.quantity > l.maxStock && (
+                          <StockLimitNotice warning={{
+                            lineKey: l.key,
+                            name: l.name,
+                            quantity: l.quantity,
+                            availableStock: l.maxStock,
+                          }} />
+                        )}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono text-ink-900 dark:text-white">{formatCurrency(l.quantity * l.unitPrice, currency)}</td>
+                      <td className="px-2 py-2 text-right font-mono text-[15px] font-semibold text-ink-900 dark:text-white">{formatCurrency(l.quantity * l.unitPrice, currency)}</td>
                        <td className="px-2 py-2 text-center">
                         <button onClick={() => removeLine(l.key)} className="text-alert hover:text-alert/70">
                           <X className="h-5 w-5" strokeWidth={3} />
@@ -924,7 +1488,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       </div>
 
       {/* Bottom action bar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-ledger-100 bg-white p-2 dark:border-ledger-700 dark:bg-ink-900">
+      <div className="grid grid-cols-2 items-center gap-2 rounded-xl border border-ledger-100 bg-white p-2 pb-3 sm:flex sm:flex-wrap dark:border-ledger-700 dark:bg-ink-900">
         {editingSaleId ? (
           <>
             <div className="flex items-center gap-1.5 rounded-md bg-signal-soft px-2.5 py-1.5 text-xs font-semibold text-signal">
@@ -946,32 +1510,47 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
             <button onClick={() => handleCompleteSale("Credit")} disabled={isPending || cart.length === 0} className="flex flex-col items-center gap-0.5 px-2 py-1 text-xs font-medium text-ledger-500 hover:text-signal disabled:opacity-40">
               <FileText className="h-4 w-4" /> Credit Sale
             </button>
-            <button onClick={() => handleCompleteSale("Card")} disabled={isPending || cart.length === 0} className="flex flex-col items-center gap-0.5 px-2 py-1 text-xs font-medium text-ledger-500 hover:text-signal disabled:opacity-40">
+            <button onClick={() => { setMultiPayMode("full"); setMultiPay({ cash: 0, card: total, momo: 0 }); setMultiPayOpen(true); }} disabled={isPending || cart.length === 0} className="flex flex-col items-center gap-0.5 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-700 disabled:opacity-40 dark:text-blue-400 dark:hover:text-blue-300">
               <CreditCard className="h-4 w-4" /> Card
             </button>
 
-            <Button variant="primary" className="bg-ink-900 hover:bg-ink-900/90" onClick={() => setMultiPayOpen(true)} disabled={isPending || cart.length === 0}>
+            <Button variant="primary" className="w-full bg-ink-900 hover:bg-ink-900/90 sm:w-auto" onClick={() => { setMultiPayMode("full"); setMultiPayOpen(true); }} disabled={isPending || cart.length === 0}>
               {isPending && <Loader2 className="h-4 w-4 animate-spin" />} Multiple Pay
             </Button>
-            <Button variant="primary" className="bg-signal hover:bg-signal/90" onClick={() => handleCompleteSale("Cash")} disabled={isPending || cart.length === 0}>
+            <Button variant="primary" className="w-full bg-blue-600 hover:bg-blue-700 sm:w-auto" onClick={() => { setMultiPayMode("partial"); setMultiPay({ cash: 0, card: 0, momo: 0 }); setMultiPayOpen(true); }} disabled={isPending || cart.length === 0}>
+              <FileText className="h-4 w-4" /> Credit Sales - Partial Pay
+            </Button>
+            <Button variant="primary" className="w-full !bg-signal !text-white hover:!bg-signal/90 dark:!bg-signal dark:!text-white dark:hover:!bg-signal/90 sm:w-auto" onClick={() => handleCompleteSale("Cash")} disabled={isPending || cart.length === 0}>
               <Banknote className="h-4 w-4" /> Cash
             </Button>
-            <Button variant="primary" className="bg-amber hover:bg-amber/90" onClick={() => handleCompleteSale("Mobile Money")} disabled={isPending || cart.length === 0}>
+            <Button variant="primary" className="w-full !bg-amber !text-white hover:!bg-amber/90 dark:!bg-amber dark:!text-white dark:hover:!bg-amber/90 sm:w-auto" onClick={() => { setMomoPaymentOpen(true); }} disabled={isPending || cart.length === 0}>
               <Smartphone className="h-4 w-4" /> MOMO
             </Button>
-            <Button variant="primary" className="bg-alert hover:bg-alert/90" onClick={handleVoid} disabled={cart.length === 0}>
+            <Button variant="primary" className="w-full bg-alert hover:bg-alert/90 sm:w-auto" onClick={handleVoid} disabled={cart.length === 0}>
               <X className="h-4 w-4" /> Cancel
             </Button>
           </>
         )}
 
-        <div className="ml-2">
+        <div className="ml-0 min-w-[110px]">
           <p className="text-xs font-semibold text-ledger-500">Total Payable:</p>
           <p className="font-display text-xl font-bold" style={{ color: theme.colors.primary }}>{formatCurrency(total, currency)}</p>
         </div>
 
-        <div className="ml-auto">
-          <Button variant="outline" size="sm" onClick={openRecentTransactions}><History className="h-3.5 w-3.5" /> Recent Transactions</Button>
+        <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <InvoiceFormatSelect value={invoiceFormat} onChange={setInvoiceFormat} />
+          <InvoiceTemplateSelect value={activeInvoiceTemplate} onChange={setSavedInvoiceTemplate} />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={openRecentTransactions}
+            className="border-transparent !text-white transition-colors hover:!text-white"
+            style={{ background: theme.colors.primary }}
+            onMouseEnter={(event) => { event.currentTarget.style.background = theme.colors.primaryMid; }}
+            onMouseLeave={(event) => { event.currentTarget.style.background = theme.colors.primary; }}
+          >
+            <History className="h-3.5 w-3.5" /> Recent Transactions
+          </Button>
         </div>
       </div>
 
@@ -1061,7 +1640,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
               <div key={s.id} className="flex items-center justify-between gap-2 border-b border-ledger-50 py-2.5 text-sm dark:border-white/5">
                 <span className="w-6 shrink-0 text-ledger-400">{i + 1}.</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-ink-900 dark:text-white">{s.saleNumber} <span className="text-ledger-400">({s.customerName ?? "Walk-In Customer"})</span></p>
+                  <p className="truncate text-ink-900 dark:text-white">{formatPosReceiptNumber(s.saleNumber, s.createdAt)} <span className="text-ledger-400">({s.customerName ?? "Walk-In Customer"})</span></p>
                   <p className="truncate text-xs text-ledger-400">{s.itemsSummary}</p>
                 </div>
                 <span className="w-20 shrink-0 text-right font-mono text-ink-900 dark:text-white">{formatCurrency(s.total, currency)}</span>
@@ -1096,10 +1675,38 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
       </Dialog>
 
       {/* Multiple Pay */}
-      <Dialog open={multiPayOpen} onClose={() => setMultiPayOpen(false)} title="Split Payment">
+      <Dialog open={multiPayOpen} onClose={() => setMultiPayOpen(false)} title={multiPayMode === "partial" ? "Credit Sales - Partial Pay" : "Multiple Pay"}>
         <div className="space-y-3">
-          <p className="text-sm text-ledger-500">Total due: <span className="font-semibold text-ink-900 dark:text-white">{formatCurrency(total, currency)}</span></p>
-          {([["cash", "Cash", Banknote], ["card", "Card", CreditCard], ["momo", "Mobile Money", Smartphone]] as const).map(([key, label, Icon]) => (
+          <p className="text-sm text-ledger-500">Sale total: <span className="font-semibold text-ink-900 dark:text-white">{formatCurrency(total, currency)}</span></p>
+          <p className="text-xs text-ledger-500">
+            {multiPayMode === "partial"
+              ? "Enter the partial amount received now. The remaining balance will be recorded as credit for the selected customer."
+              : "Enter the amounts received through each payment method. They must add up to the full sale total."}
+          </p>
+          {partialPayNeedsDueDate && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-300 bg-gradient-to-br from-amber-50 via-white to-amber-100 p-4 text-amber-950 shadow-[0_16px_30px_-12px_rgba(120,53,15,0.35),inset_0_1px_0_rgba(255,255,255,0.95)] [perspective:900px] dark:border-amber-700 dark:from-amber-950/60 dark:via-ink-900 dark:to-amber-950/30 dark:text-amber-100"
+            >
+              <div className="[transform:rotateX(2deg)]">
+                <p className="text-sm font-bold">Set a payment due date</p>
+                <p className="mt-1 text-xs leading-relaxed">
+                  The due date currently matches the sale date. Choose a later date for the remaining credit balance.
+                </p>
+                <label className="mt-3 block text-xs font-semibold">
+                  Payment due date
+                  <input
+                    type="date"
+                    min={saleDate ? addDaysToIsoDate(saleDate, 1) : undefined}
+                    value={dueDate}
+                    onChange={(event) => setDueDate(event.target.value)}
+                    className="mt-1 h-9 w-full rounded-md border border-amber-300 bg-white px-2 text-sm text-ink-900 shadow-inner dark:border-amber-700 dark:bg-ink-950 dark:text-white"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+          {([["cash", "Cash", Banknote], ["card", "Card", CreditCard], ["momo", "MoMo", Smartphone]] as const).map(([key, label, Icon]) => (
             <div key={key} className="flex items-center gap-2">
               <Icon className="h-4 w-4 shrink-0 text-ledger-400" />
               <span className="w-28 shrink-0 text-sm text-ledger-600 dark:text-ledger-300">{label}</span>
@@ -1111,19 +1718,70 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
               />
             </div>
           ))}
+          {multiPay.momo > 0 && (
+            <select value={momoAccountId} onChange={(event) => setMomoAccountId(event.target.value)} className="h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white">
+              <option value="">Select MoMo account...</option>
+              {mobileMoneyAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+            </select>
+          )}
+          {multiPay.card > 0 && (
+            <select value={cardAccountId} onChange={(event) => setCardAccountId(event.target.value)} className="h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white">
+              <option value="">Select card settlement account...</option>
+              {cardAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.accountNumber ? ` · ${account.accountNumber}` : ""} · {formatCurrency(account.balance, currency)}</option>)}
+            </select>
+          )}
+          {multiPay.card > 0 && !cardAccounts.length && (
+            <p className="rounded-md bg-alert-soft p-3 text-xs text-alert">Create a Card settlement, Current, Savings, or Other account in Banking before recording card payments.</p>
+          )}
           <div className="flex items-center justify-between border-t border-ledger-100 pt-2 text-sm dark:border-ledger-700">
-            <span className="text-ledger-500">Remaining</span>
-            <span className={cn("font-semibold", Math.abs(multiPayTotal - total) < 0.01 ? "text-signal" : "text-alert")}>{formatCurrency(total - multiPayTotal, currency)}</span>
+            <span className="text-ledger-500">Credit balance</span>
+            <span className={cn("font-semibold", multiPayTotal <= total + 0.01 ? "text-signal" : "text-alert")}>{formatCurrency(Math.max(0, total - multiPayTotal), currency)}</span>
           </div>
-          <Button variant="primary" className="w-full" disabled={Math.abs(multiPayTotal - total) >= 0.01 || isPending} onClick={handleMultiPayConfirm}>
-            {isPending && <Loader2 className="h-4 w-4 animate-spin" />} Confirm Split Payment
+          <Button
+            variant="primary"
+            className={cn(
+              "w-full",
+              multiPayConfirmDisabled
+                ? "!bg-alert-soft !text-alert disabled:!opacity-100"
+                : multiPayIsExact
+                  ? "!bg-signal !text-white hover:!bg-signal/90"
+                  : "!bg-blue-600 !text-white hover:!bg-blue-700"
+            )}
+            disabled={multiPayConfirmDisabled}
+            onClick={handleMultiPayConfirm}
+          >
+            {isPending && <Loader2 className="h-4 w-4 animate-spin" />} {multiPayMode === "partial" ? "Confirm Partial Payment" : "Confirm Payment"}
           </Button>
         </div>
       </Dialog>
 
+      <Dialog open={momoPaymentOpen} onClose={() => setMomoPaymentOpen(false)} title="Select MoMo Account">
+        <div className="space-y-3">
+          <p className="text-sm text-ledger-500">Choose the mobile-money account that received this payment.</p>
+          <select value={momoAccountId} onChange={(event) => setMomoAccountId(event.target.value)} className="h-10 w-full rounded-md border border-ledger-200 bg-white px-3 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white">
+            <option value="">Select account...</option>
+            {mobileMoneyAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {formatCurrency(account.balance, currency)}</option>)}
+          </select>
+          {!mobileMoneyAccounts.length && <p className="rounded-md bg-alert-soft p-3 text-xs text-alert">Create a Mobile Money account in Banking before recording MoMo sales.</p>}
+          <Button variant="primary" className="w-full" disabled={!momoAccountId} onClick={() => { setMomoPaymentOpen(false); handleCompleteSale("MoMo", [{ paymentMethod: "MoMo", accountId: momoAccountId, amount: total }]); }}>Confirm MoMo Payment</Button>
+        </div>
+      </Dialog>
+
       {/* Close Register — Close tab + History tab (the persistent register-details button) */}
-      <Dialog open={registerOpen} onClose={() => setRegisterOpen(false)} title="Register" className="max-w-lg">
-        <div className="space-y-4">
+      {registerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-ledger-200 bg-white text-ink-900 shadow-2xl dark:border-ledger-700 dark:bg-slate-900 dark:text-white">
+            <div className="flex items-center justify-between border-b border-ledger-100 bg-slate-50/75 px-6 py-4 dark:border-ledger-800 dark:bg-slate-800/50">
+              <div>
+                <h2 className="text-base font-semibold text-ink-900 dark:text-white">Register</h2>
+                <p className="text-xs text-ledger-500 dark:text-ledger-400">Close and review register activity</p>
+              </div>
+              <button type="button" onClick={() => setRegisterOpen(false)} className="rounded-lg p-1.5 text-ledger-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close register dialog">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-white p-6 dark:bg-slate-900">
+              <div className="space-y-4">
           <div className="flex gap-4 border-b border-ledger-100 dark:border-ledger-700">
             <button
               onClick={() => switchRegisterTab("close")}
@@ -1141,58 +1799,52 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
 
           {registerTab === "close" && (
             <div className="space-y-3">
-              <div className="flex gap-2">
-                <button
-                  onClick={() => handleRegisterScopeChange("all")}
-                  className={cn("flex flex-1 items-center justify-center gap-1.5 rounded-md py-2 text-sm font-semibold", registerScope === "all" ? "bg-ink-900 text-white dark:bg-white dark:text-ink-900" : "border border-ledger-200 text-ledger-600 dark:border-ledger-700")}
-                >
-                  <Users className="h-3.5 w-3.5" /> All cashiers
-                </button>
-                <button
-                  onClick={() => handleRegisterScopeChange("individual")}
-                  className={cn("flex flex-1 items-center justify-center gap-1.5 rounded-md py-2 text-sm font-semibold", registerScope === "individual" ? "bg-ink-900 text-white dark:bg-white dark:text-ink-900" : "border border-ledger-200 text-ledger-600 dark:border-ledger-700")}
-                >
-                  <User className="h-3.5 w-3.5" /> Individual
-                </button>
-              </div>
-
-              {registerScope === "individual" && (
-                cashiersToday.length === 0 ? (
-                  <p className="rounded-md border border-dashed border-ledger-200 py-4 text-center text-xs text-ledger-400 dark:border-ledger-700">No one has sold anything at this branch today yet.</p>
-                ) : (
-                  <select
-                    value={registerCashierId ?? ""}
-                    onChange={(e) => handleRegisterCashierChange(e.target.value)}
-                    className="h-10 w-full rounded-md border border-ledger-200 bg-white px-2 text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
-                  >
-                    <option value="" disabled>Select a cashier...</option>
-                    {cashiersToday.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
-                )
-              )}
+              <p className="rounded-md border border-ledger-200 bg-slate-50/50 px-3 py-2 text-sm text-ledger-600 dark:border-ledger-700 dark:bg-slate-800/60 dark:text-ledger-300">
+                Closing {registerSession.registerName} for {registerSession.cashierName ?? cashierName}
+              </p>
 
               {registerLoading && <p className="py-6 text-center text-sm text-ledger-400">Loading summary...</p>}
 
-              {!registerLoading && registerSummary && (registerScope === "all" || registerCashierId) && (
+              {!registerLoading && registerSummary && (
                 <>
-                  <div className="rounded-md border border-ledger-100 dark:border-ledger-700">
+                  <div className="rounded-md border border-ledger-200 bg-slate-50/50 dark:border-ledger-700 dark:bg-slate-800/60">
                     <div className="flex items-center justify-between border-b border-ledger-100 px-3 py-2 text-sm dark:border-ledger-700">
-                      <span className="text-ledger-500">Sales ({registerSummary.salesCount})</span>
+                      <span className="text-ledger-500 dark:text-ledger-400">Sales ({registerSummary.salesCount})</span>
                       <span className="font-bold text-ink-900 dark:text-white">{formatCurrency(registerSummary.salesTotal, currency)}</span>
                     </div>
-                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500"><span>Cash</span><span>{formatCurrency(registerSummary.cashTotal, currency)}</span></div>
-                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500"><span>Card</span><span>{formatCurrency(registerSummary.cardTotal, currency)}</span></div>
-                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500"><span>Mobile Money</span><span>{formatCurrency(registerSummary.momoTotal, currency)}</span></div>
-                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500"><span>Other (credit/split)</span><span>{formatCurrency(registerSummary.otherTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>Opening cash</span><span>{formatCurrency(registerSummary.openingCash, currency)}</span></div>
+
+                    <div className="space-y-2 rounded-md border border-ledger-200 bg-slate-50/50 p-3 dark:border-ledger-700 dark:bg-slate-800/60">
+                      <label className="block text-xs font-semibold text-ledger-600 dark:text-ledger-300">Physical cash counted</label>
+                      <input type="number" min="0" step="0.01" value={registerActualCash} onChange={(e) => setRegisterActualCash(e.target.value)} className="h-10 w-full rounded-md border border-ledger-200 bg-white px-3 text-sm text-ink-900 placeholder:text-ledger-400 dark:border-ledger-700" placeholder="Enter counted cash" />
+                      <div className="grid grid-cols-3 gap-3">
+                        {[1, 5, 10, 20, 50, 100, 200, 2000].map((denomination) => (
+                          <label key={denomination} className="text-xs font-medium text-ledger-500 dark:text-ledger-400">
+                            {denomination}
+                            <input type="number" min="0" step="1" value={registerDenominations[String(denomination)] ?? ""} onChange={(e) => setRegisterDenominations((current) => ({ ...current, [denomination]: Number(e.target.value) || 0 }))} className="mt-1 h-9 w-full rounded border border-ledger-200 bg-white px-2 text-sm text-ink-900 dark:border-ledger-700" />
+                          </label>
+                        ))}
+                      </div>
+                      <p className="text-xs text-ledger-500 dark:text-ledger-400">Denomination total: {formatCurrency(Object.entries(registerDenominations).reduce((sum, [denomination, quantity]) => sum + Number(denomination) * (Number(quantity) || 0), 0), currency)}</p>
+                      {Number(registerActualCash) > 0 && <p className={cn("text-xs font-semibold", Number(registerActualCash) - ((registerSummary?.openingCash ?? 0) + (registerSummary?.cashTotal ?? 0) + (registerSummary?.cashIn ?? 0) - (registerSummary?.cashOut ?? 0) - (registerSummary?.expensesTotal ?? 0)) < 0 ? "text-alert" : "text-signal")}>Cash variance: {formatCurrency(Number(registerActualCash) - ((registerSummary?.openingCash ?? 0) + (registerSummary?.cashTotal ?? 0) + (registerSummary?.cashIn ?? 0) - (registerSummary?.cashOut ?? 0) - (registerSummary?.expensesTotal ?? 0)), currency)}</p>}
+                      <input value={registerVarianceReason} onChange={(e) => setRegisterVarianceReason(e.target.value)} className="h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-xs text-ink-900 placeholder:text-ledger-400 dark:border-ledger-700" placeholder="Reason for variance (if any)" />
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>Cash</span><span>{formatCurrency(registerSummary.cashTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>Card</span><span>{formatCurrency(registerSummary.cardTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>MoMo</span><span>{formatCurrency(registerSummary.momoTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>Other (credit/split)</span><span>{formatCurrency(registerSummary.otherTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>Cash In</span><span>{formatCurrency(registerSummary.cashIn, currency)}</span></div>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs text-ledger-500 dark:text-ledger-400"><span>Cash Out / Paid Out</span><span>−{formatCurrency(registerSummary.cashOut, currency)}</span></div>
                     <div className="flex items-center justify-between border-t border-ledger-100 px-3 py-2 text-xs text-alert dark:border-ledger-700"><span>Expenses</span><span>−{formatCurrency(registerSummary.expensesTotal, currency)}</span></div>
-                    <div className="flex items-center justify-between border-t border-ledger-100 bg-signal-soft px-3 py-2 text-sm font-bold text-signal dark:border-ledger-700"><span>Net</span><span>{formatCurrency(registerSummary.netTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between border-t border-ledger-100 bg-signal-soft px-3 py-2 text-sm font-bold text-signal dark:border-ledger-700 dark:bg-signal/10"><span>Net</span><span>{formatCurrency(registerSummary.netTotal, currency)}</span></div>
+                    <div className="flex items-center justify-between border-t border-ledger-100 px-3 py-2 text-sm font-bold text-ink-900 dark:border-ledger-700 dark:text-white"><span>Expected cash</span><span>{formatCurrency(Math.max(0, registerSummary.openingCash + registerSummary.cashTotal + registerSummary.cashIn - registerSummary.cashOut - registerSummary.expensesTotal), currency)}</span></div>
                   </div>
 
                   <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => exportSummaryCsv(registerSummary, registerScope === "all" ? "All cashiers" : (cashiersToday.find((c) => c.id === registerCashierId)?.name ?? ""))}>
+                    <Button variant="outline" size="sm" onClick={() => exportSummaryCsv(registerSummary, registerSession.cashierName ?? cashierName)}>
                       <Download className="h-3.5 w-3.5" /> Export CSV
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => printSummary(registerSummary, registerScope === "all" ? "All cashiers" : (cashiersToday.find((c) => c.id === registerCashierId)?.name ?? ""))}>
+                    <Button variant="outline" size="sm" onClick={() => printSummary(registerSummary, registerSession.cashierName ?? cashierName)}>
                       <Printer className="h-3.5 w-3.5" /> Print / Save as PDF
                     </Button>
                   </div>
@@ -1200,7 +1852,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
                   <Button variant="primary" className="w-full bg-amber hover:bg-amber/90" onClick={handleCloseRegister} disabled={registerClosing}>
                     {registerClosing && <Loader2 className="h-4 w-4 animate-spin" />} Close Register
                   </Button>
-                  <p className="text-center text-[11px] text-ledger-400">This records today's totals as a close-out — it doesn't stop new sales from being made.</p>
+                  <p className="text-center text-[11px] text-ledger-400">This closes your active register session. Open a new session before processing more POS transactions.</p>
                 </>
               )}
             </div>
@@ -1213,7 +1865,7 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
                 <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-ledger-400"><Inbox className="h-6 w-6" /> No register closures recorded yet.</div>
               )}
               {historyList.map((h) => (
-                <div key={h.id} className="rounded-md border border-ledger-100 p-3 text-sm dark:border-ledger-700">
+                <div key={h.id} className="rounded-md border border-ledger-200 bg-slate-50/50 p-3 text-sm dark:border-ledger-700 dark:bg-slate-800/60">
                   <div className="flex items-center justify-between">
                     <p className="font-medium text-ink-900 dark:text-white">
                       {h.scope === "all" ? "All cashiers" : (h.cashierName ?? "Individual")} · {h.locationName ?? "—"}
@@ -1221,8 +1873,19 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
                     <span className="font-bold text-signal">{formatCurrency(h.netTotal, currency)}</span>
                   </div>
                   <p className="mt-0.5 text-xs text-ledger-400">
-                    {new Date(h.closedAt).toLocaleString()} · {h.salesCount} sale(s) · {formatCurrency(h.salesTotal, currency)} sales, {formatCurrency(h.expensesTotal, currency)} expenses
+                    {new Date(h.closedAt).toLocaleString()} · {h.salesCount} sale(s) · {formatCurrency(h.salesTotal, currency)} sales, {formatCurrency(h.expensesTotal, currency)} expenses · {h.status}
                   </p>
+                  {h.status === "pending_approval" && canApproveRegisterClosures && (
+                    <div className="mt-2 flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => handleRegisterApproval(h.id, "approved")}>Approve</Button>
+                      <Button variant="outline" size="sm" onClick={() => handleRegisterApproval(h.id, "rejected")}>Reject</Button>
+                    </div>
+                  )}
+                  {h.status === "approved" && canApproveRegisterClosures && (
+                    <div className="mt-2">
+                      <Button variant="outline" size="sm" onClick={() => handleRegisterApproval(h.id, "reopened")}>Reopen</Button>
+                    </div>
+                  )}
                   <div className="mt-2 flex gap-1.5">
                     <button onClick={() => exportSummaryCsv(h, h.scope === "all" ? "All cashiers" : (h.cashierName ?? ""))} className="flex items-center gap-1 rounded-md border border-ledger-300 px-2 py-1 text-xs font-medium text-ledger-600 hover:bg-ledger-50 dark:border-ledger-600 dark:text-ledger-300"><Download className="h-3 w-3" /> CSV</button>
                     <button onClick={() => printSummary(h, h.scope === "all" ? "All cashiers" : (h.cashierName ?? ""))} className="flex items-center gap-1 rounded-md border border-ledger-300 px-2 py-1 text-xs font-medium text-ledger-600 hover:bg-ledger-50 dark:border-ledger-600 dark:text-ledger-300"><Printer className="h-3 w-3" /> Print</button>
@@ -1231,14 +1894,26 @@ export function PosView({ products, categories, brands, locations, stockLevels, 
               ))}
             </div>
           )}
+              </div>
+            </div>
+          </div>
         </div>
-      </Dialog>
+      )}
+      <RegisterApprovalSuccessDialog
+        open={registerApprovalPromptOpen}
+        cancelDescription="Continue to End Of Day, or cancel to close the register and leave POS."
+        onContinue={() => router.replace("/banking/cash-closing")}
+        onCancel={() => {
+          setRegisterApprovalPromptOpen(false);
+          router.replace("/pos/open-register?closed=1");
+        }}
+      />
 
       {/* Add a new contact */}
      <AddContactDialog
         open={addContactOpen}
         onClose={() => setAddContactOpen(false)}
-        onSaved={(c) => { setCustomer(c); setAddContactOpen(false); }}
+        onSaved={(c) => { setCustomer(c); setDueDate(addDaysToIsoDate(saleDate, c.paymentTermsDays ?? 0)); setAddContactOpen(false); }}
       />
 
         </div>
@@ -1253,22 +1928,30 @@ function AddContactDialog({ open, onClose, onSaved }: { open: boolean; onClose: 
   const [alternatePhone, setAlternatePhone] = React.useState("");
   const [landline, setLandline] = React.useState("");
   const [email, setEmail] = React.useState("");
+  const [creditLimit, setCreditLimit] = React.useState("");
   const [more, setMore] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
 
   function reset() {
     setContactType("individual"); setName(""); setContactId(""); setMobile("");
-    setAlternatePhone(""); setLandline(""); setEmail(""); setMore(false); setErr(null);
+    setAlternatePhone(""); setLandline(""); setEmail(""); setCreditLimit(""); setMore(false); setErr(null);
   }
 
   async function handleSave() {
     setErr(null);
     if (!name.trim()) return setErr("Name is required.");
     setSaving(true);
+    const parsedCreditLimit = creditLimit.trim() ? Number(creditLimit) : null;
+    if (parsedCreditLimit !== null && (!Number.isFinite(parsedCreditLimit) || parsedCreditLimit < 0)) {
+      setSaving(false);
+      setErr("Credit limit must be a non-negative amount.");
+      return;
+    }
     const input: NewContactInput = {
       name, contactType, contactId: contactId || null, phone: mobile,
       alternatePhone: alternatePhone || null, landline: landline || null, email: email || null,
+      creditLimit: parsedCreditLimit,
     };
     const result = await addCustomer(input);
     setSaving(false);
@@ -1323,6 +2006,10 @@ function AddContactDialog({ open, onClose, onSaved }: { open: boolean; onClose: 
               <label className="mb-1 block text-xs font-semibold text-ledger-500">Email</label>
               <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" />
             </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-ledger-500">Credit limit (blank means no limit)</label>
+              <Input type="number" min={0} step="0.01" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} placeholder="No limit" />
+            </div>
           </div>
         )}
 
@@ -1330,7 +2017,7 @@ function AddContactDialog({ open, onClose, onSaved }: { open: boolean; onClose: 
           {more ? "Fewer information" : "More Information"} {more ? "▲" : "▼"}
         </button>
         <p className="text-xs text-ledger-400">
-          Customer Group and Assigned-To aren't available yet — those need their own setup (a customer-group list, a staff picker) that this catalog doesn't have.
+          Customer Group and Assigned-To aren&apos;t available yet — those need their own setup (a customer-group list, a staff picker) that this catalog doesn&apos;t have.
         </p>
 
         <div className="flex justify-end gap-2 border-t border-ledger-100 pt-3 dark:border-ledger-700">

@@ -18,21 +18,35 @@ interface ProductPickerProps {
   onSelect: (product: PickableProduct) => void;
   className?: string;
   theme?: { colors: { primary: string; primaryPale: string } };
+  onNotFound?: (query: string) => void;
 }
 
-export function ProductPicker({ products, onSelect, className, theme }: ProductPickerProps) {
+export function ProductPicker({ products, onSelect, className, theme, onNotFound }: ProductPickerProps) {
   const [query, setQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const uniqueProductTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearUniqueProductTimer = React.useCallback(() => {
+    if (uniqueProductTimer.current) {
+      clearTimeout(uniqueProductTimer.current);
+      uniqueProductTimer.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => clearUniqueProductTimer(), [clearUniqueProductTimer]);
 
   React.useEffect(() => {
     if (!open) return;
     function onClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        clearUniqueProductTimer();
+        setOpen(false);
+      }
     }
     document.addEventListener("mousedown", onClickOutside);
     return () => document.removeEventListener("mousedown", onClickOutside);
-  }, [open]);
+  }, [clearUniqueProductTimer, open]);
 
   const results = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -48,9 +62,33 @@ export function ProductPicker({ products, onSelect, className, theme }: ProductP
   }, [products, query]);
 
   function pick(product: PickableProduct) {
+    clearUniqueProductTimer();
     onSelect(product);
     setQuery("");
     setOpen(false);
+  }
+
+  function handleQueryChange(value: string) {
+    setQuery(value);
+    setOpen(true);
+    clearUniqueProductTimer();
+
+    const q = value.trim().toLowerCase();
+    if (q.length < 2) return;
+    const matches = products.filter((product) =>
+      product.name.toLowerCase().includes(q)
+      || product.sku.toLowerCase().includes(q)
+      || (product.barcode ?? "").toLowerCase().includes(q)
+    );
+    if (matches.length !== 1) return;
+
+    const [product] = matches;
+    uniqueProductTimer.current = setTimeout(() => {
+      uniqueProductTimer.current = null;
+      onSelect(product);
+      setQuery("");
+      setOpen(false);
+    }, 500);
   }
 
   // A barcode scanner types the code fast and terminates with Enter — if
@@ -64,6 +102,22 @@ export function ProductPicker({ products, onSelect, className, theme }: ProductP
     if (exact) {
       e.preventDefault();
       pick(exact);
+    } else if (results.length === 1) {
+      e.preventDefault();
+      pick(results[0]);
+    } else if (onNotFound && results.length === 0) {
+      e.preventDefault();
+      onNotFound(q);
+    }
+  }
+
+  function revealPicker() {
+    setOpen(true);
+    const input = containerRef.current?.querySelector("input");
+    if (!input) return;
+    const bounds = input.getBoundingClientRect();
+    if (bounds.bottom > window.innerHeight - 220 || bounds.top < 16) {
+      input.scrollIntoView({ block: "center", behavior: "smooth" });
     }
   }
 
@@ -76,10 +130,9 @@ export function ProductPicker({ products, onSelect, className, theme }: ProductP
       <input
         value={query}
         onChange={(e) => {
-          setQuery(e.target.value);
-          setOpen(true);
+          handleQueryChange(e.target.value);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={revealPicker}
         onKeyDown={onKeyDown}
         placeholder="Enter Product name / SKU / Scan bar code"
         className="h-11 w-full rounded-md border pl-9 pr-3 text-sm font-medium outline-none"

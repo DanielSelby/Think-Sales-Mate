@@ -4,6 +4,8 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { Pencil, Trash2 } from "lucide-react";
 import { deleteEmployee } from "@/app/(dashboard)/hrm/actions";
+import { formatMoney } from "@/lib/currency";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 
 export interface EmployeeRow {
   id: string;
@@ -14,11 +16,7 @@ export interface EmployeeRow {
   status: "active" | "inactive";
 }
 
-function formatMoney(value: number) {
-  return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
-}
-
-export function EmployeesTable({ employees, canManage }: { employees: EmployeeRow[]; canManage: boolean }) {
+export function EmployeesTable({ employees, canManage, currency = "GHS" }: { employees: EmployeeRow[]; canManage: boolean; currency?: string }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +39,7 @@ export function EmployeesTable({ employees, canManage }: { employees: EmployeeRo
 
   return (
     <div className="space-y-3">
-      {error && <p className="rounded-md bg-alert-soft px-3 py-2 text-sm text-alert">{error}</p>}
+      {error && <TransactionFeedback kind="error" message={error} onClose={() => setError(null)} />}
 
       <div className="overflow-hidden rounded-card border border-ledger-100 bg-white shadow-card dark:border-ledger-700 dark:bg-ink-900">
         <table className="w-full text-sm">
@@ -62,7 +60,7 @@ export function EmployeesTable({ employees, canManage }: { employees: EmployeeRo
                 <td className="px-4 py-3 text-ledger-500 dark:text-ledger-400">{employee.jobTitle ?? "—"}</td>
                 <td className="px-4 py-3 text-ledger-500 dark:text-ledger-400">{employee.department ?? "—"}</td>
                 <td className="px-4 py-3 text-right figure text-ink-900 dark:text-white">
-                  ${formatMoney(employee.monthlySalary)}
+                  {formatMoney(employee.monthlySalary, currency)}
                 </td>
                 <td className="px-4 py-3">
                   <span

@@ -29,15 +29,27 @@ import {
   Monitor,
   Smartphone,
   ImageOff,
+  EllipsisVertical,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/sales/format";
 import { useCart } from "@/components/customer-portal/cart-context";
 import type { CatalogProduct } from "@/app/order/[orgSlug]/actions";
+import { TrackOrderLink } from "@/components/customer-portal/track-order-link";
+import { RefreshButton } from "@/components/refresh-button";
+import { WhatsAppContactLink } from "@/components/customer-portal/whatsapp-contact-link";
 
 interface BrowseViewProps {
   orgSlug: string;
+  storefrontPath: string;
+  branchName?: string;
   orgName: string;
+  organizationPhone: string | null;
+  whatsappBusinessNumber: string | null;
+  customerPortalWhatsAppMessage: string | null;
+  companyLogoUrl: string | null;
+  customerPortalHeroUrl: string | null;
+  systemLogoUrl: string | null;
   currency: string;
   showPrices: boolean;
   products: CatalogProduct[];
@@ -66,7 +78,15 @@ function getCategoryIcon(category: string) {
 
 export function BrowseView({
   orgSlug,
+  storefrontPath,
+  branchName,
   orgName,
+  organizationPhone,
+  whatsappBusinessNumber,
+  customerPortalWhatsAppMessage,
+  companyLogoUrl,
+  customerPortalHeroUrl,
+  systemLogoUrl,
   currency,
   showPrices,
   products,
@@ -77,6 +97,7 @@ export function BrowseView({
   const [category, setCategory] = React.useState("all");
   const [sort, setSort] = React.useState("default");
   const [view, setView] = React.useState<"grid" | "list">("grid");
+  const [mobileCategoryMenuOpen, setMobileCategoryMenuOpen] = React.useState(false);
 
   const categories = React.useMemo(
     () =>
@@ -140,35 +161,101 @@ export function BrowseView({
           TOP HEADER
       ========================================================= */}
       <header className="sticky top-0 z-40 border-b border-ledger-200 bg-white/95 backdrop-blur dark:border-ledger-800 dark:bg-ink-950/95">
-        <div className="mx-auto flex h-[74px] max-w-[1600px] items-center justify-between px-5 lg:px-7">
+        <div className="mx-auto grid min-h-[74px] max-w-[1600px] grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-2 gap-y-2 px-3 py-2 sm:flex sm:h-[74px] sm:justify-between sm:px-5 sm:py-0 lg:px-7">
 
           {/* Brand */}
           <Link
-            href={`/order/${orgSlug}`}
-            className="flex items-center gap-3"
+            href={storefrontPath}
+            className="flex min-w-0 items-center gap-2 sm:gap-3"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-signal text-white shadow-sm">
-              <span className="text-lg font-black tracking-tight">
-                OG
-              </span>
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white p-1 shadow-sm ring-1 ring-ledger-200 sm:h-11 sm:w-11">
+              {companyLogoUrl ? <img src={companyLogoUrl} alt={`${orgName} logo`} className="h-full w-full rounded-full object-contain" /> : <span className="text-lg font-black tracking-tight text-signal">{orgName.slice(0, 2).toUpperCase()}</span>}
             </div>
-
-            <div>
-              <p className="text-[17px] font-extrabold uppercase tracking-tight text-ink-900 dark:text-white">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-extrabold uppercase tracking-tight text-ink-900 dark:text-white sm:text-[17px]">
                 {orgName}
               </p>
-              <p className="text-xs text-ledger-500">
-                Customer Ordering Portal
+              {organizationPhone && (
+                <p className="hidden truncate text-[11px] font-medium leading-tight text-ledger-500 dark:text-ledger-400 sm:block">
+                  {organizationPhone}
+                </p>
+              )}
+              <p className="truncate text-[10px] text-ledger-500 sm:text-xs">
+                {branchName ? `${branchName} · Branch Storefront` : "Customer Ordering Portal"}
               </p>
             </div>
           </Link>
 
+          <div className="col-span-2 row-start-2 flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 sm:ml-auto sm:col-span-1 sm:row-auto sm:flex-nowrap sm:gap-2">
+            <RefreshButton className="text-ledger-500 hover:bg-ledger-100 dark:text-ledger-300 dark:hover:bg-ink-800" />
+            <TrackOrderLink orgSlug={orgSlug} />
+            <WhatsAppContactLink
+              phoneNumber={whatsappBusinessNumber}
+              message={customerPortalWhatsAppMessage}
+              label="WhatsApp"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#25D366] px-3 text-xs font-semibold text-white transition hover:bg-[#1ebe5d] sm:px-4"
+            />
+            <div className="relative xl:hidden">
+              <button
+                type="button"
+                aria-label="Browse product categories"
+                aria-expanded={mobileCategoryMenuOpen}
+                onClick={() => setMobileCategoryMenuOpen((open) => !open)}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-ledger-200 text-ledger-600 hover:bg-ledger-50 dark:border-ledger-700 dark:text-ledger-200 dark:hover:bg-ink-800"
+              >
+                <EllipsisVertical className="h-5 w-5" />
+              </button>
+              {mobileCategoryMenuOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close categories menu"
+                    className="fixed inset-0 z-40 cursor-default"
+                    onClick={() => setMobileCategoryMenuOpen(false)}
+                  />
+                  <div className="absolute right-0 top-full z-50 mt-2 max-h-[min(70vh,480px)] w-56 overflow-y-auto rounded-xl border border-ledger-200 bg-white p-2 shadow-xl dark:border-ledger-700 dark:bg-ink-900">
+                    <button
+                      type="button"
+                      onClick={() => { setCategory("all"); setMobileCategoryMenuOpen(false); }}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold",
+                        category === "all"
+                          ? "bg-signal text-white"
+                          : "text-ledger-700 hover:bg-ledger-50 dark:text-ledger-200 dark:hover:bg-white/[0.06]"
+                      )}
+                    >
+                      <Grid2X2 className="h-4 w-4 shrink-0" /> All Categories
+                    </button>
+                    {categories.map((item) => {
+                      const Icon = getCategoryIcon(item);
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => { setCategory(item); setMobileCategoryMenuOpen(false); }}
+                          className={cn(
+                            "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold",
+                            category === item
+                              ? "bg-signal text-white"
+                              : "text-ledger-700 hover:bg-ledger-50 dark:text-ledger-200 dark:hover:bg-white/[0.06]"
+                          )}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" /> {item}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
           {/* Cart button */}
           <Link
-            href={`/order/${orgSlug}/cart`}
-            className="group flex items-center gap-2.5"
+            href={`${storefrontPath}/cart`}
+            className="group col-start-2 row-start-1 flex items-center justify-end gap-2.5 sm:col-auto sm:row-auto"
           >
-            <div className="relative flex h-11 w-11 items-center justify-center rounded-full bg-ink-900 text-white transition-transform group-hover:scale-105 dark:bg-white dark:text-ink-900">
+            <div className="relative flex h-11 w-11 items-center justify-center rounded-full border border-[#b9e4ca] bg-[#e2f6e9] text-[#16734a] shadow-sm transition-transform group-hover:scale-105 dark:border-ledger-700 dark:bg-ink-800 dark:text-emerald-300">
               <ShoppingCart className="h-5 w-5" />
 
               {cart.itemCount > 0 && (
@@ -248,10 +335,29 @@ export function BrowseView({
                       Contact our support team
                     </p>
 
-                    <p className="mt-1.5 text-[11px] font-semibold text-signal">
-                      +233 24 123 4567
-                    </p>
+                    {organizationPhone && (
+                      <a href={`tel:${organizationPhone}`} className="mt-1.5 block text-[11px] font-semibold text-signal">
+                        {organizationPhone}
+                      </a>
+                    )}
+                    {whatsappBusinessNumber && (
+                      <WhatsAppContactLink
+                        phoneNumber={whatsappBusinessNumber}
+                        message={customerPortalWhatsAppMessage}
+                        className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#168a43] hover:underline dark:text-emerald-400"
+                      />
+                    )}
                   </div>
+                </div>
+              </div>
+              <div className="mt-3 rounded-xl border border-ledger-200 bg-white p-4 dark:border-ledger-800 dark:bg-ink-900">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ledger-400">Powered by</p>
+                <p className="mt-1 text-xs font-semibold text-ink-900 dark:text-white">Think-Digital Solutions</p>
+                <div className="mt-3 flex items-center gap-2 border-t border-ledger-100 pt-3 dark:border-ledger-700">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white p-1 ring-1 ring-ledger-200">
+                    {systemLogoUrl ? <img src={systemLogoUrl} alt="ThinkSales ERP Pro logo" className="h-full w-full object-contain" /> : <span className="text-[8px] font-bold text-signal">TS</span>}
+                  </div>
+                  <span className="text-[11px] font-semibold text-ledger-500">ThinkSales ERP Pro</span>
                 </div>
               </div>
             </div>
@@ -293,16 +399,20 @@ export function BrowseView({
             </div>
 
             {/* =================================================
-                HERO + PRODUCT HEADER — pinned below the top nav
+                SEARCH HERO — pinned below the top nav
             ================================================= */}
             <div
-              className="sticky top-[90px] z-20 isolate overflow-hidden bg-white pb-1 dark:bg-ink-950"
-              style={{ contain: "paint" }}
+              className="sticky top-[74px] z-30 isolate overflow-hidden bg-white pb-1 shadow-[0_8px_18px_rgba(255,255,255,0.98)] dark:bg-ink-950 dark:shadow-[0_8px_18px_rgba(10,16,14,0.98)]"
             >
-            <div className="relative mb-4 min-h-[145px] overflow-hidden rounded-xl border border-ledger-200 bg-gradient-to-r from-[#eef7ef] via-[#f7faf7] to-[#eef7ef] dark:border-ledger-800 dark:from-ink-900 dark:via-ink-850 dark:to-ink-900">
-
+            <div className="relative mb-3 min-h-[154px] overflow-hidden rounded-xl border border-[#dceee2] bg-[radial-gradient(circle_at_78%_36%,#ffffff_0,#e8f6ec_30%,transparent_57%),linear-gradient(110deg,#eaf7ee,#f8fcf9_55%,#dcefdc)] shadow-[0_18px_45px_rgba(36,108,72,0.12)] sm:mb-5 sm:min-h-[292px] sm:rounded-2xl dark:border-ledger-800 dark:bg-ink-900">
+              <img
+                src={customerPortalHeroUrl ?? "/customer-portal-hero.jpeg"}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-0 hidden h-full w-full object-cover object-right sm:block"
+              />
               {/* 3D showcase illustration */}
-              <div className="absolute inset-0 hidden items-center justify-end pr-12 sm:flex">
+              <div className="hidden">
 
                 {/* Floating spheres */}
                 <div
@@ -325,11 +435,14 @@ export function BrowseView({
                 />
 
                 {/* Podium group */}
-                <div className="relative flex items-end">
+                <div className="relative flex items-end pr-8">
 
                   {/* Cart card, tilted */}
-                  <div className="relative z-10 -mr-4 mb-2 flex h-16 w-14 -rotate-6 items-center justify-center rounded-2xl bg-white shadow-xl">
-                    <ShoppingCart className="h-6 w-6 text-signal" />
+                  <div className="relative z-10 -mr-3 mb-10 flex h-28 w-32 -rotate-6 items-center justify-center rounded-[28px] border-4 border-[#183f31] bg-transparent shadow-[0_18px_28px_rgba(20,77,48,0.2)]">
+                    <div className="absolute -bottom-5 left-3 h-5 w-5 rounded-full border-4 border-[#183f31] bg-white" />
+                    <div className="absolute -bottom-5 right-3 h-5 w-5 rounded-full border-4 border-[#183f31] bg-white" />
+                    <div className="absolute inset-2 rounded-[20px] border-2 border-[#53a876]/70" />
+                    <ShoppingCart className="h-10 w-10 text-[#247e50]" />
                   </div>
 
                   {/* Bag + pedestal */}
@@ -337,7 +450,7 @@ export function BrowseView({
 
                     {/* Shopping bag */}
                     <div
-                      className="relative mb-[-6px] h-[92px] w-[74px] rounded-b-xl rounded-t-md shadow-xl"
+                      className="relative mb-[-6px] h-[118px] w-[96px] rounded-b-2xl rounded-t-md shadow-xl"
                       style={{ background: "linear-gradient(135deg, #22a05f, #16733f)" }}
                     >
                       <div
@@ -345,14 +458,11 @@ export function BrowseView({
                         style={{ borderColor: "#16733f" }}
                       />
                       <div className="absolute inset-y-2 left-2 w-2 rounded-full bg-white/15" />
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <span className="text-xl font-black text-white">OG</span>
-                      </div>
                     </div>
 
                     {/* Cylindrical pedestal top */}
                     <div
-                      className="h-8 w-[130px] rounded-[50%] shadow-lg"
+                      className="h-9 w-[175px] rounded-[50%] shadow-lg"
                       style={{ background: "linear-gradient(180deg, #34b872, #1f8f52)" }}
                     />
 
@@ -365,28 +475,42 @@ export function BrowseView({
                 </div>
               </div>
 
-              <div className="relative z-10 max-w-xl px-7 py-5">
+              <div className="relative z-10 max-w-xl px-4 py-3 sm:px-7 sm:py-5">
 
-                <h1 className="text-[26px] font-extrabold leading-tight tracking-tight text-ink-900 dark:text-white md:text-[29px]">
+                <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#258252] sm:text-[11px] sm:tracking-[0.22em]">Welcome to our</p>
+                <h1 className="mt-1 text-[20px] font-extrabold leading-tight tracking-tight text-ink-900 dark:text-white sm:mt-2 sm:text-[30px] md:text-[39px]">
                   Customer Ordering Portal
                 </h1>
 
-                <p className="mt-1 text-sm text-ledger-600 dark:text-ledger-300">
+                <p className="mt-1 hidden text-sm text-ledger-600 sm:block dark:text-ledger-300">
                   Browse our products and add items to your cart
                 </p>
 
                 {/* Search */}
-                <div className="relative mt-3 max-w-[430px]">
+                <div className="relative mt-2 max-w-[520px] sm:mt-5">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ledger-400" />
 
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search for products, brands and more..."
-                    className="h-10 w-full rounded-lg border border-ledger-200 bg-white/95 pl-9 pr-3 text-xs text-ink-900 shadow-sm outline-none transition focus:border-signal focus:ring-2 focus:ring-signal/10 dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
+                    className="h-10 w-full rounded-lg border border-white bg-white/95 pl-10 pr-3 text-xs text-ink-900 shadow-[0_10px_25px_rgba(34,103,63,0.12)] outline-none transition focus:border-signal focus:ring-2 focus:ring-signal/10 sm:h-12 sm:rounded-xl sm:text-sm dark:border-ledger-700 dark:bg-ink-900 dark:text-white"
                   />
                 </div>
+                <div className="mt-6 hidden flex-wrap gap-x-7 gap-y-3 sm:flex">
+                  {[
+                    { Icon: Truck, title: "Fast Delivery", text: "Quick & reliable" },
+                    { Icon: ShieldCheck, title: "Secure Shopping", text: "Safe & trusted" },
+                    { Icon: Headphones, title: "24/7 Support", text: "We're here to help" },
+                  ].map(({ Icon, title, text }) => (
+                    <div key={title} className="flex items-center gap-2.5">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d5f1df] text-[#218052]"><Icon className="h-4 w-4" /></span>
+                      <span><b className="block text-[11px] text-ink-900 dark:text-white">{title}</b><small className="text-[10px] text-ledger-500">{text}</small></span>
+                    </div>
+                  ))}
+                </div>
               </div>
+            </div>
             </div>
 
             {/* =================================================
@@ -463,7 +587,6 @@ export function BrowseView({
                 </div>
               </div>
             </div>
-            </div>
 
             {/* =================================================
                 PRODUCTS
@@ -482,7 +605,7 @@ export function BrowseView({
                 </p>
               </div>
             ) : view === "grid" ? (
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 2xl:grid-cols-5 2xl:gap-2">
 
                 {filtered.map((product) => (
                   <ProductCard
@@ -681,11 +804,6 @@ export function BrowseView({
                     )}
                   </div>
 
-                  <div className="flex justify-between text-ledger-500">
-                    <span>Tax</span>
-                    <span>--</span>
-                  </div>
-
                   <div className="flex justify-between border-t border-ledger-100 pt-2.5 text-sm font-bold dark:border-ledger-800">
                     <span className="text-ink-900 dark:text-white">
                       Total
@@ -704,7 +822,7 @@ export function BrowseView({
                 </div>
 
                 <Link
-                  href={`/order/${orgSlug}/cart`}
+                  href={`${storefrontPath}/cart`}
                   className={cn(
                     "mt-4 flex h-10 w-full items-center justify-center gap-2 rounded-lg text-xs font-bold text-white transition",
                     cartItems.length > 0
@@ -750,7 +868,7 @@ export function BrowseView({
       {cart.itemCount > 0 && (
         <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-ledger-200 bg-white/95 p-3 shadow-2xl backdrop-blur xl:hidden dark:border-ledger-800 dark:bg-ink-950/95">
           <Link
-            href={`/order/${orgSlug}/cart`}
+            href={`${storefrontPath}/cart`}
             className="mx-auto flex max-w-xl items-center justify-between rounded-xl bg-signal px-4 py-3 text-white"
           >
             <div className="flex items-center gap-2">
@@ -826,18 +944,20 @@ function ProductCard({
   showPrices: boolean;
   onAdd: () => void;
 }) {
+  const isOutOfStock = product.stockQuantity <= 0;
+
   return (
     <article className="group overflow-hidden rounded-xl border border-ledger-200 bg-white transition-all hover:-translate-y-0.5 hover:border-ledger-300 hover:shadow-md dark:border-ledger-800 dark:bg-ink-900">
 
       {/* Product image */}
-      <div className="relative mx-2 mt-2 flex h-[125px] items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-ink-900">
+      <div className="relative mx-2 mt-2 flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-white 2xl:mx-1.5 2xl:mt-1.5 dark:bg-ink-900">
 
         {product.imageUrl ? (
           <Image
             src={product.imageUrl}
             alt={product.name}
             fill
-            className="object-contain p-3"
+            className="object-contain p-3 2xl:p-2"
             unoptimized
           />
         ) : (
@@ -849,7 +969,7 @@ function ProductCard({
       </div>
 
       {/* Product information */}
-      <div className="p-3">
+      <div className="flex shrink-0 flex-col p-2 sm:p-3 2xl:p-2">
 
         {product.brand && (
           <p className="mb-0.5 truncate text-[9px] font-semibold uppercase tracking-wide text-ledger-400">
@@ -857,7 +977,7 @@ function ProductCard({
           </p>
         )}
 
-        <h3 className="line-clamp-2 min-h-[32px] text-xs font-semibold leading-4 text-ink-900 dark:text-white">
+        <h3 className="line-clamp-2 min-h-[32px] text-xs font-semibold leading-4 text-ink-900 2xl:text-[11px] dark:text-white">
           {product.name}
         </h3>
 
@@ -874,11 +994,11 @@ function ProductCard({
         <button
           type="button"
           onClick={onAdd}
-          className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-signal text-[11px] font-semibold text-white transition hover:bg-signal/90"
+          disabled={isOutOfStock}
+          className="mt-2 flex h-8 w-full items-center justify-center gap-1 rounded-md bg-signal text-[10px] font-semibold text-white transition hover:bg-signal/90 disabled:cursor-not-allowed disabled:opacity-40 sm:mt-2.5 sm:gap-1.5 sm:text-[11px] 2xl:mt-1.5"
         >
           <Plus className="h-3.5 w-3.5" />
-
-          Add to Cart
+          {isOutOfStock ? "Sold Out" : "Add to Cart"}
         </button>
       </div>
     </article>

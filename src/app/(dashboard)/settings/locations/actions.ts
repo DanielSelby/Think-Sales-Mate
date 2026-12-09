@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
-import { can } from "@/lib/rbac";
+import { canAccessLocation } from "@/lib/organizations/location-access";
+import { canPermission } from "@/lib/rbac/permissions";
+import { withOrganizationCapacity } from "@/lib/organizations/capacity";
 import type { LocationType } from "@/types/database";
 
 export async function createLocation(formData: FormData) {
@@ -21,39 +23,45 @@ export async function createLocation(formData: FormData) {
 
   const context = await getCurrentOrgContext();
   if (!context) return { error: "Session expired." };
-  if (!can(context.role, "locations.manage")) {
+  if (!await canPermission("settings", "create")) {
     return { error: "You don't have permission to add locations." };
   }
   if (!name) return { error: "Location name is required." };
-
   const supabase = await createClient();
+  try {
+    const result = await withOrganizationCapacity(context.orgId, "branches", async () => {
+      if (isPrimary) {
+        await supabase.from("business_locations").update({ is_primary: false }).eq("org_id", context.orgId);
+      }
 
-  if (isPrimary) {
-    await supabase.from("business_locations").update({ is_primary: false }).eq("org_id", context.orgId);
+      const { error } = await supabase.from("business_locations").insert({
+        org_id: context.orgId,
+        name,
+        code: code || null,
+        location_type: locationType,
+        manager_name: managerName || null,
+        address: address || null,
+        city: city || null,
+        region: region || null,
+        country: country || null,
+        phone: phone || null,
+        email: email || null,
+        is_primary: isPrimary,
+        created_by: context.userId
+      });
+
+      if (error) {
+        return { error: error.code === "23505" ? `Location code "${code}" is already in use.` : error.message };
+      }
+      return { success: true };
+    });
+    if ("error" in result) return result;
+
+    revalidatePath("/settings/locations");
+    return result;
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not verify the organization's branch limit." };
   }
-
-  const { error } = await supabase.from("business_locations").insert({
-    org_id: context.orgId,
-    name,
-    code: code || null,
-    location_type: locationType,
-    manager_name: managerName || null,
-    address: address || null,
-    city: city || null,
-    region: region || null,
-    country: country || null,
-    phone: phone || null,
-    email: email || null,
-    is_primary: isPrimary,
-    created_by: context.userId
-  });
-
-  if (error) {
-    return { error: error.code === "23505" ? `Location code "${code}" is already in use.` : error.message };
-  }
-
-  revalidatePath("/settings/locations");
-  return { success: true };
 }
 
 export async function updateLocation(
@@ -73,7 +81,7 @@ export async function updateLocation(
   }
 ) {
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "locations.manage")) {
+  if (!context || !await canPermission("settings", "edit")) {
     return { error: "You don't have permission to edit locations." };
   }
 
@@ -92,7 +100,7 @@ export async function updateLocation(
 
 export async function setPrimaryLocation(locationId: string) {
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "locations.manage")) {
+  if (!context || !await canPermission("settings", "edit")) {
     return { error: "You don't have permission to change the primary location." };
   }
 
@@ -112,7 +120,7 @@ export async function setPrimaryLocation(locationId: string) {
 
 export async function deleteLocation(locationId: string) {
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "locations.manage")) {
+  if (!context || !await canPermission("settings", "delete")) {
     return { error: "You don't have permission to remove locations." };
   }
 
@@ -144,6 +152,9 @@ export interface LocationStats {
 export async function getLocationStats(locationId: string): Promise<LocationStats> {
   const context = await getCurrentOrgContext();
   if (!context) return { stockQuantity: 0, inventoryValue: 0 };
+  if (!canAccessLocation(context, locationId)) {
+    throw new Error("You are not assigned to this branch.");
+  }
 
   const supabase = await createClient();
   const { data } = await supabase

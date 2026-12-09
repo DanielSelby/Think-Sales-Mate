@@ -2,9 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { randomInt } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
-import { can } from "@/lib/rbac";
+import { canUseLocation } from "@/lib/organizations/location-access";
+import { canPermission, canTabPermission, requireTabPermission } from "@/lib/rbac/permissions";
+import { findProductDuplicates, getDuplicateSettings } from "@/app/(dashboard)/inventory/duplicate-actions";
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -33,11 +36,13 @@ function parseProductForm(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const category = String(formData.get("category") ?? "").trim();
+  const productCategoryId = String(formData.get("product_category_id") ?? "").trim();
   const brand = String(formData.get("brand") ?? "").trim();
   const supplier = String(formData.get("supplier") ?? "").trim();
   const barcode = String(formData.get("barcode") ?? "").trim();
   const hsnCode = String(formData.get("hsn_code") ?? "").trim();
   const locationId = String(formData.get("location_id") ?? "").trim();
+  const locationIds = [...new Set(formData.getAll("location_ids").map((value) => String(value).trim()).filter(Boolean))];
   const unit = String(formData.get("unit") ?? "pcs").trim() || "pcs";
   const productType = String(formData.get("product_type") ?? "standard").trim();
 
@@ -66,11 +71,13 @@ function parseProductForm(formData: FormData) {
     name,
     description: description || null,
     category: category || null,
+    product_category_id: productCategoryId || null,
     brand: brand || null,
     supplier: supplier || null,
     barcode: barcode || null,
     hsn_code: hsnCode || null,
     location_id: locationId || null,
+    location_ids: locationIds,
     unit,
     product_type: (productType === "service" || productType === "digital" ? productType : "standard") as "standard" | "service" | "digital",
     unit_price: unitPrice,
@@ -94,9 +101,10 @@ function parseProductForm(formData: FormData) {
 }
 
 export async function createProduct(formData: FormData): Promise<void> {
+  await requireTabPermission("inventory", "products", "add_product", "create");
   const context = await getCurrentOrgContext();
   if (!context) redirectWithError("/inventory/new", "Your session expired — please sign in again.");
-  if (!can(context.role, "inventory.manage")) {
+  if (!await canPermission("inventory", "edit")) {
     redirectWithError("/inventory/new", "You don't have permission to add products.");
   }
 
@@ -109,6 +117,30 @@ export async function createProduct(formData: FormData): Promise<void> {
   }
 
   const supabase = await createClient();
+  if (fields.product_category_id) {
+    const { data: category, error: categoryError } = await supabase.from("product_categories")
+      .select("id, name, status").eq("id", fields.product_category_id).eq("org_id", context.orgId).maybeSingle();
+    if (categoryError || !category || category.status !== "active") {
+      redirectWithError("/inventory/new", categoryError?.message ?? "Choose an active product category.");
+    }
+    fields.category = category.name;
+  } else if (fields.category) {
+    redirectWithError("/inventory/new", "Choose a category from the managed category list.");
+  }
+  const duplicateOverride = formData.get("duplicate_override") === "true";
+  const [duplicateSettings, duplicateMatches] = await Promise.all([
+    getDuplicateSettings(),
+    findProductDuplicates(fields.name, fields.barcode),
+  ]);
+  const exactMatch = duplicateMatches.matches.some((match) => match.exact);
+  const similarMatch = duplicateMatches.matches.some((match) => match.score >= duplicateSettings.similarityThreshold);
+  const shouldBlock = duplicateSettings.controlMode === "block_exact"
+    ? exactMatch
+    : duplicateSettings.controlMode === "block_exact_similar" && (exactMatch || similarMatch);
+  const barcodeBlocked = Boolean(duplicateMatches.barcodeMatch) && duplicateSettings.barcodeValidation === "block";
+  if (!duplicateOverride && (shouldBlock || barcodeBlocked)) {
+    redirectWithError("/inventory/new", barcodeBlocked ? "This barcode already belongs to an existing product." : "A duplicate or highly similar product already exists. Review it before continuing.");
+  }
   const sku = await generateSku(supabase, context.orgId, context.orgName);
 
   // Resolve target location (user selected location, or org primary location)
@@ -122,13 +154,31 @@ export async function createProduct(formData: FormData): Promise<void> {
       .maybeSingle();
     targetLocationId = primaryLoc?.id ?? null;
   }
+  const selectedLocationIds = [...new Set([
+    ...(fields.location_ids ?? []),
+    ...(targetLocationId ? [targetLocationId] : []),
+  ])];
+  if (context.isBranchScoped && selectedLocationIds.some((locationId) => !canUseLocation(context, locationId))) {
+    redirectWithError("/inventory/new", "You are not assigned to one or more selected branches.");
+  }
+  if (selectedLocationIds.length > 0) {
+    const { data: validLocations, error: locationError } = await supabase
+      .from("business_locations")
+      .select("id")
+      .eq("org_id", context.orgId)
+      .eq("is_active", true)
+      .in("id", selectedLocationIds);
+    if (locationError || (validLocations ?? []).length !== selectedLocationIds.length) {
+      redirectWithError("/inventory/new", "One or more selected locations are invalid.");
+    }
+  }
 
   const { data: createdProduct, error } = await supabase
     .from("products")
     .insert({
       org_id: context.orgId,
       sku,
-      ...fields,
+      ...(({ location_ids: _locationIds, ...productFields }) => productFields)(fields),
       location_id: targetLocationId ?? fields.location_id,
     })
     .select("id, stock_quantity")
@@ -139,26 +189,100 @@ export async function createProduct(formData: FormData): Promise<void> {
   }
 
   // Seed product_stock_levels so location-aware inventory and transfers recognize the initial stock
-  if (createdProduct.stock_quantity > 0 && targetLocationId) {
-    await supabase.from("product_stock_levels").upsert(
-      {
+  if (selectedLocationIds.length > 0) {
+    const { error: stockLevelError } = await supabase.from("product_stock_levels").upsert(
+      selectedLocationIds.map((locationId) => ({
         org_id: context.orgId,
         product_id: createdProduct.id,
-        location_id: targetLocationId,
-        quantity: createdProduct.stock_quantity,
-      },
+        location_id: locationId,
+        quantity: locationId === targetLocationId ? createdProduct.stock_quantity : 0,
+      })),
       { onConflict: "product_id,location_id" }
     );
+    if (stockLevelError) {
+      await supabase.from("products").delete().eq("id", createdProduct.id).eq("org_id", context.orgId);
+      redirectWithError("/inventory/new", stockLevelError.message);
+    }
   }
 
   revalidatePath("/inventory");
   redirect("/inventory");
 }
 
+export async function assignBarcodeToProduct(productId: string): Promise<{ ok: true; barcode: string } | { ok: false; error: string }> {
+  if (!productId || !/^[0-9a-f-]{36}$/i.test(productId)) {
+    return { ok: false, error: "Select a valid product." };
+  }
+  if (!await canTabPermission("inventory", "products", "product_list", "edit")
+    || !await canPermission("inventory", "edit")) {
+    return { ok: false, error: "You do not have permission to assign product barcodes." };
+  }
+
+  const context = await getCurrentOrgContext();
+  if (!context) return { ok: false, error: "Your session expired. Sign in and try again." };
+
+  const supabase = await createClient();
+  const { data: product, error: productError } = await supabase
+    .from("products")
+    .select("id, location_id, barcode")
+    .eq("id", productId)
+    .eq("org_id", context.orgId)
+    .maybeSingle();
+  if (productError) {
+    console.error("Could not load product for barcode assignment:", productError.message);
+    return { ok: false, error: "Could not verify the selected product." };
+  }
+  if (!product) return { ok: false, error: "The selected product is not available in this organization." };
+  if (!canUseLocation(context, product.location_id)) {
+    return { ok: false, error: "You do not have access to this product's branch." };
+  }
+  if (product.barcode?.trim()) {
+    return { ok: false, error: "This product already has a barcode. Existing barcodes are never overwritten." };
+  }
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = `TS${randomInt(0, 100_000_000_000).toString().padStart(11, "0")}`;
+    const { data: duplicate, error: duplicateError } = await supabase
+      .from("products")
+      .select("id")
+      .eq("org_id", context.orgId)
+      .eq("barcode", candidate)
+      .maybeSingle();
+    if (duplicateError) {
+      console.error("Could not verify barcode uniqueness:", duplicateError.message);
+      return { ok: false, error: "Could not verify barcode availability." };
+    }
+    if (duplicate) continue;
+
+    let updateQuery = supabase.from("products")
+      .update({ barcode: candidate })
+      .eq("id", product.id)
+      .eq("org_id", context.orgId);
+    updateQuery = product.barcode === null
+      ? updateQuery.is("barcode", null)
+      : updateQuery.eq("barcode", "");
+    const { data: updated, error: updateError } = await updateQuery.select("barcode").maybeSingle();
+    if (updateError) {
+      console.error("Could not assign barcode to product:", updateError.message);
+      return { ok: false, error: "Could not save the generated barcode." };
+    }
+    if (updated?.barcode === candidate) {
+      revalidatePath("/inventory");
+      revalidatePath("/inventory/barcode-labels");
+      revalidatePath(`/inventory/${product.id}`);
+      return { ok: true, barcode: candidate };
+    }
+    return { ok: false, error: "This product was updated by another user. Refresh and try again." };
+  }
+
+  return { ok: false, error: "Could not generate a unique barcode. Please try again." };
+}
+
 export async function updateProduct(productId: string, formData: FormData): Promise<void> {
+  await requireTabPermission("inventory", "products", "product_list", "edit");
   const context = await getCurrentOrgContext();
   if (!context) redirectWithError(`/inventory/${productId}/edit`, "Your session expired — please sign in again.");
-  if (!can(context.role, "inventory.manage")) {
+  if (!await canPermission("inventory", "edit")) {
     redirectWithError(`/inventory/${productId}/edit`, "You don't have permission to edit products.");
   }
 
@@ -168,9 +292,42 @@ export async function updateProduct(productId: string, formData: FormData): Prom
   }
 
   const supabase = await createClient();
+  const { data: existingProduct, error: existingError } = await supabase
+    .from("products")
+    .select("location_id, product_category_id")
+    .eq("id", productId)
+    .eq("org_id", context.orgId)
+    .single();
+  if (existingError || !existingProduct) {
+    redirectWithError(`/inventory/${productId}/edit`, existingError?.message ?? "Product not found.");
+  }
+  if (fields.product_category_id) {
+    const { data: category, error: categoryError } = await supabase.from("product_categories")
+      .select("id, name, status").eq("id", fields.product_category_id).eq("org_id", context.orgId).maybeSingle();
+    const unchangedInactiveCategory = fields.product_category_id === existingProduct.product_category_id;
+    if (categoryError || !category || (category.status !== "active" && !unchangedInactiveCategory)) {
+      redirectWithError(`/inventory/${productId}/edit`, categoryError?.message ?? "Choose an active product category.");
+    }
+    fields.category = category.name;
+  } else if (fields.category) {
+    redirectWithError(`/inventory/${productId}/edit`, "Choose a category from the managed category list.");
+  }
+  const existingLocationIds = [
+    existingProduct.location_id,
+  ].filter(Boolean) as string[];
+  if (context.isBranchScoped && (
+    existingLocationIds.some((locationId) => !canUseLocation(context, locationId)) ||
+    (fields.location_id ? !canUseLocation(context, fields.location_id) : false) ||
+    (fields.location_ids ?? []).some((locationId) => !canUseLocation(context, locationId))
+  )) {
+    redirectWithError(`/inventory/${productId}/edit`, "You are not assigned to one or more selected branches.");
+  }
   const { error } = await supabase
     .from("products")
-    .update({ ...fields, updated_at: new Date().toISOString() })
+    .update({
+      ...(({ location_ids: _locationIds, ...productFields }) => productFields)(fields),
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", productId)
     .eq("org_id", context.orgId);
 
@@ -178,13 +335,27 @@ export async function updateProduct(productId: string, formData: FormData): Prom
     redirectWithError(`/inventory/${productId}/edit`, error.message);
   }
 
+  if (existingProduct.location_id) {
+    const { error: stockError } = await supabase
+      .from("product_stock_levels")
+      .upsert({
+        org_id: context.orgId,
+        product_id: productId,
+        location_id: existingProduct.location_id,
+        quantity: Math.max(0, Number(fields.stock_quantity ?? 0)),
+      }, { onConflict: "product_id,location_id" });
+    if (stockError) redirectWithError(`/inventory/${productId}/edit`, stockError.message);
+  }
+
   revalidatePath("/inventory");
+  revalidatePath(`/inventory/${productId}`);
   redirect("/inventory");
 }
 
 export async function deleteProduct(productId: string) {
+  await requireTabPermission("inventory", "products", "product_list", "delete");
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "inventory.manage")) {
+  if (!context || !await canPermission("inventory", "edit")) {
     return { error: "You don't have permission to remove products." };
   }
 
@@ -196,9 +367,20 @@ export async function deleteProduct(productId: string) {
   return { success: true };
 }
 
-export async function toggleProductActive(productId: string, isActive: boolean) {
+type ProductActivationResult = {
+  success?: boolean;
+  error?: string;
+  blocked?: { name: string; quantity: number }[];
+  deactivatedCount?: number;
+};
+
+export async function toggleProductActive(productId: string, isActive: boolean): Promise<ProductActivationResult> {
+  await requireTabPermission("inventory", "products", "product_list", "edit");
+  if (!isActive) {
+    return bulkDeactivateProducts([productId]);
+  }
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "inventory.manage")) {
+  if (!context || !await canPermission("inventory", "edit")) {
     return { error: "You don't have permission to update products." };
   }
 
@@ -215,9 +397,55 @@ export async function toggleProductActive(productId: string, isActive: boolean) 
   return { success: true };
 }
 
-export async function duplicateProduct(productId: string) {
+export async function bulkDeactivateProducts(productIds: string[]): Promise<ProductActivationResult> {
+  await requireTabPermission("inventory", "products", "product_list", "edit");
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "inventory.manage")) {
+  if (!context || !await canPermission("inventory", "edit")) {
+    return { error: "You don't have permission to deactivate products." };
+  }
+  if (context.isBranchScoped) {
+    return { error: "Organization-wide product changes require organization-wide branch access." };
+  }
+  const ids = [...new Set(productIds.filter(Boolean))];
+  if (!ids.length) return { error: "Select at least one product." };
+
+  const supabase = await createClient();
+  const [{ data: products, error: productsError }, { data: stockLevels, error: stockError }] = await Promise.all([
+    supabase.from("products").select("id, name, stock_quantity, is_active").eq("org_id", context.orgId).in("id", ids),
+    supabase.from("product_stock_levels").select("product_id, quantity").eq("org_id", context.orgId).in("product_id", ids),
+  ]);
+  if (productsError) return { error: productsError.message };
+  if (stockError) return { error: stockError.message };
+  if ((products ?? []).length !== ids.length) return { error: "One or more selected products could not be found." };
+
+  const levelTotals = new Map<string, number>();
+  for (const level of stockLevels ?? []) {
+    levelTotals.set(level.product_id, (levelTotals.get(level.product_id) ?? 0) + Number(level.quantity ?? 0));
+  }
+  const blocked = (products ?? [])
+    .map((product) => ({ name: product.name, quantity: Math.max(Number(product.stock_quantity ?? 0), levelTotals.get(product.id) ?? 0) }))
+    .filter((product) => product.quantity > 0);
+  if (blocked.length) {
+    return {
+      error: `Cannot deactivate ${blocked.length} product${blocked.length === 1 ? "" : "s"} while stock is available: ${blocked.map((product) => `${product.name} (${product.quantity})`).join(", ")}.`,
+      blocked,
+    };
+  }
+
+  const { error: updateError } = await supabase
+    .from("products")
+    .update({ is_active: false, updated_at: new Date().toISOString() })
+    .eq("org_id", context.orgId)
+    .in("id", ids);
+  if (updateError) return { error: updateError.message };
+  revalidatePath("/inventory");
+  return { success: true, deactivatedCount: ids.length };
+}
+
+export async function duplicateProduct(productId: string) {
+  await requireTabPermission("inventory", "products", "add_product", "create");
+  const context = await getCurrentOrgContext();
+  if (!context || !await canPermission("inventory", "edit")) {
     return { error: "You don't have permission to add products." };
   }
 
@@ -301,8 +529,9 @@ export interface BulkImportResult {
 }
 
 export async function bulkImportProducts(rows: BulkImportRow[]): Promise<BulkImportResult> {
+  await requireTabPermission("inventory", "products", "import_products", "import");
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "inventory.manage")) {
+  if (!context || !await canPermission("inventory", "edit")) {
     return { imported: 0, skipped: rows.map((_, i) => ({ row: i + 1, reason: "Not permitted" })) };
   }
 
@@ -378,8 +607,9 @@ export interface UploadProductImageResult {
 }
 
 export async function uploadProductImage(formData: FormData): Promise<UploadProductImageResult> {
+  await requireTabPermission("inventory", "products", "product_list", "edit");
   const context = await getCurrentOrgContext();
-  if (!context || !can(context.role, "inventory.manage")) {
+  if (!context || !await canPermission("inventory", "edit")) {
     return { error: "You don't have permission to add products." };
   }
 
@@ -406,12 +636,468 @@ export async function uploadProductImage(formData: FormData): Promise<UploadProd
 // type-to-filter datalists — real data, not a fixed hardcoded list.
 // ---------------------------------------------------------------------------
 
-export async function getCategoryAndBrandOptions(): Promise<{ categories: string[]; brands: string[] }> {
-  const context = await getCurrentOrgContext();
-  if (!context) return { categories: [], brands: [] };
-  const supabase = await createClient();
-  const { data } = await supabase.from("products").select("category, brand").eq("org_id", context.orgId);
-  const categories = Array.from(new Set((data ?? []).map((p) => p.category).filter(Boolean))) as string[];
-  const brands = Array.from(new Set((data ?? []).map((p) => p.brand).filter(Boolean))) as string[];
-  return { categories: categories.sort(), brands: brands.sort() };
+export interface ProductCategoryOption {
+  id: string;
+  name: string;
+  status: "active" | "inactive";
 }
+
+export async function getCategoryAndBrandOptions(): Promise<{ categories: ProductCategoryOption[]; brands: string[] }> {
+  const context = await getCurrentOrgContext();
+  if (!context || !await canTabPermission("inventory", "products", "add_product", "view")) return { categories: [], brands: [] };
+  const supabase = await createClient();
+  const [{ data: categories, error: categoryError }, { data: products, error: productsError }] = await Promise.all([
+    supabase.from("product_categories").select("id, name, status").eq("org_id", context.orgId).order("display_order").order("name"),
+    supabase.from("products").select("brand").eq("org_id", context.orgId),
+  ]);
+  if (categoryError) throw new Error(`Unable to load product categories: ${categoryError.message}`);
+  if (productsError) throw new Error(`Unable to load product brands: ${productsError.message}`);
+  const brands = Array.from(new Set((products ?? []).map((p) => p.brand).filter(Boolean))) as string[];
+  return {
+    categories: (categories ?? []).map((category) => ({ id: category.id, name: category.name, status: category.status as "active" | "inactive" })),
+    brands: brands.sort(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Product Location Management (Add to Locations & Remove from Location)
+// ---------------------------------------------------------------------------
+
+export interface BulkAddLocationResult {
+  ok: boolean;
+  error?: string;
+  locationName?: string;
+  importedCount: number;
+  skippedCount: number;
+  skippedProducts: { id: string; name: string; sku: string; reason: string }[];
+  importedProducts: { id: string; name: string; sku: string }[];
+}
+
+async function bulkAddProductsToSingleLocation(
+  productIds: string[],
+  locationId: string
+): Promise<BulkAddLocationResult> {
+  const context = await getCurrentOrgContext();
+  if (!context || !await canPermission("inventory", "edit")) {
+    return { ok: false, error: "You don't have permission to manage product locations.", importedCount: 0, skippedCount: 0, skippedProducts: [], importedProducts: [] };
+  }
+
+  if (!productIds || productIds.length === 0) {
+    return { ok: false, error: "No products selected.", importedCount: 0, skippedCount: 0, skippedProducts: [], importedProducts: [] };
+  }
+
+  if (!locationId) {
+    return { ok: false, error: "Please select a target location.", importedCount: 0, skippedCount: 0, skippedProducts: [], importedProducts: [] };
+  }
+
+  const supabase = await createClient();
+
+  // 1. Fetch location details
+  const { data: location, error: locError } = await supabase
+    .from("business_locations")
+    .select("id, name")
+    .eq("id", locationId)
+    .eq("org_id", context.orgId)
+    .single();
+
+  if (locError || !location) {
+    return { ok: false, error: "Target location not found.", importedCount: 0, skippedCount: 0, skippedProducts: [], importedProducts: [] };
+  }
+
+  // 2. Fetch selected products
+  const { data: selectedProducts, error: prodError } = await supabase
+    .from("products")
+    .select("id, name, sku, stock_quantity, location_id")
+    .in("id", productIds)
+    .eq("org_id", context.orgId);
+
+  if (prodError || !selectedProducts || selectedProducts.length === 0) {
+    return { ok: false, error: "Selected products could not be retrieved.", importedCount: 0, skippedCount: 0, skippedProducts: [], importedProducts: [] };
+  }
+
+  // 3. Find existing stock levels at target location to check for duplicate SKUs
+  const { data: existingStockLevels } = await supabase
+    .from("product_stock_levels")
+    .select("product_id, products(sku)")
+    .eq("location_id", locationId)
+    .eq("org_id", context.orgId);
+
+  const existingProductIds = new Set((existingStockLevels ?? []).map((s) => s.product_id));
+  const existingSkus = new Set(
+    (existingStockLevels ?? []).map((s) => {
+      const prod = Array.isArray(s.products) ? s.products[0] : s.products;
+      return prod?.sku;
+    }).filter(Boolean)
+  );
+
+  const importedProducts: { id: string; name: string; sku: string }[] = [];
+  const skippedProducts: { id: string; name: string; sku: string; reason: string }[] = [];
+
+  for (const prod of selectedProducts) {
+    const isAlreadyAtLocation = existingProductIds.has(prod.id) || existingSkus.has(prod.sku) || prod.location_id === locationId;
+
+    if (isAlreadyAtLocation) {
+      skippedProducts.push({
+        id: prod.id,
+        name: prod.name,
+        sku: prod.sku,
+        reason: `SKU already exists in ${location.name}`,
+      });
+    } else {
+      // Create location record in product_stock_levels with 0 units
+      const { error: insertError } = await supabase.from("product_stock_levels").insert({
+        org_id: context.orgId,
+        product_id: prod.id,
+        location_id: locationId,
+        quantity: 0,
+      });
+
+      if (!insertError) {
+        importedProducts.push({
+          id: prod.id,
+          name: prod.name,
+          sku: prod.sku,
+        });
+        existingProductIds.add(prod.id);
+        existingSkus.add(prod.sku);
+
+        // If product didn't have any location_id set, assign this as primary
+        if (!prod.location_id) {
+          await supabase.from("products").update({ location_id: locationId }).eq("id", prod.id);
+        }
+      } else {
+        skippedProducts.push({
+          id: prod.id,
+          name: prod.name,
+          sku: prod.sku,
+          reason: insertError.message || "Failed to add to location",
+        });
+      }
+    }
+  }
+
+  // Log in audit_logs
+  try {
+    await supabase.from("audit_logs").insert({
+      org_id: context.orgId,
+      actor_id: context.userId,
+      action: "products.bulk_add_to_location",
+      entity_type: "business_locations",
+      entity_id: locationId,
+      metadata: {
+        location_id: locationId,
+        location_name: location.name,
+        imported_count: importedProducts.length,
+        skipped_count: skippedProducts.length,
+        imported_skus: importedProducts.map((p) => p.sku),
+      },
+    });
+  } catch (err) {
+    console.error("Audit log error on bulk add:", err);
+  }
+
+  revalidatePath("/inventory");
+  return {
+    ok: true,
+    locationName: location.name,
+    importedCount: importedProducts.length,
+    skippedCount: skippedProducts.length,
+    importedProducts,
+    skippedProducts,
+  };
+}
+
+export async function bulkAddProductsToLocation(
+  productIds: string[],
+  locationIds: string | string[]
+): Promise<BulkAddLocationResult> {
+  if (!await canTabPermission("inventory", "products", "product_locations", "edit")) {
+    return { ok: false, error: "You don't have permission to manage product locations.", importedProducts: [], skippedProducts: [], importedCount: 0, skippedCount: 0 };
+  }
+  const destinations = [...new Set((Array.isArray(locationIds) ? locationIds : [locationIds]).filter(Boolean))];
+  if (destinations.length <= 1) {
+    return bulkAddProductsToSingleLocation(productIds, destinations[0] ?? "");
+  }
+
+  const results = await Promise.all(destinations.map((locationId) => bulkAddProductsToSingleLocation(productIds, locationId)));
+  const failed = results.find((result) => !result.ok);
+  const importedProducts = results.flatMap((result) => result.importedProducts);
+  const skippedProducts = results.flatMap((result) => result.skippedProducts);
+  const locationNames = results.map((result) => result.locationName).filter(Boolean);
+
+  if (failed && importedProducts.length === 0) {
+    return failed;
+  }
+
+  return {
+    ok: !failed,
+    error: failed ? `Some locations could not be updated: ${failed.error}` : undefined,
+    locationName: locationNames.join(", "),
+    importedCount: importedProducts.length,
+    skippedCount: skippedProducts.length,
+    importedProducts,
+    skippedProducts,
+  };
+}
+
+export interface ProductValidationResult {
+  id: string;
+  name: string;
+  sku: string;
+  blocked: boolean;
+  reason?: string;
+}
+
+export interface ValidationRemoveResult {
+  ok: boolean;
+  error?: string;
+  locationName?: string;
+  products: ProductValidationResult[];
+  removableCount: number;
+  blockedCount: number;
+}
+
+export async function validateRemoveProductsFromLocation(
+  productIds: string[],
+  locationId: string
+): Promise<ValidationRemoveResult> {
+  const context = await getCurrentOrgContext();
+  if (!context || !await canTabPermission("inventory", "products", "product_locations", "edit")) {
+    return { ok: false, error: "You don't have permission to manage product locations.", products: [], removableCount: 0, blockedCount: 0 };
+  }
+
+  if (!productIds || productIds.length === 0 || !locationId) {
+    return { ok: false, error: "Products and target location are required.", products: [], removableCount: 0, blockedCount: 0 };
+  }
+
+  const supabase = await createClient();
+
+  const { data: location } = await supabase
+    .from("business_locations")
+    .select("id, name")
+    .eq("id", locationId)
+    .eq("org_id", context.orgId)
+    .single();
+
+  const { data: selectedProducts } = await supabase
+    .from("products")
+    .select("id, name, sku, location_id")
+    .in("id", productIds)
+    .eq("org_id", context.orgId);
+
+  if (!selectedProducts || selectedProducts.length === 0) {
+    return { ok: false, error: "No matching products found.", products: [], removableCount: 0, blockedCount: 0 };
+  }
+
+  // Check stock levels at this location
+  const { data: stockLevels } = await supabase
+    .from("product_stock_levels")
+    .select("product_id, quantity")
+    .in("product_id", productIds)
+    .eq("location_id", locationId)
+    .eq("org_id", context.orgId);
+
+  const stockMap = new Map((stockLevels ?? []).map((s) => [s.product_id, s.quantity]));
+
+  // A product with any historical reference cannot be removed. Checking the
+  // item tables directly avoids relying on optional location relationships and
+  // prevents a product with history at another location from being detached.
+  const [
+    saleRows,
+    purchaseRows,
+    transferRows,
+    adjustmentRows,
+    saleReturnRows,
+    purchaseReturnRows,
+    stockRequestRows,
+    customerOrderRows,
+    auditRows,
+  ] = await Promise.all([
+    supabase.from("sale_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("purchase_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("stock_transfer_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("stock_adjustment_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("sale_return_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("purchase_return_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("stock_request_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("customer_order_items").select("product_id").in("product_id", productIds).eq("org_id", context.orgId),
+    supabase.from("audit_logs").select("entity_id").in("entity_id", productIds).eq("org_id", context.orgId),
+  ]);
+
+  const historyError = [
+    saleRows,
+    purchaseRows,
+    transferRows,
+    adjustmentRows,
+    saleReturnRows,
+    purchaseReturnRows,
+    stockRequestRows,
+    customerOrderRows,
+    auditRows,
+  ].find((result) => result.error);
+  if (historyError) {
+    const historyMessage = historyError.error?.message ?? "unknown database error";
+    return {
+      ok: false,
+      error: `Could not validate product history: ${historyMessage}`,
+      products: [],
+      removableCount: 0,
+      blockedCount: 0,
+    };
+  }
+
+  const salesProductIds = new Set((saleRows.data ?? []).map((r) => r.product_id));
+  const purchaseProductIds = new Set((purchaseRows.data ?? []).map((r) => r.product_id));
+  const transferProductIds = new Set((transferRows.data ?? []).map((r) => r.product_id));
+  const adjustmentProductIds = new Set((adjustmentRows.data ?? []).map((r) => r.product_id));
+  const saleReturnProductIds = new Set((saleReturnRows.data ?? []).map((r) => r.product_id));
+  const purchaseReturnProductIds = new Set((purchaseReturnRows.data ?? []).map((r) => r.product_id));
+  const stockRequestProductIds = new Set((stockRequestRows.data ?? []).map((r) => r.product_id));
+  const customerOrderProductIds = new Set((customerOrderRows.data ?? []).map((r) => r.product_id));
+  const auditProductIds = new Set((auditRows.data ?? []).map((r) => r.entity_id).filter((id): id is string => id !== null));
+
+  const validationList: ProductValidationResult[] = [];
+
+  for (const prod of selectedProducts) {
+    const currentStock = stockMap.get(prod.id) ?? 0;
+    let blocked = false;
+    let reason = "";
+
+    if (currentStock > 0) {
+      blocked = true;
+      reason = `Has stock on hand (${currentStock} units)`;
+    } else if (salesProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has sales history";
+    } else if (purchaseProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has purchase history";
+    } else if (transferProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has stock movements";
+    } else if (adjustmentProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has stock adjustments";
+    } else if (saleReturnProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has return history";
+    } else if (purchaseReturnProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has purchase return history";
+    } else if (stockRequestProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has stock request history";
+    } else if (customerOrderProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has customer order history";
+    } else if (auditProductIds.has(prod.id)) {
+      blocked = true;
+      reason = "Has audit history";
+    }
+
+    validationList.push({
+      id: prod.id,
+      name: prod.name,
+      sku: prod.sku,
+      blocked,
+      reason: blocked ? reason : undefined,
+    });
+  }
+
+  const blockedCount = validationList.filter((p) => p.blocked).length;
+  const removableCount = validationList.length - blockedCount;
+
+  return {
+    ok: true,
+    locationName: location?.name ?? "Selected Location",
+    products: validationList,
+    removableCount,
+    blockedCount,
+  };
+}
+
+export interface BulkRemoveLocationResult {
+  ok: boolean;
+  error?: string;
+  removedCount: number;
+  blockedCount: number;
+  blockedProducts: { id: string; name: string; sku: string; reason: string }[];
+  removedProducts: { id: string; name: string; sku: string }[];
+}
+
+export async function bulkRemoveProductsFromLocation(
+  productIds: string[],
+  locationId: string
+): Promise<BulkRemoveLocationResult> {
+  if (!await canTabPermission("inventory", "products", "product_locations", "edit")) {
+    return { ok: false, error: "You don't have permission to manage product locations.", removedCount: 0, blockedCount: 0, blockedProducts: [], removedProducts: [] };
+  }
+  const validation = await validateRemoveProductsFromLocation(productIds, locationId);
+  if (!validation.ok) {
+    return { ok: false, error: validation.error, removedCount: 0, blockedCount: 0, blockedProducts: [], removedProducts: [] };
+  }
+
+  const context = await getCurrentOrgContext();
+  if (!context) return { ok: false, error: "Session expired", removedCount: 0, blockedCount: 0, blockedProducts: [], removedProducts: [] };
+
+  const supabase = await createClient();
+
+  const allowed = validation.products.filter((p) => !p.blocked);
+  const blocked = validation.products.filter((p) => p.blocked).map((p) => ({
+    id: p.id,
+    name: p.name,
+    sku: p.sku,
+    reason: p.reason ?? "Has transaction history",
+  }));
+
+  const removedProducts: { id: string; name: string; sku: string }[] = [];
+
+  for (const item of allowed) {
+    // Delete location stock level row
+    const { error: delError } = await supabase
+      .from("product_stock_levels")
+      .delete()
+      .eq("product_id", item.id)
+      .eq("location_id", locationId)
+      .eq("org_id", context.orgId);
+
+    if (!delError) {
+      removedProducts.push({ id: item.id, name: item.name, sku: item.sku });
+      // If product's primary location_id was this location, set it to another location or null
+      await supabase
+        .from("products")
+        .update({ location_id: null })
+        .eq("id", item.id)
+        .eq("location_id", locationId);
+    }
+  }
+
+  // Audit log
+  try {
+    await supabase.from("audit_logs").insert({
+      org_id: context.orgId,
+      actor_id: context.userId,
+      action: "products.remove_from_location",
+      entity_type: "business_locations",
+      entity_id: locationId,
+      metadata: {
+        location_id: locationId,
+        location_name: validation.locationName,
+        removed_count: removedProducts.length,
+        blocked_count: blocked.length,
+        removed_skus: removedProducts.map((p) => p.sku),
+      },
+    });
+  } catch (err) {
+    console.error("Audit log error on remove:", err);
+  }
+
+  revalidatePath("/inventory");
+  return {
+    ok: true,
+    removedCount: removedProducts.length,
+    blockedCount: blocked.length,
+    blockedProducts: blocked,
+    removedProducts,
+  };
+}

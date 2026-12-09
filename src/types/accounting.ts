@@ -49,8 +49,9 @@ export interface BankAccountItem {
   id: string;
   name: string;
   accountNumber?: string;
+  logoUrl?: string;
   bankName: string;
-  type: "cash" | "checking" | "savings" | "mobile_money";
+  type: "cash" | "checking" | "savings" | "mobile_money" | "card" | "other";
   bookBalance: number;
   statementBalance: number;
   difference: number;
@@ -66,7 +67,15 @@ export interface BankStatementTransaction {
   amount: number;
   type: "deposit" | "withdrawal";
   matched: boolean;
-  matchedJournalId?: string;
+  matchedTransactionId?: string;
+}
+
+export interface BankBookTransaction {
+  id: string;
+  date: string;
+  description: string;
+  amount: number;
+  type: "deposit" | "withdrawal";
 }
 
 export interface AccountsReceivableItem {
@@ -74,6 +83,7 @@ export interface AccountsReceivableItem {
   customerName: string;
   customerId?: string;
   invoiceNumber: string;
+  locationId?: string | null;
   issueDate: string;
   dueDate: string;
   totalAmount: number;
@@ -183,6 +193,7 @@ export interface TaxRateConfig {
 }
 
 export interface TaxFilingSummary {
+  id?: string;
   period: string;
   grossSales: number;
   exemptSales: number;
@@ -195,6 +206,8 @@ export interface TaxFilingSummary {
   inputTaxDeductions: number;
   withholdingTaxCredited: number;
   netTaxPayable: number;
+  filedAt?: string;
+  filedBy?: string | null;
 }
 
 export interface AccountingSettings {

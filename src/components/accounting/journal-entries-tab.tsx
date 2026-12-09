@@ -17,23 +17,30 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
+import { formatCurrencyAmount } from "@/lib/currency";
 import type { JournalEntry, JournalLineItem } from "@/types/accounting";
+import { createManualJournal } from "@/app/(dashboard)/accounting/actions";
+import { updateJournalStatus } from "@/app/(dashboard)/accounting/actions";
 
 interface JournalEntriesTabProps {
+  initialJournalEntries?: JournalEntry[];
+  initialAccounts?: import("@/types/accounting").AccountingAccount[];
   initialOpenNewModal?: boolean;
   onModalClosed?: () => void;
+  dateFrom?: string;
+  dateTo?: string;
+  orgName?: string;
 }
 
-export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }: JournalEntriesTabProps) {
+export function JournalEntriesTab({ initialJournalEntries = [], initialAccounts = [], initialOpenNewModal = false, onModalClosed, dateFrom, dateTo, orgName = "Organization" }: JournalEntriesTabProps) {
   const {
-    journalEntries,
-    accounts,
     currentCurrency,
+    currencyConfig,
     currentBranch,
     createJournalEntry,
-    postJournalEntry,
-    reverseJournalEntry,
   } = useAccountingStore();
+  const journalEntries = initialJournalEntries;
+  const accounts = initialAccounts;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -64,13 +71,14 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
   ]);
 
   const filteredEntries = journalEntries.filter((j) => {
+    const matchesDate = (!dateFrom || j.date >= dateFrom) && (!dateTo || j.date <= dateTo);
     const matchesStatus = statusFilter === "all" || j.status === statusFilter;
     const matchesBranch = branchFilter === "all" || j.branch === branchFilter;
     const matchesSearch =
       j.entryNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.reference.toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.description.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesStatus && matchesBranch && matchesSearch;
+    return matchesDate && matchesStatus && matchesBranch && matchesSearch;
   });
 
   // Calculate dynamic totals for active line items in modal
@@ -78,6 +86,7 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
   const totalCredit = lines.reduce((sum, l) => sum + (Number(l.credit) || 0), 0);
   const difference = Math.abs(totalDebit - totalCredit);
   const isBalanced = difference < 0.01 && totalDebit > 0;
+  const money = (value: number) => formatCurrencyAmount(value, currencyConfig);
 
   const handleAddLine = () => {
     setLines([
@@ -109,38 +118,29 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
     setLines(updated);
   };
 
-  const handleSaveEntry = (postNow: boolean) => {
+  const handleSaveEntry = async (postNow: boolean) => {
     if (!entryDesc || !isBalanced) return;
 
-    const formattedLines: JournalLineItem[] = lines
+    const formattedLines = lines
       .filter((l) => l.accountId && (Number(l.debit) > 0 || Number(l.credit) > 0))
-      .map((l, idx) => {
-        const acc = accounts.find((a) => a.id === l.accountId);
-        return {
-          id: `line-${Date.now()}-${idx}`,
-          accountId: l.accountId,
-          accountCode: acc?.code || "0000",
-          accountName: acc?.name || "Unknown",
-          debit: Number(l.debit) || 0,
-          credit: Number(l.credit) || 0,
-          description: l.description || entryDesc,
-        };
-      });
-
-    createJournalEntry(
-      {
-        date: entryDate,
-        branch: entryBranch,
-        reference: entryRef || "REF-MANUAL",
-        description: entryDesc,
-        status: postNow ? "posted" : "draft",
-        lines: formattedLines,
-        totalDebit,
-        totalCredit,
-        sourceModule: "Manual Journal",
-      },
-      postNow
-    );
+      .map((l) => ({
+        accountId: l.accountId,
+        debit: Number(l.debit) || 0,
+        credit: Number(l.credit) || 0,
+        description: l.description || entryDesc,
+      }));
+    const result = await createManualJournal({
+      date: entryDate,
+      locationId: null,
+      reference: entryRef || "REF-MANUAL",
+      description: entryDesc,
+      status: postNow ? "posted" : "draft",
+      lines: formattedLines,
+    });
+    if (!result.ok) {
+      console.error(result.error);
+      return;
+    }
 
     setIsNewModalOpen(false);
     if (onModalClosed) onModalClosed();
@@ -158,7 +158,9 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
 
   const handleConfirmReverse = () => {
     if (!reverseTarget) return;
-    reverseJournalEntry(reverseTarget.id, reverseReason || "Manual correction");
+    updateJournalStatus(reverseTarget.id, "reversed", reverseReason || "Manual correction").then((result) => {
+      if (!result.ok) console.error(result.error);
+    });
     setReverseTarget(null);
     setReverseReason("");
   };
@@ -315,10 +317,10 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                       {entry.description}
                     </td>
                     <td className="px-4 py-3 text-right font-display font-semibold text-slate-900 dark:text-white">
-                      {entry.totalDebit.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      {money(entry.totalDebit)}
                     </td>
                     <td className="px-4 py-3 text-right font-display font-semibold text-slate-900 dark:text-white">
-                      {entry.totalCredit.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      {money(entry.totalCredit)}
                     </td>
                     <td className="px-4 py-3 text-center">
                       <span
@@ -346,7 +348,10 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                         {entry.status === "draft" && (
                           <button
                             title="Post Entry to Ledger"
-                            onClick={() => postJournalEntry(entry.id)}
+                            onClick={async () => {
+                              const result = await updateJournalStatus(entry.id, "posted");
+                              if (!result.ok) console.error(result.error);
+                            }}
                             className="rounded-lg p-1 text-emerald-600 hover:bg-emerald-50"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
@@ -374,45 +379,45 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
 
       {/* ── Create Journal Entry Modal (Double-Entry Form with Debits = Credits Guard) ── */}
       {isNewModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800 shrink-0">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-3xl overflow-hidden rounded-2xl border border-ledger-200 bg-white text-ink-900 shadow-2xl dark:border-ledger-700 dark:bg-slate-900 dark:text-white max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-ledger-100 bg-slate-50/75 px-6 py-4 shrink-0 dark:border-ledger-800 dark:bg-slate-800/50">
               <div>
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="font-display text-base font-bold text-ink-900 dark:text-white">
                   New Journal Entry
                 </h3>
-                <p className="text-xs text-slate-400">Double-entry accounting transaction voucher</p>
+                <p className="text-xs text-ledger-500 dark:text-ledger-400">Double-entry accounting transaction voucher</p>
               </div>
               <button
                 onClick={() => {
                   setIsNewModalOpen(false);
                   if (onModalClosed) onModalClosed();
                 }}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                className="rounded-lg p-1 text-ledger-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-4 flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+            <div className="flex-1 overflow-y-auto space-y-4 bg-white p-6 pt-4 text-xs dark:bg-slate-900">
               {/* Header Fields */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Date *</label>
+                  <label className="font-medium text-slate-700 dark:text-ledger-300">Date *</label>
                   <input
                     type="date"
                     required
                     value={entryDate}
                     onChange={(e) => setEntryDate(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700"
                   />
                 </div>
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Branch *</label>
+                  <label className="font-medium text-slate-700 dark:text-ledger-300">Branch *</label>
                   <select
                     value={entryBranch}
                     onChange={(e) => setEntryBranch(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700"
                   >
                     <option value="Main Branch">Main Branch</option>
                     <option value="Kumasi Branch">Kumasi Branch</option>
@@ -420,42 +425,42 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                   </select>
                 </div>
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Reference</label>
+                  <label className="font-medium text-slate-700 dark:text-ledger-300">Reference</label>
                   <input
                     type="text"
                     placeholder="e.g. INV-2026-901"
                     value={entryRef}
                     onChange={(e) => setEntryRef(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700"
                   />
                 </div>
                 <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Currency</label>
+                  <label className="font-medium text-slate-700 dark:text-ledger-300">Currency</label>
                   <input
                     type="text"
                     disabled
                     value={currentCurrency}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="font-medium text-slate-700 dark:text-slate-300">Description / Memo *</label>
+                <label className="font-medium text-slate-700 dark:text-ledger-300">Description / Memo *</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Sales revenue settlement or purchase invoice clearing"
                   value={entryDesc}
                   onChange={(e) => setEntryDesc(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700"
                 />
               </div>
 
               {/* Dynamic Line Items Grid */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="rounded-xl border border-ledger-200 bg-slate-50/50 p-3 dark:border-ledger-700 dark:bg-slate-800/60">
                 <div className="flex items-center justify-between pb-2">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">Accounting Lines</span>
+                  <span className="font-semibold text-slate-700 dark:text-ledger-300">Accounting Lines</span>
                   <button
                     type="button"
                     onClick={handleAddLine}
@@ -473,7 +478,7 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                         <select
                           value={line.accountId}
                           onChange={(e) => handleLineChange(idx, "accountId", e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-600"
                         >
                           <option value="">Select Account...</option>
                           {accounts.map((a) => (
@@ -491,7 +496,7 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                           placeholder="Line description (optional)"
                           value={line.description}
                           onChange={(e) => handleLineChange(idx, "description", e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-600"
                         />
                       </div>
 
@@ -503,7 +508,7 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                           placeholder="Debit (0.00)"
                           value={line.debit}
                           onChange={(e) => handleLineChange(idx, "debit", e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-right text-xs font-mono font-medium outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-right text-xs font-mono font-medium text-slate-900 outline-none focus:border-blue-600"
                         />
                       </div>
 
@@ -515,7 +520,7 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                           placeholder="Credit (0.00)"
                           value={line.credit}
                           onChange={(e) => handleLineChange(idx, "credit", e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-right text-xs font-mono font-medium outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-right text-xs font-mono font-medium text-slate-900 outline-none focus:border-blue-600"
                         />
                       </div>
 
@@ -533,26 +538,24 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                 </div>
 
                 {/* Validation & Balance Summary */}
-                <div className="mt-4 flex flex-col gap-2 rounded-xl bg-white p-3 border border-slate-200 dark:border-slate-700 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mt-4 flex flex-col gap-2 rounded-xl border border-ledger-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between dark:border-ledger-700 dark:bg-slate-900">
                   <div className="flex items-center gap-2">
                     {isBalanced ? (
                       <span className="flex items-center gap-1.5 text-emerald-600 font-semibold">
-                        <CheckCircle2 className="h-4 w-4" /> Entry is balanced! (Total: {currentCurrency}{" "}
-                        {totalDebit.toLocaleString("en-US", { minimumFractionDigits: 2 })})
+                        <CheckCircle2 className="h-4 w-4" /> Entry is balanced! (Total: {money(totalDebit)})
                       </span>
                     ) : (
                       <span className="flex items-center gap-1.5 text-rose-500 font-semibold">
-                        <AlertCircle className="h-4 w-4" /> Unbalanced by {currentCurrency}{" "}
-                        {difference.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        <AlertCircle className="h-4 w-4" /> Unbalanced by {money(difference)}
                       </span>
                     )}
                   </div>
 
                   <div className="flex items-center gap-4 text-xs font-mono">
-                    <span className="text-slate-600 dark:text-slate-300">
+                    <span className="text-slate-600 dark:text-ledger-300">
                       Total Debit: <b className="text-slate-900 dark:text-white">{totalDebit.toFixed(2)}</b>
                     </span>
-                    <span className="text-slate-600 dark:text-slate-300">
+                    <span className="text-slate-600 dark:text-ledger-300">
                       Total Credit: <b className="text-slate-900 dark:text-white">{totalCredit.toFixed(2)}</b>
                     </span>
                   </div>
@@ -561,14 +564,14 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
             </div>
 
             {/* Footer Buttons */}
-            <div className="mt-4 flex items-center justify-end gap-2.5 border-t border-slate-100 pt-3 dark:border-slate-800 shrink-0">
+            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-ledger-100 bg-slate-50/75 px-6 py-3.5 dark:border-ledger-800 dark:bg-slate-800/50">
               <button
                 type="button"
                 onClick={() => {
                   setIsNewModalOpen(false);
                   if (onModalClosed) onModalClosed();
                 }}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -606,7 +609,7 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                   <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
                     Journal Voucher
                   </h3>
-                  <p className="text-xs text-slate-500">ThinkSales Pro ERP System</p>
+                  <p className="text-xs text-slate-500">{orgName}</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -668,10 +671,10 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                       </td>
                       <td className="p-2.5 text-slate-600 dark:text-slate-400">{l.description || "-"}</td>
                       <td className="p-2.5 text-right font-mono font-semibold">
-                        {l.debit > 0 ? l.debit.toLocaleString("en-US", { minimumFractionDigits: 2 }) : "-"}
+                        {l.debit > 0 ? money(l.debit) : "-"}
                       </td>
                       <td className="p-2.5 text-right font-mono font-semibold">
-                        {l.credit > 0 ? l.credit.toLocaleString("en-US", { minimumFractionDigits: 2 }) : "-"}
+                        {l.credit > 0 ? money(l.credit) : "-"}
                       </td>
                     </tr>
                   ))}
@@ -680,10 +683,10 @@ export function JournalEntriesTab({ initialOpenNewModal = false, onModalClosed }
                       Total:
                     </td>
                     <td className="p-2.5 text-right font-mono text-slate-900 dark:text-white">
-                      {viewVoucher.totalDebit.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      {money(viewVoucher.totalDebit)}
                     </td>
                     <td className="p-2.5 text-right font-mono text-slate-900 dark:text-white">
-                      {viewVoucher.totalCredit.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      {money(viewVoucher.totalCredit)}
                     </td>
                   </tr>
                 </tbody>

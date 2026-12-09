@@ -14,23 +14,29 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
+import { formatCurrencyAmount } from "@/lib/currency";
 import type { AccountsPayableItem } from "@/types/accounting";
+import type { BankAccountItem } from "@/types/accounting";
+import { recordPurchasePayment, schedulePurchasePayment } from "@/app/(dashboard)/purchases/actions";
+import { useRouter } from "next/navigation";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
 
 interface AccountsPayableTabProps {
+  initialPayables?: AccountsPayableItem[];
+  initialBankAccounts?: BankAccountItem[];
+  initialBranches?: string[];
   initialOpenBillModal?: boolean;
   onModalClosed?: () => void;
 }
 
-export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed }: AccountsPayableTabProps) {
+export function AccountsPayableTab({ initialPayables, initialBankAccounts = [], initialBranches = [], initialOpenBillModal = false, onModalClosed }: AccountsPayableTabProps) {
   const {
-    payables,
-    bankAccounts,
     currentCurrency,
+    currencyConfig,
     currentBranch,
-    createSupplierBill,
-    recordSupplierPayment,
-    scheduleSupplierPayment,
   } = useAccountingStore();
+  const router = useRouter();
+  const payables = initialPayables ?? [];
 
   const [searchQuery, setSearchQuery] = useState("");
   const [agingFilter, setAgingFilter] = useState<string>("all");
@@ -40,7 +46,9 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
   const [isBillModalOpen, setIsBillModalOpen] = useState(initialOpenBillModal);
   const [paymentTarget, setPaymentTarget] = useState<AccountsPayableItem | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<number>(0);
-  const [paymentBankId, setPaymentBankId] = useState(bankAccounts[1]?.id || bankAccounts[0]?.id || "");
+  const [paymentBankId, setPaymentBankId] = useState(initialBankAccounts[0]?.id ?? "");
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
 
   const [scheduleTarget, setScheduleTarget] = useState<AccountsPayableItem | null>(null);
   const [scheduleDate, setScheduleDate] = useState("");
@@ -53,7 +61,11 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
   const [billDate, setBillDate] = useState(new Date().toISOString().slice(0, 10));
   const [billDueDate, setBillDueDate] = useState("");
   const [billTotal, setBillTotal] = useState<number>(0);
-  const [billBranch, setBillBranch] = useState(currentBranch || "Main Branch");
+  const [billBranch, setBillBranch] = useState(currentBranch || initialBranches[0] || "");
+
+  React.useEffect(() => {
+    if (initialOpenBillModal) router.push("/purchases/new");
+  }, [initialOpenBillModal, router]);
 
   const filteredPayables = payables.filter((p) => {
     const matchesAging = agingFilter === "all" || p.status === agingFilter;
@@ -65,45 +77,51 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
   });
 
   const totalOutstanding = payables.reduce((sum, p) => sum + p.outstandingAmount, 0);
+  const money = (value: number) => formatCurrencyAmount(value, currencyConfig);
 
   const handleCreateBill = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!billSupplier || billTotal <= 0) return;
-
-    createSupplierBill({
-      supplierName: billSupplier,
-      billNumber: "",
-      billDate,
-      dueDate: billDueDate || billDate,
-      totalAmount: billTotal,
-      outstandingAmount: billTotal,
-      branch: billBranch,
-    });
-
-    setIsBillModalOpen(false);
-    if (onModalClosed) onModalClosed();
-    setBillSupplier("");
-    setBillTotal(0);
+    router.push("/purchases/new");
   };
 
   const handleOpenPayment = (bill: AccountsPayableItem) => {
+    setPaymentError(null);
     setPaymentTarget(bill);
     setPaymentAmount(bill.outstandingAmount);
-    setPaymentBankId(bankAccounts[1]?.id || bankAccounts[0]?.id || "");
+    setPaymentBankId(initialBankAccounts[0]?.id ?? "");
   };
 
   const handleConfirmPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentTarget || paymentAmount <= 0) return;
-    recordSupplierPayment(paymentTarget.id, paymentAmount, paymentBankId);
-    setPaymentTarget(null);
+    if (!paymentBankId || !initialBankAccounts.some((account) => account.id === paymentBankId)) {
+      setPaymentError("Select a bank account to pay this bill from.");
+      return;
+    }
+    setPaymentError(null);
+    void recordPurchasePayment(paymentTarget.id, paymentAmount, undefined, paymentBankId).then((result) => {
+      if (!result.ok) {
+        setFeedback({ kind: "error", message: result.error ?? "The payment could not be recorded." });
+        return;
+      }
+      setPaymentTarget(null);
+      setFeedback({ kind: "success", message: "Supplier payment recorded." });
+      router.refresh();
+    });
   };
 
   const handleConfirmSchedule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!scheduleTarget || !scheduleDate) return;
-    scheduleSupplierPayment(scheduleTarget.id, scheduleDate, scheduleMethod);
-    setScheduleTarget(null);
+    void schedulePurchasePayment(scheduleTarget.id, scheduleDate, scheduleMethod).then((result) => {
+      if (!result.ok) {
+        setFeedback({ kind: "error", message: result.error ?? "The supplier payment could not be scheduled." });
+        return;
+      }
+      setScheduleTarget(null);
+      setFeedback({ kind: "success", message: "Supplier payment scheduled." });
+      router.refresh();
+    });
   };
 
   const handleExportExcel = () => {
@@ -129,44 +147,45 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
 
   return (
     <div className="space-y-6">
+      {feedback && <TransactionFeedback kind={feedback.kind} message={feedback.message} onClose={() => setFeedback(null)} />}
       {/* ── Aging Cards Summary ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 dark:border-emerald-950/40 dark:bg-emerald-950/20">
           <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Current (Due Soon)</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 32,800.00
+            {money(payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding <= 0).reduce((sum, p) => sum + p.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">61% of payables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding <= 0).reduce((sum, p) => sum + p.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of payables</p>
         </div>
 
         <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4 dark:border-amber-950/40 dark:bg-amber-950/20">
           <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">1 - 30 Days Past</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 14,200.00
+            {money(payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding > 0 && p.daysOutstanding <= 30).reduce((sum, p) => sum + p.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">26% of payables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding > 0 && p.daysOutstanding <= 30).reduce((sum, p) => sum + p.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of payables</p>
         </div>
 
         <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4 dark:border-rose-950/40 dark:bg-rose-950/20">
           <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">31 - 60 Days Past</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 4,800.00
+            {money(payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding > 30 && p.daysOutstanding <= 60).reduce((sum, p) => sum + p.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">9% of payables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding > 30 && p.daysOutstanding <= 60).reduce((sum, p) => sum + p.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of payables</p>
         </div>
 
         <div className="rounded-2xl border border-rose-200 bg-rose-100/50 p-4 dark:border-rose-900/60 dark:bg-rose-950/40">
           <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">Over 60 Days Past</p>
           <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-            {currentCurrency} 2,410.00
+            {money(payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding > 60).reduce((sum, p) => sum + p.outstandingAmount, 0))}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">4% of payables</p>
+          <p className="mt-0.5 text-xs text-slate-500">{totalOutstanding ? Math.round((payables.filter((p) => p.outstandingAmount > 0 && p.daysOutstanding > 60).reduce((sum, p) => sum + p.outstandingAmount, 0) / totalOutstanding) * 100) : 0}% of payables</p>
         </div>
 
         <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4 dark:border-rose-950/40 dark:bg-rose-950/20">
           <p className="text-xs font-semibold text-rose-700 dark:text-rose-400">Total Payables</p>
           <p className="mt-1 font-display text-lg font-bold text-rose-600 dark:text-rose-400">
-            {currentCurrency} {totalOutstanding.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+            {money(totalOutstanding)}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">{payables.length} supplier bills</p>
         </div>
@@ -206,7 +225,7 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
           </button>
 
           <button
-            onClick={() => setIsBillModalOpen(true)}
+            onClick={() => router.push("/purchases/new")}
             className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
           >
             <Plus className="h-3.5 w-3.5" /> Create Bill
@@ -243,10 +262,10 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                   <td className="px-4 py-3 text-slate-500">{bill.billDate}</td>
                   <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-300">{bill.dueDate}</td>
                   <td className="px-4 py-3 text-right font-display text-slate-700 dark:text-slate-300">
-                    {bill.totalAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {money(bill.totalAmount)}
                   </td>
                   <td className="px-4 py-3 text-right font-display font-bold text-rose-600 dark:text-rose-400">
-                    {bill.outstandingAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {money(bill.outstandingAmount)}
                   </td>
                   <td className="px-4 py-3 text-center">
                     <span
@@ -381,9 +400,8 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                   onChange={(e) => setBillBranch(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800"
                 >
-                  <option value="Main Branch">Main Branch</option>
-                  <option value="Kumasi Branch">Kumasi Branch</option>
-                  <option value="Takoradi Branch">Takoradi Branch</option>
+                  <option value="">Select branch</option>
+                  {initialBranches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
                 </select>
               </div>
 
@@ -402,7 +420,7 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                   type="submit"
                   className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm"
                 >
-                  Create Bill
+                  Continue to purchase form
                 </button>
               </div>
             </form>
@@ -446,14 +464,24 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                   value={paymentBankId}
                   onChange={(e) => setPaymentBankId(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-rose-600 dark:border-slate-700 dark:bg-slate-800"
+                  required
+                  disabled={initialBankAccounts.length === 0}
                 >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.bankName})
+                  <option value="">Select an account</option>
+                  {initialBankAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}{account.accountNumber ? ` · ${account.accountNumber}` : ""} — {money(account.bookBalance)}
                     </option>
                   ))}
                 </select>
+                {initialBankAccounts.length === 0 && (
+                  <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    Add a bank account before recording this supplier payment.
+                  </p>
+                )}
               </div>
+
+              {paymentError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{paymentError}</p>}
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
@@ -465,7 +493,8 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 shadow-sm"
+                  disabled={initialBankAccounts.length === 0 || !paymentBankId}
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Disburse Payment
                 </button>
@@ -492,8 +521,7 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
               <div>
                 <label className="font-semibold text-slate-700 dark:text-slate-300">Supplier & Bill</label>
                 <p className="text-slate-900 dark:text-white font-medium">
-                  {scheduleTarget.supplierName} ({scheduleTarget.billNumber}) - {currentCurrency}{" "}
-                  {scheduleTarget.outstandingAmount.toLocaleString()}
+                  {scheduleTarget.supplierName} ({scheduleTarget.billNumber}) - {money(scheduleTarget.outstandingAmount)}
                 </p>
               </div>
 
@@ -516,7 +544,7 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-purple-600 dark:border-slate-700 dark:bg-slate-800"
                 >
                   <option value="Bank Transfer">Bank Transfer / EFT</option>
-                  <option value="Mobile Money">Mobile Money Bulk Pay</option>
+                  <option value="MoMo">MoMo Bulk Pay</option>
                   <option value="Cheque">Cheque</option>
                 </select>
               </div>
@@ -570,7 +598,7 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                 <div>
                   <p className="text-slate-400">Total Payable Liability</p>
                   <p className="font-display text-xl font-bold text-rose-600 dark:text-rose-400">
-                    {currentCurrency} {statementTarget.outstandingAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {money(statementTarget.outstandingAmount)}
                   </p>
                 </div>
                 <div className="text-right">
@@ -593,9 +621,9 @@ export function AccountsPayableTab({ initialOpenBillModal = false, onModalClosed
                   <tr>
                     <td className="p-2.5">{statementTarget.billDate}</td>
                     <td className="p-2.5 font-mono font-bold text-rose-600">{statementTarget.billNumber}</td>
-                    <td className="p-2.5 text-right font-mono">{statementTarget.totalAmount.toLocaleString()}</td>
-                    <td className="p-2.5 text-right font-mono text-emerald-600">{statementTarget.paidAmount.toLocaleString()}</td>
-                    <td className="p-2.5 text-right font-mono font-bold">{statementTarget.outstandingAmount.toLocaleString()}</td>
+                    <td className="p-2.5 text-right font-mono">{money(statementTarget.totalAmount)}</td>
+                    <td className="p-2.5 text-right font-mono text-emerald-600">{money(statementTarget.paidAmount)}</td>
+                    <td className="p-2.5 text-right font-mono font-bold">{money(statementTarget.outstandingAmount)}</td>
                   </tr>
                 </tbody>
               </table>

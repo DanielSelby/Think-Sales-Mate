@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Search, X, ChevronRight, Zap,
   LayoutDashboard, ShoppingCart, Boxes, Users, Contact,
-  Wallet, Landmark, Receipt, Package, FolderKanban,
+  Landmark, Receipt, Package, FolderKanban,
   BarChart3, Settings, Sparkles, Plus, ArrowLeftRight,
   FileText, Tag, TrendingUp, TrendingDown, Clock, MapPin, Truck,
 } from "lucide-react";
@@ -75,8 +75,6 @@ function flattenNavItems(items: typeof NAV_ITEMS): { id: string; label: string; 
   result.push(
     { id: "settings-org",          label: "Organization Settings", path: "/settings/organization", icon: Settings, group: "Pages" },
     { id: "settings-team",         label: "Team Members",          path: "/settings/team",          icon: Users,    group: "Pages" },
-    { id: "settings-billing",      label: "Billing",               path: "/settings/billing",       icon: Wallet,   group: "Pages" },
-    { id: "settings-integrations", label: "Integrations",          path: "/settings/integrations",  icon: Settings, group: "Pages" },
     { id: "settings-locations",    label: "Locations",             path: "/settings/locations",     icon: MapPin,   group: "Pages" },
   );
   return result;
@@ -91,7 +89,7 @@ const buildActions = (router: ReturnType<typeof useRouter>, close: () => void) =
   { id: "new-expense",  label: "New Expense",      icon: TrendingDown,   action: () => { router.push("/accounting/expenses/new");   close(); } },
   { id: "new-customer", label: "New Customer",     icon: Contact,        action: () => { router.push("/crm/customers/new");         close(); } },
   { id: "new-product",  label: "New Product",      icon: Tag,            action: () => { router.push("/inventory/products/new");    close(); } },
-  { id: "new-transfer", label: "Bank Transfer",    icon: ArrowLeftRight, action: () => { router.push("/banking/transfers/new");     close(); } },
+  { id: "new-transfer", label: "Bank Transfer",    icon: ArrowLeftRight, action: () => { router.push("/banking?transfer=1");        close(); } },
 ];
 
 interface CommandItem {
@@ -127,11 +125,26 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
 
   const actions = useMemo(() => buildActions(router, close), [router, close]);
 
+  function navigate(path: string) {
+    try {
+      const stored = JSON.parse(localStorage.getItem("sm-recent-nav") || "[]") as string[];
+      const updated = [path, ...stored.filter(p => p !== path)].slice(0, 8);
+      localStorage.setItem("sm-recent-nav", JSON.stringify(updated));
+    } catch { /* silent */ }
+    router.push(path);
+  }
+
+  const handleQueryChange = (value: string) => {
+    setQuery(value);
+    setResults([]);
+    setActiveIdx(0);
+    setSearching(Boolean(value.trim()));
+  };
+
   // Focus on open
   useEffect(() => {
     if (open) {
       setTimeout(() => inputRef.current?.focus(), 40);
-      setQuery(""); setResults([]); setActiveIdx(0);
     }
   }, [open]);
 
@@ -154,6 +167,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   // Load recent items from localStorage
   useEffect(() => {
     if (!open) return;
+    let frame = 0;
     try {
       const stored = JSON.parse(localStorage.getItem("sm-recent-nav") || "[]") as string[];
       const items  = stored
@@ -168,23 +182,14 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           group:  "Recent",
           action: () => { navigate(p!.path); close(); },
         }));
-      setRecentItems(items);
+      frame = window.requestAnimationFrame(() => setRecentItems(items));
     } catch { /* silent */ }
+    return () => window.cancelAnimationFrame(frame);
   }, [open]);
-
-  const navigate = (path: string) => {
-    // Save to recent
-    try {
-      const stored = JSON.parse(localStorage.getItem("sm-recent-nav") || "[]") as string[];
-      const updated = [path, ...stored.filter(p => p !== path)].slice(0, 8);
-      localStorage.setItem("sm-recent-nav", JSON.stringify(updated));
-    } catch { /* silent */ }
-    router.push(path);
-  };
 
   // Search across pages + Supabase
   useEffect(() => {
-    if (!query.trim()) { setResults([]); return; }
+    if (!query.trim()) return;
     clearTimeout(debounce.current);
     debounce.current = setTimeout(async () => {
       setSearching(true);
@@ -224,6 +229,8 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
               { data: expenses },
               { data: suppliers },
               { data: locations },
+              { data: assets },
+              { data: employees },
             ] = await Promise.all([
               supabase.from("products").select("id, name, sku")
                 .eq("org_id", orgId)
@@ -252,6 +259,14 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
               supabase.from("business_locations").select("id, name, address, phone")
                 .eq("org_id", orgId)
                 .or(`name.ilike.%${q}%,address.ilike.%${q}%,phone.ilike.%${q}%`)
+                .limit(4),
+              supabase.from("assets").select("id, name, category, location, status")
+                .eq("org_id", orgId)
+                .or(`name.ilike.%${q}%,category.ilike.%${q}%,location.ilike.%${q}%`)
+                .limit(4),
+              supabase.from("employees").select("id, full_name, employee_number, department, job_title")
+                .eq("org_id", orgId)
+                .or(`full_name.ilike.%${q}%,department.ilike.%${q}%,job_title.ilike.%${q}%`)
                 .limit(4),
             ]);
 
@@ -284,6 +299,16 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             (locations ?? []).forEach(l => dbItems.push({
               id: "location-" + l.id, label: l.name, sub: l.address || l.phone || "Business location",
               icon: MapPin, group: "Locations", action: () => { navigate("/settings/locations"); close(); }
+            }));
+            (assets ?? []).forEach(a => dbItems.push({
+              id: "asset-" + a.id, label: a.name,
+              sub: `Asset · ${a.category ?? "Uncategorized"} · ${a.status.replaceAll("_", " ")}`,
+              icon: Package, group: "Assets", action: () => { navigate("/assets"); close(); }
+            }));
+            (employees ?? []).forEach(e => dbItems.push({
+              id: "employee-" + e.id, label: e.full_name,
+              sub: `Employee · ${e.job_title ?? e.department ?? `#${e.employee_number}`}`,
+              icon: Users, group: "Employees", action: () => { navigate("/hrm/employees"); close(); }
             }));
           }
         }
@@ -320,8 +345,6 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     el?.scrollIntoView({ block: "nearest" });
   }, [activeIdx]);
 
-  useEffect(() => { setActiveIdx(0); }, [query]);
-
   if (!open) return null;
 
   // Group items
@@ -349,14 +372,14 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             <input
               ref={inputRef}
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={e => handleQueryChange(e.target.value)}
               placeholder="Search pages, actions, customers, products, transactions…"
               className="flex-1 text-sm bg-white outline-none placeholder:text-slate-400 text-slate-800"
             />
             <div className="flex items-center gap-2 shrink-0">
               {searching && <div className="w-3.5 h-3.5 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin" />}
               {query && (
-                <button onClick={() => setQuery("")} className="text-slate-400 hover:text-slate-600 transition-colors">
+                <button onClick={() => handleQueryChange("")} className="text-slate-400 hover:text-slate-600 transition-colors">
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}

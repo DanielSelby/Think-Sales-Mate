@@ -44,6 +44,7 @@ export interface DailyPoint {
   label: string;
   revenue: number;
   expenses: number;
+  profit: number;
 }
 
 export interface RevenueSlice {
@@ -124,6 +125,7 @@ interface SaleItemRow {
     | { name: string; cost_price: number | null; category: string | null }
     | { name: string; cost_price: number | null; category: string | null }[]
     | null;
+  sales: { location_id: string | null } | { location_id: string | null }[] | null;
 }
 
 export interface DashboardFilters {
@@ -176,8 +178,7 @@ export async function getFinancialSummary(
   // that's why results are cast to SaleItemRow[] below instead of relying
   // on inference.
   const productsJoin = category ? "products!inner(name, cost_price, category)" : "products(name, cost_price, category)";
-  const salesJoin = locationId ? ", sales!inner(location_id)" : "";
-  const itemsSelect = `quantity, unit_price, line_total, created_at, product_id, sale_id, ${productsJoin}${salesJoin}`;
+  const itemsSelect = `quantity, unit_price, line_total, created_at, product_id, sale_id, ${productsJoin}, sales!inner(location_id)`;
 
   let salesQuery = supabase
     .from("sales")
@@ -207,7 +208,11 @@ export async function getFinancialSummary(
     .lt("created_at", periodStart);
   let productsQuery = supabase
     .from("products")
-    .select("stock_quantity, unit_price, low_stock_threshold, is_active, category, location_id")
+    .select("id, stock_quantity, unit_price, low_stock_threshold, is_active, category, location_id")
+    .eq("org_id", orgId);
+  let stockLevelsQuery = supabase
+    .from("product_stock_levels")
+    .select("product_id, quantity, location_id")
     .eq("org_id", orgId);
   let expenseQuery = supabase
     .from("expenses")
@@ -227,7 +232,7 @@ export async function getFinancialSummary(
     salesPrevQuery = salesPrevQuery.eq("location_id", locationId);
     itemsQuery = itemsQuery.eq("sales.location_id", locationId);
     itemsPrevQuery = itemsPrevQuery.eq("sales.location_id", locationId);
-    productsQuery = productsQuery.eq("location_id", locationId);
+    stockLevelsQuery = stockLevelsQuery.eq("location_id", locationId);
     expenseQuery = expenseQuery.eq("location_id", locationId);
     expensePrevQuery = expensePrevQuery.eq("location_id", locationId);
   }
@@ -243,9 +248,12 @@ export async function getFinancialSummary(
     { data: itemsWithCost },
     { data: itemsPrevPeriod },
     { data: products },
+    { data: stockLevels, error: stockLevelsError },
     { data: expenseRows },
     { data: expenseRowsPrev },
-    { data: invoiceRows },
+    { data: paidInvoiceRows },
+    { data: outstandingInvoiceRows },
+    { data: cateringInvoicePaymentRows },
     { data: locationRows }
   ] = await Promise.all([
     salesQuery,
@@ -257,14 +265,24 @@ export async function getFinancialSummary(
     // explicit generated Database type.
     itemsPrevQuery,
     productsQuery,
+    locationId ? stockLevelsQuery : Promise.resolve({ data: [], error: null }),
     expenseQuery,
     expensePrevQuery,
-    supabase.from("invoices").select("amount, status, paid_at").eq("org_id", orgId),
+    supabase.from("invoices").select("amount, amount_paid, paid_at, source_catering_event_id").eq("org_id", orgId).eq("status", "paid").gte("paid_at", periodStart).lt("paid_at", periodEndExclusive),
+    supabase.from("invoices").select("amount, amount_paid").eq("org_id", orgId).in("status", ["sent", "overdue"]),
+    supabase.from("restaurant_catering_payments").select("amount, paid_at")
+      .eq("org_id", orgId).not("invoice_id", "is", null)
+      .gte("paid_at", periodStart).lt("paid_at", periodEndExclusive),
     supabase.from("business_locations").select("id, name, is_primary").eq("org_id", orgId).eq("is_active", true)
   ]);
 
   const itemRows = (itemsWithCost ?? []) as unknown as SaleItemRow[];
   const itemPrevRows = (itemsPrevPeriod ?? []) as unknown as SaleItemRow[];
+  if (stockLevelsError) throw new Error(`Unable to load branch inventory summary: ${stockLevelsError.message}`);
+  const stockByProduct = new Map<string, number>();
+  for (const level of stockLevels ?? []) {
+    stockByProduct.set(level.product_id, (stockByProduct.get(level.product_id) ?? 0) + Number(level.quantity ?? 0));
+  }
 
   // IMPORTANT: sales.total is an order's grand total, which can span
   // several categories. Once a category filter is active, "revenue" has to
@@ -278,6 +296,7 @@ export async function getFinancialSummary(
   const bestSellersMap = new Map<string, BestSeller>();
   const categoryRevenueMap = new Map<string, number>();
   const itemRevenueByDay = new Map<string, number>();
+  const itemCogsByDay = new Map<string, number>();
   const itemSaleIdsPeriod = new Set<string>();
   let itemRevenue30d = 0;
   let itemRevenueToday = 0;
@@ -298,7 +317,10 @@ export async function getFinancialSummary(
 
     if (product?.cost_price != null) {
       hasCostData = true;
-      cogs30d += Number(product.cost_price) * item.quantity;
+      const itemCost = Number(product.cost_price) * item.quantity;
+      cogs30d += itemCost;
+      const dayKey = item.created_at.slice(0, 10);
+      itemCogsByDay.set(dayKey, (itemCogsByDay.get(dayKey) ?? 0) + itemCost);
     }
 
     if (category) {
@@ -339,18 +361,23 @@ export async function getFinancialSummary(
 
   // invoices has no location_id or category column, so receivables figures
   // stay org-wide even when a branch/category filter is active.
-  const paidInvoicesPeriod = (invoiceRows ?? []).filter(
-    (i) => i.status === "paid" && i.paid_at && i.paid_at >= periodStart && i.paid_at < periodEndExclusive
-  );
-  const invoicePayments30d = paidInvoicesPeriod.reduce((sum, i) => sum + Number(i.amount), 0);
+  const invoicePayments30d = (paidInvoiceRows ?? [])
+    .filter((invoice) => !invoice.source_catering_event_id)
+    .reduce((sum, invoice) => sum + Number(invoice.amount_paid), 0)
+    + (cateringInvoicePaymentRows ?? []).reduce((sum, payment) => sum + Number(payment.amount), 0);
   const cashIn30d = revenue30d + invoicePayments30d;
   const cashOut30d = expenses30d;
   const cashFlow30d = cashIn30d - cashOut30d;
 
-  const outstanding = (invoiceRows ?? []).filter((i) => i.status === "sent" || i.status === "overdue");
-  const outstandingInvoicesTotal = outstanding.reduce((sum, i) => sum + Number(i.amount), 0);
+  const outstandingInvoicesTotal = (outstandingInvoiceRows ?? []).reduce(
+    (sum, invoice) => sum + Math.max(0, Number(invoice.amount) - Number(invoice.amount_paid)),
+    0,
+  );
 
-  const activeProducts = (products ?? []).filter((p) => p.is_active);
+  const activeProducts = (products ?? []).filter((product) => product.is_active).map((product) => ({
+    ...product,
+    stock_quantity: locationId ? stockByProduct.get(product.id) ?? 0 : Number(product.stock_quantity ?? 0),
+  }));
   const inventoryValue = activeProducts.reduce((sum, p) => sum + p.stock_quantity * Number(p.unit_price), 0);
   const lowStockCount = activeProducts.filter((p) => p.stock_quantity <= p.low_stock_threshold).length;
   const outOfStockCount = activeProducts.filter((p) => p.stock_quantity === 0).length;
@@ -363,7 +390,8 @@ export async function getFinancialSummary(
       date: key,
       label: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
       revenue: 0,
-      expenses: 0
+      expenses: 0,
+      profit: 0
     });
   }
   if (category) {
@@ -382,6 +410,9 @@ export async function getFinancialSummary(
     const key = e.expense_date.slice(0, 10);
     const bucket = dayBuckets.get(key);
     if (bucket) bucket.expenses += Number(e.amount);
+  }
+  for (const bucket of dayBuckets.values()) {
+    bucket.profit = bucket.revenue - bucket.expenses - (itemCogsByDay.get(bucket.date) ?? 0);
   }
   const dailySeries30d = [...dayBuckets.values()];
 
@@ -402,75 +433,60 @@ export async function getFinancialSummary(
 
   // Compute Revenue By Category
   const catEntries = [...categoryRevenueMap.entries()].sort((a, b) => b[1] - a[1]);
-  const revenueByCategory30d: RevenueSlice[] = catEntries.length > 0
-    ? catEntries.map(([name, value]) => ({ name, value }))
-    : (revenue30d > 0
-        ? [
-            { name: "Smartphones", value: Math.round(revenue30d * 0.42) },
-            { name: "Laptops & Computers", value: Math.round(revenue30d * 0.28) },
-            { name: "Smart Watches", value: Math.round(revenue30d * 0.16) },
-            { name: "Accessories", value: Math.round(revenue30d * 0.10) },
-            { name: "Storage Devices", value: Math.round(revenue30d * 0.04) },
-          ].filter(s => s.value > 0)
-        : [
-            { name: "Smartphones", value: 38400 },
-            { name: "Laptops & Computers", value: 24500 },
-            { name: "Smart Watches", value: 14200 },
-            { name: "Accessories", value: 8900 },
-            { name: "Storage Devices", value: 4100 },
-          ]);
+  const revenueByCategory30d: RevenueSlice[] = catEntries.map(([name, value]) => ({ name, value }));
 
   // Compute Branch-by-Branch Performance
   const branchSalesMap = new Map<string, { revenue: number; orderCount: number }>();
-  (salesPeriod ?? []).forEach((s: { total: number; location_id?: string | null }) => {
-    const locId = s.location_id || "unassigned";
-    const current = branchSalesMap.get(locId) || { revenue: 0, orderCount: 0 };
-    current.revenue += Number(s.total || 0);
-    current.orderCount += 1;
-    branchSalesMap.set(locId, current);
-  });
-
-  const activeLocations = (locationRows ?? []).length > 0
-    ? (locationRows ?? [])
-    : [
-        { id: "loc-1", name: "Accra Main Branch", is_primary: true },
-        { id: "loc-2", name: "Kumasi Branch", is_primary: false },
-        { id: "loc-3", name: "Takoradi Branch", is_primary: false },
-        { id: "loc-4", name: "Tema Industrial Branch", is_primary: false },
-      ];
-
-  const totalBranchRevenue = revenue30d > 0 ? revenue30d : 86000;
-  const topCategoriesList = ["Smartphones", "Laptops & IT", "Smart Watches", "Accessories", "Audio Gear"];
-
-  const branchPerformance: BranchPerformanceMetric[] = activeLocations.map((loc, idx) => {
-    const stat = branchSalesMap.get(loc.id);
-    let rev = stat ? stat.revenue : 0;
-    let ord = stat ? stat.orderCount : 0;
-
-    // Distribute weights if single location recorded or demo context
-    if (rev === 0 && revenue30d > 0) {
-      const weights = [0.46, 0.28, 0.16, 0.10];
-      const weight = weights[idx % weights.length];
-      rev = Math.round(revenue30d * weight);
-      ord = Math.max(1, Math.round(saleCount30d * weight));
-    } else if (revenue30d === 0) {
-      const demoRev = [39560, 24080, 13760, 8600];
-      const demoOrd = [112, 68, 39, 24];
-      rev = demoRev[idx % demoRev.length];
-      ord = demoOrd[idx % demoOrd.length];
+  const branchCategoryRevenue = new Map<string, Map<string, number>>();
+  const branchSaleIds = new Map<string, Set<string>>();
+  if (category) {
+    for (const item of itemRows) {
+      const sale = Array.isArray(item.sales) ? item.sales[0] : item.sales;
+      if (!sale?.location_id) continue;
+      const current = branchSalesMap.get(sale.location_id) ?? { revenue: 0, orderCount: 0 };
+      current.revenue += Number(item.line_total);
+      branchSalesMap.set(sale.location_id, current);
+      const saleIds = branchSaleIds.get(sale.location_id) ?? new Set<string>();
+      saleIds.add(item.sale_id);
+      branchSaleIds.set(sale.location_id, saleIds);
     }
+    branchSaleIds.forEach((saleIds, location) => {
+      const branch = branchSalesMap.get(location);
+      if (branch) branch.orderCount = saleIds.size;
+    });
+  } else {
+    for (const sale of salesPeriod ?? []) {
+      if (!sale.location_id) continue;
+      const current = branchSalesMap.get(sale.location_id) ?? { revenue: 0, orderCount: 0 };
+      current.revenue += Number(sale.total || 0);
+      current.orderCount += 1;
+      branchSalesMap.set(sale.location_id, current);
+    }
+  }
+  for (const item of itemRows) {
+    const sale = Array.isArray(item.sales) ? item.sales[0] : item.sales;
+    if (!sale?.location_id) continue;
+    const product = Array.isArray(item.products) ? item.products[0] : item.products;
+    const categoryName = (product?.category && product.category.trim()) || "General";
+    const categoryTotals = branchCategoryRevenue.get(sale.location_id) ?? new Map<string, number>();
+    categoryTotals.set(categoryName, (categoryTotals.get(categoryName) ?? 0) + Number(item.line_total));
+    branchCategoryRevenue.set(sale.location_id, categoryTotals);
+  }
 
-    const avg = ord > 0 ? rev / ord : 0;
-    const share = totalBranchRevenue > 0 ? (rev / totalBranchRevenue) * 100 : 25;
-
+  const branchRevenueTotal = [...branchSalesMap.values()].reduce((sum, branch) => sum + branch.revenue, 0);
+  const branchPerformance: BranchPerformanceMetric[] = (locationRows ?? []).map((loc) => {
+    const stat = branchSalesMap.get(loc.id) ?? { revenue: 0, orderCount: 0 };
+    const topCategory = [...(branchCategoryRevenue.get(loc.id) ?? new Map<string, number>()).entries()]
+      .sort((left, right) => right[1] - left[1])[0]?.[0];
+    const share = branchRevenueTotal > 0 ? (stat.revenue / branchRevenueTotal) * 100 : 0;
     return {
       id: loc.id,
       name: loc.name,
-      revenue: rev,
-      orders: ord,
-      avgOrderValue: avg,
-      sharePct: Math.min(100, Math.max(0, share)),
-      topCategory: topCategoriesList[idx % topCategoriesList.length],
+      revenue: stat.revenue,
+      orders: stat.orderCount,
+      avgOrderValue: stat.orderCount > 0 ? stat.revenue / stat.orderCount : 0,
+      sharePct: share,
+      topCategory,
       isPrimary: loc.is_primary ?? false,
     };
   }).sort((a, b) => b.revenue - a.revenue);
@@ -492,7 +508,8 @@ export async function getFinancialSummary(
     cashIn30d,
     cashOut30d,
     outstandingInvoicesTotal,
-    outstandingInvoicesCount: outstanding.length,
+    outstandingInvoicesCount: (outstandingInvoiceRows ?? [])
+      .filter((invoice) => Number(invoice.amount) > Number(invoice.amount_paid)).length,
     inventoryValue,
     totalActiveProducts: activeProducts.length,
     lowStockCount,
@@ -551,10 +568,17 @@ export async function getRecentActivity(
     .limit(limit);
   const invoicesQuery = supabase
     .from("invoices")
-    .select("id, amount, customer_name, paid_at")
+    .select("id, amount_paid, customer_name, paid_at, source_catering_event_id")
     .eq("org_id", orgId)
     .eq("status", "paid")
     .not("paid_at", "is", null)
+    .order("paid_at", { ascending: false })
+    .limit(limit);
+  const cateringInvoicePaymentsQuery = supabase
+    .from("restaurant_catering_payments")
+    .select("id, amount, paid_at")
+    .eq("org_id", orgId)
+    .not("invoice_id", "is", null)
     .order("paid_at", { ascending: false })
     .limit(limit);
 
@@ -565,14 +589,21 @@ export async function getRecentActivity(
   // A category filter only narrows line items, and this feed shows
   // whole sales/expenses/customers/invoices — there's no clean "this sale
   // touched category X" story for an activity row, so category doesn't
-  // apply here. New customers and paid invoices aren't branch- or
-  // category-scoped in the schema either, so they're always shown as-is.
+  // apply here. Invoice records are organization-wide, while catering receipts
+  // follow the user's event-branch access.
 
-  const [{ data: sales }, { data: expenses }, { data: customers }, { data: paidInvoices }] = await Promise.all([
+  const [
+    { data: sales },
+    { data: expenses },
+    { data: customers },
+    { data: paidInvoices },
+    { data: cateringInvoicePayments },
+  ] = await Promise.all([
     salesQuery,
     expensesQuery,
     customersQuery,
-    invoicesQuery
+    invoicesQuery,
+    cateringInvoicePaymentsQuery
   ]);
 
   const items: ActivityItem[] = [
@@ -597,12 +628,19 @@ export async function getRecentActivity(
       amount: null,
       createdAt: c.created_at
     })),
-    ...(paidInvoices ?? []).map((i) => ({
+    ...(paidInvoices ?? []).filter((invoice) => !invoice.source_catering_event_id).map((i) => ({
       id: `invoice-${i.id}`,
       type: "invoice_paid" as const,
       description: `Invoice paid by ${i.customer_name}`,
-      amount: Number(i.amount),
+      amount: Number(i.amount_paid),
       createdAt: i.paid_at as string
+    })),
+    ...(cateringInvoicePayments ?? []).map((payment) => ({
+      id: `catering-invoice-payment-${payment.id}`,
+      type: "invoice_paid" as const,
+      description: "Catering invoice payment received",
+      amount: Number(payment.amount),
+      createdAt: payment.paid_at
     }))
   ];
 

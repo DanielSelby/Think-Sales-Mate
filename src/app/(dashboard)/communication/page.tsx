@@ -10,10 +10,18 @@ type Channel = {
   name: string;
   channel_type: "Branch" | "Group" | "Direct" | "Announcement";
   location_id: string | null;
+  created_by: string | null;
   archived: boolean;
   memberCount: number;
   latest?: Message;
 };
+
+function getEventTimestamp() {
+  return Date.now();
+}
+
+type Branch = { id: string; name: string };
+type Member = { id: string; name: string; locationId: string | null; branchScope: "all" | "assigned" | "single"; secondaryLocationIds: string[] };
 
 type Message = {
   id: string;
@@ -34,6 +42,17 @@ type Announcement = { id: string; title: string; body: string; announcement_type
 type Template = { id: string; name: string; category: string; template_code: string; subject: string | null; content: string; channel: string; branch_scope: string; status: string; version: number; created_at: string; };
 type Automation = { id: string; event: string; template_id: string | null; channel: string; enabled: boolean; send_mode: string; };
 type MessageHistory = { id: string; event: string | null; channel: string; recipient: string | null; status: string; rendered_content: string; created_at: string; };
+type CallHistory = { id: string; callType: "voice" | "video"; status: "Answered" | "Declined" | "Unanswered"; timestamp: string; caller: string; channel: string; channelType: string; branch: string };
+type CallMetadata = {
+  status?: string;
+  accepted_by?: string;
+  completed_at?: string;
+  cancelled_at?: string;
+  offer?: RTCSessionDescriptionInit;
+  answer?: RTCSessionDescriptionInit;
+  callerCandidates?: RTCIceCandidateInit[];
+  calleeCandidates?: RTCIceCandidateInit[];
+};
 const tabs = ["All", "Unread", "Direct", "Groups", "Branches", "Announcements", "Archived"];
 
 export default function CommunicationPage() {
@@ -43,8 +62,12 @@ export default function CommunicationPage() {
   const [userId, setUserId] = useState("");
   const [orgId, setOrgId] = useState("");
   const [userName, setUserName] = useState("You");
+  const [canManageChannels, setCanManageChannels] = useState(false);
   const [channels, setChannels] = useState<Channel[]>([]);
-  const [members, setMembers] = useState<Array<{ id: string; name: string }>>([]);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState("all");
+  const [channelMemberIds, setChannelMemberIds] = useState<Record<string, string[]>>({});
   const [messages, setMessages] = useState<Message[]>([]);
   const [activeId, setActiveId] = useState("");
   const [filter, setFilter] = useState("All");
@@ -60,16 +83,43 @@ export default function CommunicationPage() {
   const recordingChunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previousMessageIds = useRef<Set<string>>(new Set());
-  const [workspaceTab, setWorkspaceTab] = useState<"chat" | "dashboard" | "announcements" | "templates" | "automations" | "history" | "approvals" | "template-analytics">("chat");
+  const [workspaceTab, setWorkspaceTab] = useState<"chat" | "dashboard" | "announcements" | "templates" | "automations" | "history" | "calls" | "approvals" | "template-analytics">("chat");
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [call, setCall] = useState<{ id?: string; type: "voice" | "video"; startedAt: number; stream?: MediaStream } | null>(null);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [callSeconds, setCallSeconds] = useState(0);
+  const [callMuted, setCallMuted] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const callStateRef = useRef<typeof call>(null);
+  const screenStreamStateRef = useRef<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
+  const callVideoRef = useRef<HTMLVideoElement>(null);
+  const screenVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
+  const videoSenderRef = useRef<RTCRtpSender | null>(null);
+  const callIdRef = useRef<string | null>(null);
+  const callRoleRef = useRef<"caller" | "callee" | null>(null);
+  const processedSignalRef = useRef({ offer: false, answer: false, callerCandidates: 0, calleeCandidates: 0 });
   const [templates, setTemplates] = useState<Template[]>([]);
   const [automations, setAutomations] = useState<Automation[]>([]);
   const [messageHistory, setMessageHistory] = useState<MessageHistory[]>([]);
+  const [callHistory, setCallHistory] = useState<CallHistory[]>([]);
+  const [showTeamComposer, setShowTeamComposer] = useState(false);
+  const [teamName, setTeamName] = useState("");
+  const [teamMemberIds, setTeamMemberIds] = useState<string[]>([]);
+  const [managingMembers, setManagingMembers] = useState(false);
+  const [managedMemberIds, setManagedMemberIds] = useState<string[]>([]);
+  useEffect(() => {
+    callStateRef.current = call;
+    screenStreamStateRef.current = screenStream;
+  }, [call, screenStream]);
 
   const loadWorkspace = useCallback(async (silent = false) => {
-    if (!silent) setBusy(true);
     const { data: auth } = await supabase.auth.getUser();
     if (!auth.user) {
       if (!silent) setBusy(false);
@@ -81,7 +131,7 @@ export default function CommunicationPage() {
 
     const { data: membership } = await supabase
       .from("organization_members")
-      .select("org_id")
+      .select("org_id, role")
       .eq("user_id", auth.user.id)
       .eq("status", "active")
       .limit(1)
@@ -91,6 +141,15 @@ export default function CommunicationPage() {
       return;
     }
     setOrgId(membership.org_id);
+    setCanManageChannels(membership.role === "owner" || membership.role === "admin");
+    const { data: locationRows } = await supabase
+      .from("business_locations")
+      .select("id, name")
+      .eq("org_id", membership.org_id)
+      .eq("is_active", true)
+      .order("name");
+    setBranches((locationRows ?? []) as Branch[]);
+    setSelectedBranchId((current) => current === "all" || (locationRows ?? []).some((row) => row.id === current) ? current : "all");
     const [{ data: templateRows }, { data: automationRows }, { data: historyRows }] = await Promise.all([
       (supabase as any).from("communication_templates").select("id, name, category, template_code, subject, content, channel, branch_scope, status, version, created_at").eq("org_id", membership.org_id).order("created_at", { ascending: false }),
       (supabase as any).from("communication_automations").select("id, event, template_id, channel, enabled, send_mode").eq("org_id", membership.org_id).order("event"),
@@ -109,7 +168,7 @@ export default function CommunicationPage() {
 
     let { data: channelRows } = await supabase
       .from("communication_channels")
-      .select("id, name, channel_type, location_id, archived")
+      .select("id, name, channel_type, location_id, created_by, archived")
       .eq("org_id", membership.org_id)
       .order("created_at", { ascending: true });
 
@@ -143,6 +202,7 @@ export default function CommunicationPage() {
             name: row.name,
             channel_type: row.channel_type,
             location_id: row.location_id,
+            created_by: row.created_by,
             archived: row.archived,
           });
         }
@@ -152,7 +212,7 @@ export default function CommunicationPage() {
 
     const { data: memberRows } = await supabase
       .from("organization_members")
-      .select("user_id, invited_email, username")
+      .select("user_id, invited_email, username, location_id, branch_scope, secondary_location_ids")
       .eq("org_id", membership.org_id)
       .eq("status", "active");
     const memberIds = (memberRows ?? []).map((row) => row.user_id).filter((id): id is string => Boolean(id));
@@ -160,9 +220,36 @@ export default function CommunicationPage() {
     const profileNames = new Map((profileRows ?? []).map((profile) => [profile.id, profile.full_name]));
     const memberList = memberIds.map((id) => {
       const row = (memberRows ?? []).find((member) => member.user_id === id);
-      return { id, name: id === auth.user.id ? displayName : profileNames.get(id) || row?.username || row?.invited_email?.split("@")[0] || `User ${id.slice(0, 6)}` };
+      return {
+        id,
+        name: id === auth.user.id ? displayName : profileNames.get(id) || row?.username || row?.invited_email?.split("@")[0] || `User ${id.slice(0, 6)}`,
+        locationId: row?.location_id ?? null,
+        branchScope: (row?.branch_scope ?? "assigned") as Member["branchScope"],
+        secondaryLocationIds: row?.secondary_location_ids ?? []
+      };
     });
     setMembers(memberList);
+    const channelById = new Map((channelRows ?? []).map((channel) => [channel.id, channel]));
+    const branchById = new Map((locationRows ?? []).map((location) => [location.id, location.name]));
+    const { data: callRows } = await (supabase as any).from("communication_calls")
+      .select("id, channel_id, started_by, call_type, started_at, ended_at, metadata")
+      .eq("org_id", membership.org_id).order("started_at", { ascending: false }).limit(100);
+    const callProfileIds = Array.from(new Set((callRows ?? []).map((row: any) => row.started_by)));
+    const { data: callProfiles } = callProfileIds.length ? await supabase.from("profiles").select("id, full_name").in("id", callProfileIds as string[]) : { data: [] };
+    const callNames = new Map((callProfiles ?? []).map((profile) => [profile.id, profile.full_name]));
+    setCallHistory((callRows ?? []).map((row: any) => {
+      const status = row.metadata?.status;
+      return {
+        id: row.id,
+        callType: row.call_type,
+        status: status === "accepted" || status === "completed" ? "Answered" : status === "declined" || status === "cancelled" ? "Declined" : "Unanswered",
+        timestamp: row.started_at,
+        caller: callNames.get(row.started_by) || (row.started_by === auth.user.id ? displayName : "A team member"),
+        channel: channelById.get(row.channel_id)?.name || "Conversation",
+        channelType: channelById.get(row.channel_id)?.channel_type || "Channel",
+        branch: branchById.get(channelById.get(row.channel_id)?.location_id ?? "") || "All branches"
+      } as CallHistory;
+    }));
 
     const { data: directMemberships } = await supabase
       .from("communication_channel_members")
@@ -171,6 +258,14 @@ export default function CommunicationPage() {
     const directIds = new Set((directMemberships ?? []).map((row) => row.channel_id));
     channelRows = (channelRows ?? []).filter((row) => row.channel_type !== "Direct" || directIds.has(row.id));
     const channelIds = channelRows.map((row) => row.id);
+    const { data: channelMemberRows } = channelIds.length
+      ? await supabase.from("communication_channel_members").select("channel_id, user_id").in("channel_id", channelIds)
+      : { data: [] };
+    const memberMap = (channelMemberRows ?? []).reduce<Record<string, string[]>>((result, row) => {
+      (result[row.channel_id] ??= []).push(row.user_id);
+      return result;
+    }, {});
+    setChannelMemberIds(memberMap);
     const { data: messageRows } = channelIds.length
       ? await supabase.from("communication_messages").select("id, channel_id, user_id, body, pinned, created_at, attachment_name, attachment_path, attachment_type, attachment_size").in("channel_id", channelIds).order("created_at", { ascending: true })
       : { data: [] };
@@ -198,7 +293,7 @@ export default function CommunicationPage() {
     setMessages(loadedMessages);
     setChannels(channelRows.map((row) => ({
       ...row,
-      memberCount: memberList.length,
+      memberCount: memberMap[row.id]?.length || (row.channel_type === "Direct" ? 0 : memberList.length),
       latest: loadedMessages.filter((item) => item.channel_id === row.id).at(-1),
     })));
     setActiveId((current) => current || channelRows?.[0]?.id || "");
@@ -206,32 +301,107 @@ export default function CommunicationPage() {
   }, [supabase]);
 
   useEffect(() => {
-    void loadWorkspace();
+    const initialLoad = window.setTimeout(() => void loadWorkspace(), 0);
     const refreshTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") void loadWorkspace(true);
     }, 5000);
-    return () => window.clearInterval(refreshTimer);
+    return () => {
+      window.clearTimeout(initialLoad);
+      window.clearInterval(refreshTimer);
+    };
   }, [loadWorkspace]);
 
-  const active = channels.find((item) => item.id === activeId) ?? channels[0];
-  const activeMessages = messages.filter((item) => item.channel_id === active?.id);
+  useEffect(() => {
+    if (!orgId || !activeId) return;
+    const realtime = supabase
+      .channel(`communication-messages:${orgId}:${activeId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "communication_messages", filter: `channel_id=eq.${activeId}` }, (payload) => {
+        const incoming = payload.new as Message;
+        if (!incoming.id) return;
+        const author = members.find((member) => member.id === incoming.user_id)?.name || `User ${incoming.user_id.slice(0, 6)}`;
+        let added = false;
+        setMessages((current) => {
+          if (current.some((item) => item.id === incoming.id)) return current;
+          added = true;
+          return [...current, { ...incoming, author }];
+        });
+        if (added) {
+          setChannels((current) => current.map((channel) => channel.id === activeId ? { ...channel, latest: { ...incoming, author } } : channel));
+          if (incoming.user_id !== userId) playBeep();
+        }
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(realtime); };
+  }, [activeId, members, orgId, supabase, userId]);
+
+  useEffect(() => {
+    if (!call) return;
+    const timer = window.setInterval(() => setCallSeconds(Math.floor((Date.now() - call.startedAt) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [call]);
+
+  useEffect(() => {
+    if (callVideoRef.current) {
+      callVideoRef.current.srcObject = call?.type === "video" ? call.stream ?? null : null;
+    }
+  }, [call]);
+
+  useEffect(() => {
+    if (screenVideoRef.current) screenVideoRef.current.srcObject = screenStream;
+  }, [screenStream]);
+
+  useEffect(() => {
+    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.srcObject = remoteStream;
+      void remoteAudioRef.current.play().catch(() => undefined);
+    }
+    if (remoteVideoRef.current) void remoteVideoRef.current.play().catch(() => undefined);
+  }, [remoteStream]);
+
+  useEffect(() => {
+    const paths = messages.map((item) => item.attachment_path).filter((path): path is string => Boolean(path && !attachmentUrls[path]));
+    if (!paths.length) return;
+    let cancelled = false;
+    void Promise.all(paths.map(async (path) => {
+      const { data } = await supabase.storage.from("communication-files").createSignedUrl(path, 60 * 60);
+      return [path, data?.signedUrl] as const;
+    })).then((urls) => {
+      if (cancelled) return;
+      setAttachmentUrls((current) => Object.fromEntries([
+        ...Object.entries(current),
+        ...urls.filter((entry): entry is [string, string] => Boolean(entry[1]))
+      ]));
+    });
+    return () => { cancelled = true; };
+  }, [attachmentUrls, messages, supabase]);
+
+  const memberInBranchScope = (member: Member) => {
+    if (member.id === userId) return false;
+    if (member.branchScope === "all") return true;
+    if (selectedBranchId === "all") {
+      return branches.some((branch) => member.locationId === branch.id || member.secondaryLocationIds.includes(branch.id));
+    }
+    return member.locationId === selectedBranchId || member.secondaryLocationIds.includes(selectedBranchId);
+  };
+  const visibleMembers = members.filter(memberInBranchScope);
   const visibleChannels = channels.filter((item) => {
     const matchesSearch = `${item.name} ${item.latest?.body ?? ""}`.toLowerCase().includes(search.toLowerCase());
     const matchesFilter = filter === "All" || (filter === "Unread" && Boolean(item.latest && item.latest.user_id !== userId && (!readAt[item.id] || item.latest.created_at > readAt[item.id]))) || (filter === "Archived" && item.archived) || (filter === "Direct" && item.channel_type === "Direct") || (filter === "Groups" && item.channel_type === "Group") || (filter === "Branches" && item.channel_type === "Branch") || (filter === "Announcements" && item.channel_type === "Announcement");
-    return matchesSearch && matchesFilter && (filter === "Archived" || !item.archived);
+    const matchesBranch = selectedBranchId === "all" || item.location_id === selectedBranchId;
+    return matchesSearch && matchesFilter && matchesBranch && (filter === "Archived" || !item.archived);
   });
 
-  useEffect(() => {
-    if (active?.id) markRead(active.id);
-  }, [active?.id]);
+  const active = visibleChannels.find((item) => item.id === activeId) ?? visibleChannels[0];
+  const activeMessages = messages.filter((item) => item.channel_id === active?.id);
 
-  const markRead = (channelId: string) => {
+  function markRead(channelId: string) {
     const timestamp = new Date().toISOString();
     const next = { ...readAt, [channelId]: timestamp };
     setReadAt(next);
     setUnreadCount(messages.filter((item) => item.user_id !== userId && item.channel_id !== channelId && (!next[item.channel_id] || item.created_at > next[item.channel_id])).length);
     if (orgId && userId) window.localStorage.setItem(`communication-read-${orgId}-${userId}`, JSON.stringify(next));
-  };
+  }
 
   const sendMessage = async () => {
     const body = message.trim();
@@ -246,7 +416,7 @@ export default function CommunicationPage() {
 
   const sendVoiceNote = async (blob: Blob) => {
     if (!active || !userId || !orgId) return;
-    const path = `${orgId}/${active.id}/${userId}/${Date.now()}-voice.webm`;
+    const path = `${orgId}/${active.id}/${userId}/${getEventTimestamp()}-voice.webm`;
     const file = new File([blob], "voice-note.webm", { type: blob.type || "audio/webm" });
     const { error: uploadError } = await supabase.storage.from("communication-files").upload(path, file, { contentType: file.type, upsert: false });
     if (uploadError) { setNotice(uploadError.message); return; }
@@ -282,7 +452,7 @@ export default function CommunicationPage() {
     if (!active || !orgId || !userId) return;
     if (file.size > 25 * 1024 * 1024) { setNotice("Files must be 25 MB or smaller."); return; }
     setNotice(`Uploading ${file.name}...`);
-    const path = `${orgId}/${active.id}/${userId}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const path = `${orgId}/${active.id}/${userId}/${getEventTimestamp()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
     const { error: uploadError } = await supabase.storage.from("communication-files").upload(path, file, { contentType: file.type || "application/octet-stream", upsert: false });
     if (uploadError) { setNotice(uploadError.message); return; }
     const { data, error } = await supabase.from("communication_messages").insert({ channel_id: active.id, user_id: userId, body: message.trim() || null, attachment_name: file.name, attachment_path: path, attachment_type: file.type || "application/octet-stream", attachment_size: file.size }).select("id, channel_id, user_id, body, pinned, created_at, attachment_name, attachment_path, attachment_type, attachment_size").single();
@@ -294,30 +464,72 @@ export default function CommunicationPage() {
     setNotice(`Attached ${file.name}.`);
   };
 
-  const createChannel = async () => {
-    if (!orgId || !userId) return;
-    const name = window.prompt("Channel name");
-    if (!name?.trim()) return;
-    const { data: created, error } = await supabase.rpc("create_communication_channel", { p_org_id: orgId, p_name: name.trim(), p_channel_type: "Group", p_location_id: null });
-    const data = created?.[0];
-    if (error || !data) { setNotice(error?.message ?? "Could not create the channel."); return; }
-    const channel = { ...data, memberCount: members.length };
-    setChannels((current) => [...current, channel]);
-    setActiveId(channel.id);
+  const openTeamComposer = () => {
+    setTeamName("");
+    setTeamMemberIds([userId]);
+    setShowTeamComposer(true);
   };
 
-  const startDirectChat = async (member: { id: string; name: string }) => {
+  const createChannel = async () => {
+    if (!orgId || !userId || !teamName.trim()) return;
+    const { data: created, error } = await supabase.rpc("create_communication_channel", {
+      p_org_id: orgId,
+      p_name: teamName.trim(),
+      p_channel_type: "Group",
+      p_location_id: selectedBranchId === "all" ? null : selectedBranchId
+    });
+    const data = created?.[0];
+    if (error || !data) { setNotice(error?.message ?? "Could not create the channel."); return; }
+    const selectedMembers = Array.from(new Set([userId, ...teamMemberIds]));
+    const { error: memberError } = await supabase.from("communication_channel_members").insert(selectedMembers.map((memberId) => ({ channel_id: data.id, user_id: memberId })));
+    if (memberError) { setNotice(memberError.message); return; }
+    const channel = { ...data, memberCount: selectedMembers.length };
+    setChannelMemberIds((current) => ({ ...current, [channel.id]: selectedMembers }));
+    setChannels((current) => [...current, channel]);
+    setActiveId(channel.id);
+    setShowTeamComposer(false);
+  };
+
+  const startDirectChat = async (member: Member) => {
     if (!orgId || !userId) return;
-    const existing = channels.find((channel) => channel.channel_type === "Direct" && channel.name === member.name);
+    const existing = channels.find((channel) => channel.channel_type === "Direct"
+      && (selectedBranchId === "all" || channel.location_id === selectedBranchId)
+      && ((channelMemberIds[channel.id] ?? []).includes(member.id) || channel.name === member.name));
     if (existing) { setActiveId(existing.id); return; }
-    const { data: created, error } = await supabase.rpc("create_communication_channel", { p_org_id: orgId, p_name: member.name, p_channel_type: "Direct", p_location_id: null });
+    const memberBranchId = member.locationId ?? branches.find((branch) => member.secondaryLocationIds.includes(branch.id))?.id ?? branches[0]?.id ?? null;
+    const { data: created, error } = await supabase.rpc("create_communication_channel", {
+      p_org_id: orgId,
+      p_name: member.name,
+      p_channel_type: "Direct",
+      p_location_id: selectedBranchId === "all" ? memberBranchId : selectedBranchId
+    });
     const data = created?.[0];
     if (error || !data) { setNotice(error?.message ?? "Could not create the direct channel."); return; }
     const { error: memberError } = await supabase.from("communication_channel_members").insert([{ channel_id: data.id, user_id: userId }, { channel_id: data.id, user_id: member.id }]);
     if (memberError) { setNotice(memberError.message); return; }
     const channel = { ...data, memberCount: 2 };
+    setChannelMemberIds((current) => ({ ...current, [channel.id]: [userId, member.id] }));
     setChannels((current) => [...current, channel]);
     setActiveId(channel.id);
+  };
+
+  const saveMembership = async () => {
+    if (!active || !userId || active.channel_type === "Direct") return;
+    const currentIds = channelMemberIds[active.id] ?? [];
+    const nextIds = Array.from(new Set([userId, ...managedMemberIds]));
+    const additions = nextIds.filter((id) => !currentIds.includes(id));
+    const removals = currentIds.filter((id) => id !== userId && !nextIds.includes(id));
+    if (additions.length) {
+      const { error } = await supabase.from("communication_channel_members").insert(additions.map((id) => ({ channel_id: active.id, user_id: id })));
+      if (error) { setNotice(error.message); return; }
+    }
+    for (const id of removals) {
+      const { error } = await supabase.from("communication_channel_members").delete().eq("channel_id", active.id).eq("user_id", id);
+      if (error) { setNotice(error.message); return; }
+    }
+    setChannelMemberIds((current) => ({ ...current, [active.id]: nextIds }));
+    setChannels((current) => current.map((channel) => channel.id === active.id ? { ...channel, memberCount: nextIds.length } : channel));
+    setManagingMembers(false);
   };
 
   const archiveChannel = async () => {
@@ -342,27 +554,186 @@ export default function CommunicationPage() {
     void loadWorkspace(true);
   };
 
+  const updateCallMetadata = async (callId: string, patch: CallMetadata) => {
+    const candidateKey = patch.callerCandidates ? "callerCandidates" : patch.calleeCandidates ? "calleeCandidates" : null;
+    const candidate = candidateKey ? patch[candidateKey]?.[0] : undefined;
+    const nextPatch = candidateKey ? Object.fromEntries(Object.entries(patch).filter(([key]) => key !== candidateKey)) : patch;
+    await (supabase as any).rpc("merge_communication_call_metadata", {
+      p_call_id: callId,
+      p_patch: nextPatch,
+      p_candidate_key: candidateKey,
+      p_candidate: candidate ?? null
+    });
+  };
+
+  const handleCallSignal = async (metadata: CallMetadata, role: "caller" | "callee", pc: RTCPeerConnection) => {
+    const processed = processedSignalRef.current;
+    if (role === "callee" && metadata.offer && !processed.offer) {
+      processed.offer = true;
+      await pc.setRemoteDescription(metadata.offer);
+      const videoTransceiver = pc.getTransceivers().find((transceiver) => transceiver.receiver.track?.kind === "video");
+      if (videoTransceiver) videoTransceiver.direction = "sendrecv";
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (callIdRef.current) await updateCallMetadata(callIdRef.current, { answer: { type: answer.type, sdp: answer.sdp ?? undefined } });
+    }
+    if (role === "caller" && metadata.answer && !processed.answer) {
+      processed.answer = true;
+      await pc.setRemoteDescription(metadata.answer);
+    }
+    if (!pc.remoteDescription) return;
+    const candidates = role === "caller" ? metadata.calleeCandidates ?? [] : metadata.callerCandidates ?? [];
+    const processedCount = role === "caller" ? processed.calleeCandidates : processed.callerCandidates;
+    for (const candidate of candidates.slice(processedCount)) {
+      await pc.addIceCandidate(candidate).catch(() => undefined);
+    }
+    if (role === "caller") processed.calleeCandidates = candidates.length;
+    else processed.callerCandidates = candidates.length;
+  };
+
+  const closeCallLocally = () => {
+    callStateRef.current?.stream?.getTracks().forEach((track) => track.stop());
+    screenStreamStateRef.current?.getTracks().forEach((track) => track.stop());
+    peerConnectionRef.current?.close();
+    peerConnectionRef.current = null;
+    remoteStreamRef.current = null;
+    videoSenderRef.current = null;
+    callIdRef.current = null;
+    callRoleRef.current = null;
+    setRemoteStream(null);
+    setCall(null);
+    setScreenStream(null);
+    setScreenSharing(false);
+  };
+
+  useEffect(() => {
+    if (!call?.id || !callRoleRef.current || !peerConnectionRef.current) return;
+    const callId = call.id;
+    const role = callRoleRef.current;
+    const pc = peerConnectionRef.current;
+    const realtime = supabase
+      .channel(`communication-call-signal:${callId}`)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "communication_calls", filter: `id=eq.${callId}` }, (payload) => {
+        const row = payload.new as { ended_at?: string | null; metadata?: CallMetadata };
+        if (row.ended_at || row.metadata?.status === "declined") {
+          closeCallLocally();
+          return;
+        }
+        void handleCallSignal(row.metadata ?? {}, role, pc);
+      })
+      .subscribe();
+    void (async () => {
+      const { data } = await (supabase as any).from("communication_calls").select("metadata").eq("id", callId).single();
+      if (data?.metadata) await handleCallSignal(data.metadata as CallMetadata, role, pc);
+    })();
+    return () => { void supabase.removeChannel(realtime); };
+  }, [call?.id, supabase]);
+
   const startCall = async (type: "voice" | "video") => {
     if (!active || !orgId || !userId) return;
     if (!navigator.mediaDevices?.getUserMedia) { setNotice("Calling is not supported in this browser."); return; }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === "video" });
-    const { data, error } = await (supabase as any).from("communication_calls").insert({ org_id: orgId, channel_id: active.id, started_by: userId, call_type: type }).select("id").single();
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === "video" });
+    } catch (error) {
+      setNotice(error instanceof DOMException && error.name === "NotAllowedError"
+        ? "Microphone/camera permission was denied. Allow access in your browser settings and try again."
+        : "Could not access your microphone or camera.");
+      return;
+    }
+    const { data, error } = await (supabase as any).from("communication_calls").insert({ org_id: orgId, channel_id: active.id, started_by: userId, call_type: type, metadata: { status: "ringing", callerCandidates: [], calleeCandidates: [] } }).select("id").single();
     if (error) { stream.getTracks().forEach((track) => track.stop()); setNotice(error.message); return; }
-    setCall({ id: data.id, type, startedAt: Date.now(), stream });
+    setCallSeconds(0);
+    setCallMuted(false);
+    setCameraEnabled(type === "video");
+    const pc = new RTCPeerConnection();
+    remoteStreamRef.current = null;
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    if (type === "voice") videoSenderRef.current = pc.addTransceiver("video", { direction: "sendrecv" }).sender;
+    else videoSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === "video") ?? null;
+    pc.ontrack = (event) => {
+      const stream = remoteStreamRef.current ?? new MediaStream();
+      if (!stream.getTracks().some((track) => track.id === event.track.id)) stream.addTrack(event.track);
+      remoteStreamRef.current = stream;
+      setRemoteStream(stream);
+    };
+    pc.onicecandidate = (event) => {
+      if (event.candidate) void updateCallMetadata(data.id, { callerCandidates: [{ candidate: event.candidate.candidate, sdpMid: event.candidate.sdpMid, sdpMLineIndex: event.candidate.sdpMLineIndex }] });
+    };
+    peerConnectionRef.current = pc;
+    callIdRef.current = data.id;
+    callRoleRef.current = "caller";
+    processedSignalRef.current = { offer: false, answer: false, callerCandidates: 0, calleeCandidates: 0 };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await updateCallMetadata(data.id, { offer: { type: offer.type, sdp: offer.sdp ?? undefined } });
+    setCall({ id: data.id, type, startedAt: getEventTimestamp(), stream });
   };
 
   const endCall = async () => {
     if (!call) return;
-    call.stream?.getTracks().forEach((track) => track.stop());
-    if (call.id) await (supabase as any).from("communication_calls").update({ ended_at: new Date().toISOString() }).eq("id", call.id);
-    setCall(null);
+    if (call.id) {
+      const { data: row } = await (supabase as any).from("communication_calls").select("metadata").eq("id", call.id).maybeSingle();
+      await updateCallMetadata(call.id, row?.metadata?.status === "accepted"
+        ? { status: "completed", completed_at: new Date().toISOString() }
+        : { status: "cancelled", cancelled_at: new Date().toISOString() });
+      await (supabase as any).from("communication_calls").update({ ended_at: new Date().toISOString() }).eq("id", call.id);
+    }
+    closeCallLocally();
   };
 
+  useEffect(() => () => {
+    callStateRef.current?.stream?.getTracks().forEach((track) => track.stop());
+    screenStreamStateRef.current?.getTracks().forEach((track) => track.stop());
+    peerConnectionRef.current?.close();
+  }, []);
+
   const toggleScreenShare = async () => {
-    if (screenSharing) { setScreenSharing(false); return; }
+    if (screenSharing) {
+      screenStream?.getTracks().forEach((track) => track.stop());
+      const sender = videoSenderRef.current;
+      const cameraTrack = call?.stream?.getVideoTracks()[0];
+      if (sender) await sender.replaceTrack(cameraTrack ?? null);
+      setScreenStream(null);
+      setScreenSharing(false);
+      return;
+    }
     if (!navigator.mediaDevices?.getDisplayMedia) { setNotice("Screen sharing is not supported in this browser."); return; }
-    await navigator.mediaDevices.getDisplayMedia({ video: true });
+    if (!call) { setNotice("Start a voice or video call before sharing your screen."); return; }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotAllowedError") return;
+      setNotice("Could not start screen sharing.");
+      return;
+    }
+    stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+      const sender = videoSenderRef.current;
+      const cameraTrack = call?.stream?.getVideoTracks()[0];
+      void sender?.replaceTrack(cameraTrack ?? null);
+      setScreenStream(null);
+      setScreenSharing(false);
+    });
+    const sender = videoSenderRef.current;
+    if (sender) await sender.replaceTrack(stream.getVideoTracks()[0]);
+    else if (peerConnectionRef.current) peerConnectionRef.current.addTrack(stream.getVideoTracks()[0], stream);
+    setScreenStream(stream);
     setScreenSharing(true);
+  };
+
+  const toggleCallMute = () => {
+    if (!call?.stream) return;
+    const nextMuted = !callMuted;
+    call.stream.getAudioTracks().forEach((track) => { track.enabled = !nextMuted; });
+    setCallMuted(nextMuted);
+  };
+
+  const toggleCamera = () => {
+    if (!call?.stream || call.type !== "video") return;
+    const nextEnabled = !cameraEnabled;
+    call.stream.getVideoTracks().forEach((track) => { track.enabled = nextEnabled; });
+    setCameraEnabled(nextEnabled);
   };
 
   const createAnnouncement = async () => {
@@ -426,37 +797,49 @@ export default function CommunicationPage() {
   if (busy) return <div className="flex h-[calc(100vh-6.5rem)] items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500">Loading communication workspace...</div>;
 
   return (
-    <div className="flex h-[calc(100vh-6.5rem)] min-h-[620px] min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="absolute z-10 ml-3 mt-3 flex gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-sm">
-        <button onClick={() => setWorkspaceTab("chat")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "chat" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Chats</button>
-        <button onClick={() => setWorkspaceTab("dashboard")} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "dashboard" ? "bg-blue-600 text-white" : "text-slate-500"}`}><BarChart3 className="h-3 w-3" />Dashboard</button>
-        <button onClick={() => setWorkspaceTab("announcements")} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "announcements" ? "bg-blue-600 text-white" : "text-slate-500"}`}><Megaphone className="h-3 w-3" />Announcements</button>
-        <button onClick={() => setWorkspaceTab("templates")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "templates" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Message Templates</button>
-        <button onClick={() => setWorkspaceTab("automations")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "automations" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Automated Messages</button>
-        <button onClick={() => setWorkspaceTab("history")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "history" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Message History</button>
-        <button onClick={() => setWorkspaceTab("approvals")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "approvals" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Template Approvals</button>
-        <button onClick={() => setWorkspaceTab("template-analytics")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "template-analytics" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Template Analytics</button>
+    <div className="communication-page communication-workspace relative flex h-[calc(100vh-6.5rem)] min-h-[620px] min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white pt-14 shadow-sm">
+      <div className="absolute inset-x-0 top-0 z-20 flex gap-1 overflow-x-auto border-b border-slate-200 bg-white p-2 shadow-sm">
+        <button onClick={() => setWorkspaceTab("chat")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "chat" ? "" : "text-slate-500"}`} style={workspaceTab === "chat" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>Chats</button>
+        <button onClick={() => setWorkspaceTab("dashboard")} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "dashboard" ? "" : "text-slate-500"}`} style={workspaceTab === "dashboard" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}><BarChart3 className="h-3 w-3" />Dashboard</button>
+        <button onClick={() => setWorkspaceTab("announcements")} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "announcements" ? "" : "text-slate-500"}`} style={workspaceTab === "announcements" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}><Megaphone className="h-3 w-3" />Announcements</button>
+        <button onClick={() => setWorkspaceTab("templates")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "templates" ? "" : "text-slate-500"}`} style={workspaceTab === "templates" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>Message Templates</button>
+        <button onClick={() => setWorkspaceTab("automations")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "automations" ? "" : "text-slate-500"}`} style={workspaceTab === "automations" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>Automated Messages</button>
+        <button onClick={() => setWorkspaceTab("history")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "history" ? "" : "text-slate-500"}`} style={workspaceTab === "history" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>Message History</button>
+        <button onClick={() => setWorkspaceTab("calls")} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "calls" ? "" : "text-slate-500"}`} style={workspaceTab === "calls" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}><Phone className="h-3 w-3" />Calls History</button>
+        <button onClick={() => setWorkspaceTab("approvals")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "approvals" ? "" : "text-slate-500"}`} style={workspaceTab === "approvals" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>Template Approvals</button>
+        <button onClick={() => setWorkspaceTab("template-analytics")} className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${workspaceTab === "template-analytics" ? "" : "text-slate-500"}`} style={workspaceTab === "template-analytics" ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>Template Analytics</button>
       </div>
+      {showTeamComposer && <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/30 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="flex items-center justify-between"><div><h2 className="text-sm font-bold text-slate-900">Create team channel</h2><p className="mt-1 text-[10px] text-slate-500">{selectedBranchId === "all" ? "Organization-wide team" : `Scoped to ${branches.find((branch) => branch.id === selectedBranchId)?.name}`}</p></div><button onClick={() => setShowTeamComposer(false)} className="text-slate-400"><X className="h-4 w-4" /></button></div>
+          <input value={teamName} onChange={(event) => setTeamName(event.target.value)} placeholder="Team name" autoFocus className="mt-4 h-10 w-full rounded-xl border border-slate-200 px-3 text-xs outline-none focus:border-blue-400" />
+          <p className="mt-4 text-[10px] font-bold uppercase tracking-wider text-slate-400">Select members</p>
+          <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">{members.filter(memberInBranchScope).map((member) => <label key={member.id} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs text-slate-700 hover:bg-slate-50"><input type="checkbox" checked={teamMemberIds.includes(member.id)} disabled={member.id === userId} onChange={(event) => setTeamMemberIds((current) => event.target.checked ? Array.from(new Set([...current, member.id])) : current.filter((id) => id !== member.id))} />{member.name}</label>)}</div>
+          <div className="mt-5 flex justify-end gap-2"><button onClick={() => setShowTeamComposer(false)} className="rounded-xl px-3 py-2 text-xs text-slate-500">Cancel</button><button onClick={() => void createChannel()} disabled={!teamName.trim()} className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Create team</button></div>
+        </div>
+      </div>}
       {workspaceTab === "dashboard" && <CommunicationDashboard messages={messages} channels={channels} announcements={announcements} />}
       {workspaceTab === "announcements" && <AnnouncementCenter announcements={announcements} onCreate={createAnnouncement} />}
       {workspaceTab === "templates" && <TemplateCenter templates={templates} onCreate={createTemplate} onStatus={updateTemplateStatus} />}
       {workspaceTab === "automations" && <AutomationCenter automations={automations} templates={templates} onCreate={saveAutomation} onToggle={toggleAutomation} />}
       {workspaceTab === "history" && <MessageHistoryCenter history={messageHistory} />}
+      {workspaceTab === "calls" && <CallHistoryCenter history={callHistory} />}
       {workspaceTab === "approvals" && <TemplateApprovalCenter templates={templates} onStatus={updateTemplateStatus} />}
       {workspaceTab === "template-analytics" && <TemplateAnalytics templates={templates} history={messageHistory} />}
       {workspaceTab !== "chat" ? null : <>
       <aside className="flex w-[300px] shrink-0 flex-col border-r border-slate-200 bg-white">
         <div className="border-b border-slate-100 p-4">
-          <div className="flex items-center justify-between"><div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Workspace</p><h1 className="mt-1 text-lg font-bold text-slate-900">Communication</h1></div><button onClick={createChannel} className="rounded-xl p-2 text-blue-600 hover:bg-blue-50" title="Create channel"><Plus className="h-4 w-4" /></button></div>
+          <div className="flex items-center justify-between"><div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Workspace</p><h1 className="mt-1 text-lg font-bold text-slate-900">Communication</h1></div><button onClick={openTeamComposer} className="rounded-xl p-2 text-blue-600 hover:bg-blue-50" title="Create team"><Plus className="h-4 w-4" /></button></div>
           <div className="relative mt-4"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search conversations..." className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-blue-400" /></div>
-          <div className="mt-3 flex gap-1 overflow-x-auto pb-1">{tabs.map((tab) => <button key={tab} onClick={() => setFilter(tab)} className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[10px] font-semibold ${filter === tab ? "bg-blue-50 text-blue-700" : "text-slate-500 hover:bg-slate-50"}`}>{tab}{tab === "Unread" && unreadCount > 0 && <span className="ml-1 rounded-full bg-red-500 px-1.5 py-0.5 text-[9px] text-white">{unreadCount}</span>}</button>)}</div>
+          <div className="mt-3 flex gap-1 overflow-x-auto pb-1">{tabs.map((tab) => <button key={tab} onClick={() => setFilter(tab)} className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[10px] font-semibold ${filter === tab ? "" : "text-slate-500 hover:bg-slate-50"}`} style={filter === tab ? { background: theme.colors.primaryPale, color: theme.colors.primary } : undefined}>{tab}{tab === "Unread" && unreadCount > 0 && <span className="ml-1 rounded-full bg-red-500 px-1.5 py-0.5 text-[9px] text-white">{unreadCount}</span>}</button>)}</div>
+          <label className="mt-2 flex items-center gap-2 text-[10px] font-semibold text-slate-500"><span>Branch</span><select value={selectedBranchId} onChange={(event) => setSelectedBranchId(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[10px] text-slate-700 outline-none"><option value="all">All accessible branches</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
         </div>
-        <div className="flex-1 overflow-y-auto p-2">{filter === "Direct" && <div className="mb-2 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Start a direct chat</div>}{filter === "Direct" && members.filter((member) => member.id !== userId).map((member) => <button key={member.id} onClick={() => void startDirectChat(member)} className="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-slate-50"><Avatar label={initials(member.name)} color={theme.colors.primary} /><span className="text-xs font-semibold text-slate-800">{member.name}</span></button>)}{visibleChannels.map((item) => <button key={item.id} onClick={() => { setActiveId(item.id); markRead(item.id); }} className={`flex w-full items-start gap-3 rounded-xl p-3 text-left transition ${active?.id === item.id ? "bg-blue-50" : "hover:bg-slate-50"}`}><Avatar label={item.name[0]} color={theme.colors.primary} /><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><strong className="truncate text-xs text-slate-800">{item.name}</strong><span className="shrink-0 text-[10px] text-slate-400">{item.latest ? formatTime(item.latest.created_at) : ""}</span></span><span className="mt-1 block truncate text-[11px] text-slate-500">{item.latest?.body || (item.latest?.attachment_name ? `📎 ${item.latest.attachment_name}` : "No messages yet")}</span><span className="mt-1 flex items-center gap-1 text-[9px] text-slate-400"><Users className="h-3 w-3" /> {item.memberCount} members</span></span></button>)}</div>
-        <div className="border-t border-slate-100 p-3"><button onClick={createChannel} className="flex w-full items-center gap-2 rounded-xl border border-dashed border-blue-200 bg-blue-50/50 p-3 text-left text-xs font-semibold text-blue-700"><Plus className="h-4 w-4" /> {filter === "Groups" ? "Create group" : "New team channel"}</button></div>
+        <div className="flex-1 overflow-y-auto p-2">{filter === "Direct" && <div className="mb-2 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Start a direct chat in {selectedBranchId === "all" ? "an accessible branch" : branches.find((branch) => branch.id === selectedBranchId)?.name}</div>}{filter === "Direct" && visibleMembers.map((member) => <button key={member.id} onClick={() => void startDirectChat(member)} className="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-slate-50"><Avatar label={initials(member.name)} color={theme.colors.primary} /><span className="text-xs font-semibold text-slate-800">{member.name}</span></button>)}{visibleChannels.map((item) => <button key={item.id} onClick={() => { setActiveId(item.id); markRead(item.id); }} className={`flex w-full items-start gap-3 rounded-xl p-3 text-left transition ${active?.id === item.id ? "bg-blue-50" : "hover:bg-slate-50"}`}><Avatar label={item.name[0]} color={theme.colors.primary} /><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><strong className="truncate text-xs text-slate-800">{item.name}</strong><span className="shrink-0 text-[10px] text-slate-400">{item.latest ? formatTime(item.latest.created_at) : ""}</span></span><span className="mt-1 block truncate text-[11px] text-slate-500">{item.latest?.body || (item.latest?.attachment_name ? `📎 ${item.latest.attachment_name}` : "No messages yet")}</span><span className="mt-1 flex items-center gap-1 text-[9px] text-slate-400"><Users className="h-3 w-3" /> {item.memberCount} members</span></span></button>)}</div>
+        <div className="border-t border-slate-100 p-3"><button onClick={openTeamComposer} className="flex w-full items-center gap-2 rounded-xl border border-dashed border-blue-200 bg-blue-50/50 p-3 text-left text-xs font-semibold text-blue-700"><Plus className="h-4 w-4" /> {filter === "Groups" ? "Create group" : "New team channel"}</button></div>
       </aside>
       <section className="flex min-w-0 flex-1 flex-col">
         {active ? <>        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3"><div className="flex items-center gap-3"><Avatar label={active.name[0]} color={theme.colors.primary} /><div><h2 className="text-sm font-bold text-slate-900">{active.name}</h2><p className="text-[10px] text-slate-400">{active.channel_type} · {active.memberCount} members</p></div></div><div className="flex items-center gap-1 text-slate-500"><button onClick={() => void startCall("voice")} className="rounded-lg p-2 hover:bg-slate-50" title="Start voice call"><Phone className="h-4 w-4" /></button><button onClick={() => void startCall("video")} className="rounded-lg p-2 hover:bg-slate-50" title="Start video meeting"><Video className="h-4 w-4" /></button><button onClick={() => void toggleScreenShare()} className={`rounded-lg p-2 ${screenSharing ? "bg-blue-50 text-blue-600" : "hover:bg-slate-50"}`} title="Share screen"><MonitorUp className="h-4 w-4" /></button><button onClick={() => setShowDetails((value) => !value)} className="rounded-lg p-2 hover:bg-slate-50" title="Conversation details"><Info className="h-4 w-4" /></button><button onClick={archiveChannel} className="rounded-lg p-2 hover:bg-slate-50" title={active.archived ? "Restore channel" : "Archive channel"}><Archive className="h-4 w-4" /></button><button onClick={() => setNotice("Use the message box to communicate with this channel.")} className="rounded-lg p-2 hover:bg-slate-50" title="More options"><MoreVertical className="h-4 w-4" /></button></div></header>
-          <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/40 p-5">{activeMessages.length ? activeMessages.map((item) => <div key={item.id} className={`flex gap-2.5 ${item.user_id === userId ? "justify-end" : ""}`}><Avatar label={initials(item.author)} color={item.user_id === userId ? theme.colors.primary : "#64748b"} /><div className={`max-w-[68%] ${item.user_id === userId ? "items-end" : ""}`}><p className={`mb-1 text-[10px] font-semibold ${item.user_id === userId ? "text-right text-blue-700" : "text-slate-600"}`}>{item.author}</p><div className={`rounded-2xl px-3.5 py-2.5 text-xs leading-5 ${item.user_id === userId ? "rounded-tr-sm bg-blue-600 text-white" : "rounded-tl-sm border border-slate-100 bg-white text-slate-700 shadow-sm"}`}>{item.body && <p>{item.body}</p>}{item.attachment_path && (item.attachment_type?.startsWith("audio/") ? <audio controls src={supabase.storage.from("communication-files").getPublicUrl(item.attachment_path).data.publicUrl} className="mt-1 max-w-full" /> : <a href={supabase.storage.from("communication-files").getPublicUrl(item.attachment_path).data.publicUrl} target="_blank" rel="noreferrer" download={item.attachment_name ?? undefined} className="mt-1 flex items-center gap-2 rounded-lg bg-black/10 px-2 py-1.5 underline"><FileText className="h-4 w-4 shrink-0" />{item.attachment_name}<Download className="ml-auto h-3 w-3" /></a>)}<div className={`mt-1 flex items-center justify-end gap-2 text-[9px] ${item.user_id === userId ? "text-blue-100" : "text-slate-400"}`}>{formatTime(item.created_at)}{item.user_id === userId && <CheckCheck className="h-3 w-3" />}<button onClick={() => void toggleReaction(item)} className="rounded px-1 hover:bg-black/10">👍 {item.reactions?.find((reaction) => reaction.reaction === "👍")?.count ?? 0}</button><button onClick={() => void createTaskFromMessage(item)} title="Create task"><ListTodo className="h-3 w-3" /></button><button onClick={() => togglePin(item)} title={item.pinned ? "Unpin message" : "Pin message"} className="opacity-70 hover:opacity-100"><Pin className={`h-3 w-3 ${item.pinned ? "fill-current" : ""}`} /></button></div></div></div></div>) : <div className="flex h-full items-center justify-center text-sm text-slate-400">Start the conversation in this channel.</div>}</div>
+          <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/40 p-5">{activeMessages.length ? activeMessages.map((item) => <div key={item.id} className={`flex gap-2.5 ${item.user_id === userId ? "justify-end" : ""}`}><Avatar label={initials(item.author)} color={item.user_id === userId ? theme.colors.primary : "#64748b"} /><div className={`max-w-[68%] ${item.user_id === userId ? "items-end" : ""}`}><p className={`mb-1 text-[10px] font-semibold ${item.user_id === userId ? "text-right text-blue-700" : "text-slate-600"}`}>{item.author}</p><div className={`rounded-2xl px-3.5 py-2.5 text-xs leading-5 ${item.user_id === userId ? "rounded-tr-sm bg-blue-600 text-white" : "rounded-tl-sm border border-slate-100 bg-white text-slate-700 shadow-sm"}`}>{item.body && <p>{item.body}</p>}{item.attachment_path && (item.attachment_type?.startsWith("audio/") ? <audio controls src={attachmentUrls[item.attachment_path]} className="mt-1 max-w-full" /> : <a href={attachmentUrls[item.attachment_path]} target="_blank" rel="noreferrer" download={item.attachment_name ?? undefined} className="mt-1 flex items-center gap-2 rounded-lg bg-black/10 px-2 py-1.5 underline"><FileText className="h-4 w-4 shrink-0" />{item.attachment_name}<Download className="ml-auto h-3 w-3" /></a>)}<div className={`mt-1 flex items-center justify-end gap-2 text-[9px] ${item.user_id === userId ? "text-blue-100" : "text-slate-400"}`}>{formatTime(item.created_at)}{item.user_id === userId && <CheckCheck className="h-3 w-3" />}<button onClick={() => void toggleReaction(item)} className="rounded px-1 hover:bg-black/10">👍 {item.reactions?.find((reaction) => reaction.reaction === "👍")?.count ?? 0}</button><button onClick={() => void createTaskFromMessage(item)} title="Create task"><ListTodo className="h-3 w-3" /></button><button onClick={() => togglePin(item)} title={item.pinned ? "Unpin message" : "Pin message"} className="opacity-70 hover:opacity-100"><Pin className={`h-3 w-3 ${item.pinned ? "fill-current" : ""}`} /></button></div></div></div></div>) : <div className="flex h-full items-center justify-center text-sm text-slate-400">Start the conversation in this channel.</div>}</div>
           <div className="border-t border-slate-200 bg-white p-3">
             <input ref={fileInputRef} type="file" className="hidden" onChange={(event) => { addFileReference(event.target.files?.[0]); event.currentTarget.value = ""; }} />
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5">
@@ -469,9 +852,28 @@ export default function CommunicationPage() {
           </div>
         </> : <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Create a channel to start communicating.</div>}
       </section>
-      {showDetails && active && <aside className="hidden w-[255px] shrink-0 border-l border-slate-200 bg-white xl:block"><div className="flex items-center justify-between border-b border-slate-100 p-4"><h3 className="text-xs font-bold text-slate-900">Conversation details</h3><button onClick={() => setShowDetails(false)} className="text-slate-400"><X className="h-4 w-4" /></button></div><div className="space-y-6 p-4"><div className="flex items-center gap-3"><Avatar label={active.name[0]} color={theme.colors.primary} /><div><p className="text-xs font-bold text-slate-800">{active.name}</p><p className="text-[10px] text-slate-400">{active.channel_type} channel</p></div></div><div><p className="mb-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Members ({members.length})</p><div className="space-y-2">{members.slice(0, 8).map((member) => <div key={member.id} className="flex items-center gap-2"><Avatar label={initials(member.name)} color="#64748b" /><span className="truncate text-xs text-slate-600">{member.name}</span></div>)}</div></div><div><p className="mb-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Pinned messages</p>{activeMessages.filter((item) => item.pinned).map((item) => <div key={item.id} className="mb-2 rounded-lg bg-amber-50 p-2 text-[10px] text-slate-600"><Pin className="mr-1 inline h-3 w-3 text-amber-600" />{item.body}</div>)}{!activeMessages.some((item) => item.pinned) && <p className="text-xs text-slate-400">No pinned messages.</p>}</div></div></aside>}
-      {showDetails && active && <aside className="hidden w-[255px] shrink-0 border-l border-slate-200 bg-white xl:block"><div className="flex items-center justify-between border-b border-slate-100 p-4"><h3 className="text-xs font-bold text-slate-900">Conversation details</h3><button onClick={() => setShowDetails(false)} className="text-slate-400"><X className="h-4 w-4" /></button></div><div className="space-y-6 p-4"><div className="flex items-center gap-3"><Avatar label={active.name[0]} color={theme.colors.primary} /><div><p className="text-xs font-bold text-slate-800">{active.name}</p><p className="text-[10px] text-slate-400">{active.channel_type} channel</p></div></div><div><p className="mb-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Members ({members.length})</p><div className="space-y-2">{members.slice(0, 8).map((member) => <div key={member.id} className="flex items-center gap-2"><Avatar label={initials(member.name)} color="#64748b" /><span className="truncate text-xs text-slate-600">{member.name}</span></div>)}</div></div><div><p className="mb-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Pinned messages</p>{activeMessages.filter((item) => item.pinned).map((item) => <div key={item.id} className="mb-2 rounded-lg bg-amber-50 p-2 text-[10px] text-slate-600"><Pin className="mr-1 inline h-3 w-3 text-amber-600" />{item.body}</div>)}{!activeMessages.some((item) => item.pinned) && <p className="text-xs text-slate-400">No pinned messages.</p>}</div></div></aside>}
-      {call && <div className="fixed bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-xl"><span className="text-xs font-semibold">{call.type === "video" ? "Video meeting" : "Voice call"} · {active?.name}</span><span className="text-[10px] text-slate-300">{Math.floor((Date.now() - call.startedAt) / 1000)}s</span><button onClick={() => void endCall()} className="rounded-lg bg-red-500 px-3 py-1.5 text-xs font-bold">End</button></div>}
+      {showDetails && active && <aside className="hidden w-[255px] shrink-0 border-l border-slate-200 bg-white xl:block"><div className="flex items-center justify-between border-b border-slate-100 p-4"><h3 className="text-xs font-bold text-slate-900">Conversation details</h3><button onClick={() => setShowDetails(false)} className="text-slate-400"><X className="h-4 w-4" /></button></div><div className="space-y-6 p-4"><div className="flex items-center gap-3"><Avatar label={active.name[0]} color={theme.colors.primary} /><div><p className="text-xs font-bold text-slate-800">{active.name}</p><p className="text-[10px] text-slate-400">{active.channel_type} channel</p></div></div><div><div className="mb-3 flex items-center justify-between"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Members ({(channelMemberIds[active.id] ?? members.map((member) => member.id)).length})</p>{active.channel_type !== "Direct" && (active.created_by === userId || canManageChannels) && <button onClick={() => { setManagedMemberIds((channelMemberIds[active.id] ?? []).filter((id) => id !== userId)); setManagingMembers((current) => !current); }} className="text-[10px] font-semibold text-blue-600">{managingMembers ? "Close" : "Manage"}</button>}</div>{managingMembers && <div className="mb-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-slate-50 p-2">{members.filter(memberInBranchScope).map((member) => <label key={member.id} className="flex items-center gap-2 py-1 text-[10px] text-slate-700"><input type="checkbox" checked={member.id === userId || managedMemberIds.includes(member.id)} disabled={member.id === userId} onChange={(event) => setManagedMemberIds((current) => event.target.checked ? [...current, member.id] : current.filter((id) => id !== member.id))} />{member.name}</label>)}<button onClick={() => void saveMembership()} className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-1.5 text-[10px] font-semibold text-white">Save members</button></div>}<div className="space-y-2">{members.filter((member) => (channelMemberIds[active.id] ?? members.map((item) => item.id)).includes(member.id)).slice(0, 8).map((member) => <div key={member.id} className="flex items-center gap-2"><Avatar label={initials(member.name)} color="#64748b" /><span className="truncate text-xs text-slate-600">{member.name}</span></div>)}</div></div><div><p className="mb-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Pinned messages</p>{activeMessages.filter((item) => item.pinned).map((item) => <div key={item.id} className="mb-2 rounded-lg bg-amber-50 p-2 text-[10px] text-slate-600"><Pin className="mr-1 inline h-3 w-3 text-amber-600" />{item.body}</div>)}{!activeMessages.some((item) => item.pinned) && <p className="text-xs text-slate-400">No pinned messages.</p>}</div></div></aside>}
+      {call && <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4">
+        <div className="flex h-full max-h-[760px] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-slate-900 shadow-2xl">
+          <header className="flex items-center justify-between border-b border-white/10 px-5 py-3 text-white">
+            <div><p className="text-sm font-semibold">{call.type === "video" ? "Video meeting" : "Voice call"}</p><p className="text-xs text-slate-400">{active?.name} · {String(Math.floor(callSeconds / 60)).padStart(2, "0")}:{String(callSeconds % 60).padStart(2, "0")}</p></div>
+            <button onClick={() => void endCall()} className="rounded-lg p-2 text-slate-400 hover:bg-white/10" title="Close call"><X className="h-5 w-5" /></button>
+          </header>
+          <div className="relative flex min-h-0 flex-1 items-center justify-center bg-slate-950 p-4">
+            {call.type === "video" ? <video ref={callVideoRef} autoPlay muted playsInline className={`h-full w-full rounded-xl object-contain ${cameraEnabled ? "" : "opacity-0"}`} /> : <div className="flex flex-col items-center gap-3 text-white"><div className="flex h-24 w-24 items-center justify-center rounded-full bg-blue-600 text-3xl font-bold">{active?.name?.[0] ?? "?"}</div><p className="text-sm text-slate-300">Microphone connected</p></div>}
+            {remoteStream && <audio ref={remoteAudioRef} autoPlay className="hidden" />}
+            {remoteStream && (call.type === "video" || remoteStream.getVideoTracks().length > 0) && <video ref={remoteVideoRef} autoPlay playsInline className="absolute inset-8 h-[calc(100%-4rem)] w-[calc(100%-4rem)] rounded-xl bg-black object-contain shadow-2xl" />}
+            {screenStream && <video ref={screenVideoRef} autoPlay muted playsInline className="absolute inset-8 h-[calc(100%-4rem)] w-[calc(100%-4rem)] rounded-xl bg-black object-contain shadow-2xl" />}
+            {call.type === "video" && !cameraEnabled && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-400">Camera is off</div>}
+          </div>
+          <footer className="flex items-center justify-center gap-3 border-t border-white/10 px-5 py-4">
+            <button onClick={toggleCallMute} className={`rounded-full p-3 text-white ${callMuted ? "bg-red-600" : "bg-white/10 hover:bg-white/20"}`} title={callMuted ? "Unmute microphone" : "Mute microphone"}><Mic className="h-5 w-5" /></button>
+            {call.type === "video" && <button onClick={toggleCamera} className={`rounded-full p-3 text-white ${!cameraEnabled ? "bg-red-600" : "bg-white/10 hover:bg-white/20"}`} title={cameraEnabled ? "Turn camera off" : "Turn camera on"}><Video className="h-5 w-5" /></button>}
+            <button onClick={() => void toggleScreenShare()} className={`rounded-full p-3 text-white ${screenSharing ? "bg-blue-600" : "bg-white/10 hover:bg-white/20"}`} title={screenSharing ? "Stop sharing" : "Share screen"}><MonitorUp className="h-5 w-5" /></button>
+            <button onClick={() => void endCall()} className="rounded-full bg-red-600 p-3 text-white hover:bg-red-500" title="End call"><Phone className="h-5 w-5 rotate-[135deg]" /></button>
+          </footer>
+        </div>
+      </div>}
       </>}
       {notice && <button onClick={() => setNotice("")} className="fixed bottom-5 right-5 rounded-xl bg-slate-900 px-4 py-3 text-xs text-white shadow-lg">{notice}</button>}
     </div>
@@ -502,6 +904,9 @@ function AutomationCenter({ automations, templates, onCreate, onToggle }: { auto
 }
 function MessageHistoryCenter({ history }: { history: MessageHistory[] }) {
   return <section className="flex flex-1 flex-col overflow-y-auto bg-slate-50 p-8 pt-20"><h1 className="text-xl font-bold text-slate-900">Message History</h1><p className="mt-1 text-xs text-slate-500">Track outgoing automated and manual customer messages.</p><div className="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"><table className="w-full text-left text-xs"><thead className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-slate-400"><tr>{["Date", "Recipient", "Event", "Channel", "Status", "Message"].map((head) => <th key={head} className="px-4 py-3">{head}</th>)}</tr></thead><tbody>{history.map((item) => <tr key={item.id} className="border-b border-slate-50"><td className="px-4 py-3 text-slate-500">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3 text-slate-700">{item.recipient ?? "—"}</td><td className="px-4 py-3 text-slate-500">{item.event ?? "Manual"}</td><td className="px-4 py-3 text-slate-500">{item.channel}</td><td className="px-4 py-3 font-semibold text-emerald-600">{item.status}</td><td className="max-w-xs truncate px-4 py-3 text-slate-500">{item.rendered_content}</td></tr>)}</tbody></table>{!history.length && <EmptyState label="No outgoing messages recorded." />}</div></section>;
+}
+function CallHistoryCenter({ history }: { history: CallHistory[] }) {
+  return <section className="flex flex-1 flex-col overflow-y-auto bg-slate-50 p-8 pt-20"><h1 className="text-xl font-bold text-slate-900">Calls History</h1><p className="mt-1 text-xs text-slate-500">Answered, declined, and unanswered voice and video calls.</p><div className="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"><table className="w-full text-left text-xs"><thead className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-slate-400"><tr>{["Timestamp", "Caller", "Type", "Status", "Branch", "Team / channel"].map((head) => <th key={head} className="px-4 py-3">{head}</th>)}</tr></thead><tbody>{history.map((item) => <tr key={item.id} className="border-b border-slate-50"><td className="whitespace-nowrap px-4 py-3 text-slate-500">{new Date(item.timestamp).toLocaleString()}</td><td className="px-4 py-3 font-semibold text-slate-700">{item.caller}</td><td className="px-4 py-3 capitalize text-slate-500">{item.callType}</td><td className={`px-4 py-3 font-semibold ${item.status === "Answered" ? "text-emerald-600" : item.status === "Unanswered" ? "text-amber-600" : "text-red-600"}`}>{item.status}</td><td className="px-4 py-3 text-slate-500">{item.branch}</td><td className="px-4 py-3 text-slate-500">{item.channelType} · {item.channel}</td></tr>)}</tbody></table>{!history.length && <EmptyState label="No calls recorded yet." />}</div></section>;
 }
 function TemplateApprovalCenter({ templates, onStatus }: { templates: Template[]; onStatus: (template: Template, status: string) => void }) {
   const pending = templates.filter((template) => template.status === "Pending Approval");

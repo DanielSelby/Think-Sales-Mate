@@ -4,6 +4,7 @@ import { getCurrentOrgContext } from "@/lib/organizations/current";
 import { derivePaymentStatus } from "@/lib/sales/format";
 import { SalesListView, type SaleListRow, type SalesKpis, type SalesDocumentKpis } from "@/components/sales/sales-list-view";
 import { getDraftSales } from "@/app/(dashboard)/sales/actions";
+import { getPlatformSystemName } from "@/lib/supabase/platform-admin";
 
 export const metadata = { title: "Sales · SalesMate ERP" };
 
@@ -20,9 +21,9 @@ export default async function SalesPage({ searchParams }: { searchParams?: { loc
   let salesQuery = supabase
       .from("sales")
       .select(`
-        id, sale_number, customer_name, sale_date, created_at, total, amount_paid,
-        payment_method, sold_by, status, refunded_amount, location_id,
-        location:business_locations ( name ),
+        id, sale_number, customer_name, sale_date, due_date, created_at, total, amount_paid,
+        payment_method, sold_by, status, refunded_amount, location_id, register_session_id,
+        location:business_locations ( name, code, phone, email ),
         items:sale_items ( quantity, products ( name ) ),
         customer:customers ( phone )
       `)
@@ -47,11 +48,12 @@ export default async function SalesPage({ searchParams }: { searchParams?: { loc
   const [{ data: sales }, { data: locations }, { data: companyProfile }, drafts] = await Promise.all([
     salesQuery,
     supabase.from("business_locations").select("id, name").eq("org_id", orgId).eq("is_active", true),
-    supabase.from("company_profile").select("logo_url, show_logo_on_invoices").eq("org_id", orgId).maybeSingle(),
+    supabase.from("company_profile").select("company_name, logo_url, show_logo_on_invoices, show_contact_on_invoices, sales_invoice_template, invoice_slogan, invoice_thank_you_message, invoice_terms_and_conditions, business_phone, business_email, contact_phone, contact_email, website").eq("org_id", orgId).maybeSingle(),
     getDraftSales(orgId),
   ]);
 
   const currency = context.currency;
+  const systemName = await getPlatformSystemName().catch(() => "ThinkSales ERP Pro");
   const rawSales = sales ?? [];
 
   const rawLocations = locations ?? [];
@@ -70,12 +72,17 @@ export default async function SalesPage({ searchParams }: { searchParams?: { loc
    const rows: SaleListRow[] = rawSales.map((s) => ({
     id: s.id,
     saleNumber: s.sale_number,
+    isPosSale: Boolean(s.register_session_id),
     customerName: s.customer_name ?? "Walk-in Customer",
     customerPhone: (s.customer as { phone: string | null } | null)?.phone ?? null,
     // sale_date is a DATE column with no time component — every row would
     // otherwise render midnight. created_at has the real timestamp.
     saleDate: s.created_at,
+    dueDate: s.due_date,
     locationName: (s.location as { name: string } | null)?.name ?? null,
+    locationCode: (s.location as { code: string | null } | null)?.code ?? null,
+    locationPhone: (s.location as { phone: string | null } | null)?.phone ?? null,
+    locationEmail: (s.location as { email: string | null } | null)?.email ?? null,
     soldByName: staffNameById.get(s.sold_by) ?? "—",
     itemCount: (s.items as { quantity: number }[] | null)?.reduce((sum, i) => sum + i.quantity, 0) ?? 0,
     primaryProductName: (() => {
@@ -108,15 +115,25 @@ export default async function SalesPage({ searchParams }: { searchParams?: { loc
 
   return (
     <SalesListView
+      userId={context.userId}
       sales={rows}
       kpis={kpis}
       currency={currency}
       locations={locationNames}
       initialLocation={requestedLocationId ? scopedLocations.find((l) => l.id === requestedLocationId)?.name ?? "all" : "all"}
       salesReps={salesRepNames}
-      orgName={context.orgName}
+      orgName={companyProfile?.company_name || context.orgName}
+      systemName={systemName}
       logoUrl={companyProfile?.logo_url ?? null}
       showLogoOnInvoices={companyProfile?.show_logo_on_invoices ?? true}
+      organizationPhone={companyProfile?.contact_phone || companyProfile?.business_phone || null}
+      organizationEmail={companyProfile?.contact_email || companyProfile?.business_email || null}
+      organizationWebsite={companyProfile?.website ?? null}
+      showOrganizationContact={companyProfile?.show_contact_on_invoices ?? true}
+      invoiceTemplate={companyProfile?.sales_invoice_template ?? "standard"}
+      invoiceSlogan={companyProfile?.invoice_slogan ?? null}
+      invoiceThankYouMessage={companyProfile?.invoice_thank_you_message ?? null}
+      invoiceTermsAndConditions={companyProfile?.invoice_terms_and_conditions ?? null}
         documentKpis={{
           drafts: drafts.filter((draft) => draft.documentStatus === "draft").length,
           quotations: drafts.filter((draft) => draft.documentStatus === "quotation").length,

@@ -2,24 +2,30 @@ import { cookies } from "next/headers";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
 import { createClient} from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { can } from "@/lib/rbac";
+import { getPlatformSystemName } from "@/lib/supabase/platform-admin";
+import { getCustomerOutstandingBalances } from "@/lib/sales/customer-outstanding";
+import { getEnabledOrganizationModules } from "@/lib/supabase/platform-admin";
 import {
   SaleForm,
   type SellableProduct,
   type SaleCustomer,
   type SaleLocation,
   type SalesRep,
-  type RecentItem
+  type RecentItem,
+  type SalePaymentAccount
 } from "@/components/sales/sale-form";
 
 export default async function NewSalePage() {
   const activeOrgId = (await cookies()).get("active_org_id")?.value;
   const context = await getCurrentOrgContext(activeOrgId);
   if (!context) return null;
+  const mobileScannerEnabled = (await getEnabledOrganizationModules(context.orgId)).includes("POS:Mobile Scanner");
 
   const supabase = await createClient();
   let locationsQuery = supabase
     .from("business_locations")
-    .select("id, name")
+    .select("id, name, code, phone, email")
     .eq("org_id", context.orgId)
     .eq("is_active", true)
     .order("is_primary", { ascending: false })
@@ -27,13 +33,19 @@ export default async function NewSalePage() {
   if (context.isBranchScoped && context.allowedLocationIds.length > 0) {
     locationsQuery = locationsQuery.in("id", context.allowedLocationIds);
   }
+  let stockLevelsQuery = supabase
+    .from("product_stock_levels")
+    .select("product_id, location_id, quantity")
+    .eq("org_id", context.orgId);
+  if (context.isBranchScoped) {
+    stockLevelsQuery = stockLevelsQuery.in("location_id", context.allowedLocationIds);
+  }
 
   const [
     { data: productRows },
     { data: customerRows },
     { data: locationRows },
     { data: memberRows },
-    { data: openInvoices },
     { data: pastSaleRows },
     { data: recentItemRows },
     { data: stockLevelRows },
@@ -41,19 +53,17 @@ export default async function NewSalePage() {
   ] = await Promise.all([
     supabase
       .from("products")
-      .select("id, sku, name, unit_price, stock_quantity")
+      .select("id, location_id, sku, barcode, name, unit_price, wholesale_price, vip_price, special_price, cost_price, stock_quantity, allow_negative_stock")
       .eq("org_id", context.orgId)
       .eq("is_active", true)
-      .gt("stock_quantity", 0)
       .order("name"),
-    supabase.from("customers").select("id, name, email, phone").eq("org_id", context.orgId).order("name"),
+    supabase.from("customers").select("id, name, email, phone, payment_terms_days").eq("org_id", context.orgId).order("name"),
     locationsQuery,
     supabase
       .from("organization_members")
       .select("user_id, invited_email, status")
       .eq("org_id", context.orgId)
       .eq("status", "active"),
-    supabase.from("invoices").select("customer_name, amount").eq("org_id", context.orgId).in("status", ["sent", "overdue"]),
     supabase.from("sales").select("customer_id").eq("org_id", context.orgId).not("customer_id", "is", null),
     supabase
       .from("sale_items")
@@ -61,18 +71,15 @@ export default async function NewSalePage() {
       .eq("org_id", context.orgId)
       .order("created_at", { ascending: false })
       .limit(20),
-    supabase.from("product_stock_levels").select("product_id, location_id, quantity").eq("org_id", context.orgId),
-    supabase.from("company_profile").select("logo_url, show_logo_on_invoices").eq("org_id", context.orgId).maybeSingle()
+    stockLevelsQuery,
+    supabase.from("company_profile").select("company_name, logo_url, show_logo_on_invoices, show_contact_on_invoices, sales_invoice_template, invoice_slogan, invoice_thank_you_message, invoice_terms_and_conditions, business_phone, business_email, contact_phone, contact_email, website").eq("org_id", context.orgId).maybeSingle()
   ]);;
 
-  // Best-effort outstanding balance per customer — invoices only store a
-  // free-text customer_name (they predate the customers table), so this
-  // matches by name rather than a real foreign key.
-  const outstandingByName = new Map<string, number>();
-  for (const inv of openInvoices ?? []) {
-    if (!inv.customer_name) continue;
-    outstandingByName.set(inv.customer_name, (outstandingByName.get(inv.customer_name) ?? 0) + Number(inv.amount));
-  }
+  const balances = await getCustomerOutstandingBalances(
+    supabase,
+    context.orgId,
+    context.isBranchScoped ? context.allowedLocationIds : undefined
+  );
 
   const returningCustomerIds = new Set((pastSaleRows ?? []).map((s) => s.customer_id).filter(Boolean) as string[]);
 
@@ -81,27 +88,28 @@ export default async function NewSalePage() {
     name: c.name,
     email: c.email,
     phone: c.phone,
-    outstanding: outstandingByName.get(c.name) ?? 0,
-    isReturning: returningCustomerIds.has(c.id)
+    outstanding: (balances.byCustomerId.get(c.id) ?? 0) +
+      (balances.byCustomerName.get(c.name.trim().toLocaleLowerCase()) ?? 0),
+    isReturning: returningCustomerIds.has(c.id),
+    paymentTermsDays: c.payment_terms_days,
   }));
 
-  const availableByProduct = new Map<string, Set<string>>();
-  for (const row of stockLevelRows ?? []) {
-    if (row.quantity <= 0) continue;
-    if (!availableByProduct.has(row.product_id)) availableByProduct.set(row.product_id, new Set());
-    availableByProduct.get(row.product_id)!.add(row.location_id);
-  }
-  const products: SellableProduct[] = (productRows ?? []).filter((p) =>
-    !context.isBranchScoped || availableByProduct.has(p.id)
-  ).map((p) => ({
-    id: p.id,
-    sku: p.sku,
-    name: p.name,
-    unitPrice: p.unit_price,
-    stockQuantity: p.stock_quantity
-  }));
+  const products: SellableProduct[] = (productRows ?? []).map((p) => ({
+      id: p.id,
+      locationId: p.location_id,
+      sku: p.sku,
+      barcode: p.barcode,
+      name: p.name,
+      unitPrice: p.unit_price,
+      wholesalePrice: p.wholesale_price,
+      vipPrice: p.vip_price,
+      specialPrice: p.special_price,
+      costPrice: Number(p.cost_price ?? 0),
+      stockQuantity: context.isBranchScoped ? 0 : p.stock_quantity,
+      allowNegativeStock: Boolean(p.allow_negative_stock)
+    }));
 
-  const locations: SaleLocation[] = (locationRows ?? []).map((l) => ({ id: l.id, name: l.name }));
+  const locations: SaleLocation[] = (locationRows ?? []).map((l) => ({ id: l.id, name: l.name, code: l.code, phone: l.phone, email: l.email }));
 
   const memberUserIds = (memberRows ?? []).map((m) => m.user_id).filter(Boolean) as string[];
   const { data: memberProfiles } = memberUserIds.length
@@ -110,6 +118,19 @@ export default async function NewSalePage() {
   const nameByUserId = new Map((memberProfiles ?? []).map((p) => [p.id, p.full_name]));
 
   const admin = createAdminClient();
+  const { data: paymentAccountRows, error: paymentAccountsError } = await admin
+    .from("bank_accounts")
+    .select("id, name, account_type, account_number")
+    .eq("org_id", context.orgId)
+    .order("name");
+  if (paymentAccountsError) throw new Error(`Payment accounts could not be loaded: ${paymentAccountsError.message}`);
+  const paymentAccounts: SalePaymentAccount[] = (paymentAccountRows ?? []).map((account) => ({
+    id: account.id,
+    name: account.name,
+    accountType: account.account_type,
+    accountNumber: account.account_number ?? null,
+  }));
+
   const reps: SalesRep[] = [];
   for (const m of memberRows ?? []) {
     let email = m.invited_email ?? "";
@@ -136,22 +157,36 @@ export default async function NewSalePage() {
     quantity: s.quantity,
   }));
 
+  const systemName = await getPlatformSystemName().catch(() => "ThinkSales ERP Pro");
   return (
     <SaleForm
       orgId={context.orgId}
       products={products}
       customers={customers}
       locations={locations}
+      paymentAccounts={paymentAccounts}
       reps={reps}
       recentItems={recentItems}
       stockLevels={stockLevels}
       currentUserId={context.userId}
       currentUserEmail={context.userEmail}
-      orgName={context.orgName}
+      orgName={companyprofile?.company_name || context.orgName}
+      systemName={systemName}
       currency={context.currency}
       logoUrl={companyprofile?.logo_url ?? null}
       showLogoOnInvoices={companyprofile?.show_logo_on_invoices ?? true}
+      organizationPhone={companyprofile?.contact_phone || companyprofile?.business_phone || null}
+      organizationEmail={companyprofile?.contact_email || companyprofile?.business_email || null}
+      organizationWebsite={companyprofile?.website ?? null}
+      showOrganizationContact={companyprofile?.show_contact_on_invoices ?? true}
+      invoiceTemplate={companyprofile?.sales_invoice_template ?? "standard"}
+      invoiceSlogan={companyprofile?.invoice_slogan ?? null}
+      invoiceThankYouMessage={companyprofile?.invoice_thank_you_message ?? null}
+      invoiceTermsAndConditions={companyprofile?.invoice_terms_and_conditions ?? null}
       canCheckCrossBranchStock={context.canCheckCrossBranchStock}
+      canChoosePriceTier={context.priceGroups.length > 1}
+      allowedPriceGroups={context.priceGroups}
+      mobileScannerEnabled={mobileScannerEnabled}
     />
   );
 }

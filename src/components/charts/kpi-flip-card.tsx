@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, ArrowDownRight, Minus, RotateCw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { Trend } from "@/lib/accounting/metrics";
 import { useAppStore, THEMES } from "@/store/useAppStore";
@@ -49,6 +50,7 @@ interface KpiFlipCardProps {
   trendSuffix?: string;
   detail: string;
   featured?: boolean;
+  borderClassName?: string;
 }
 
 export function KpiFlipCard({
@@ -60,6 +62,7 @@ export function KpiFlipCard({
   trendSuffix,
   detail,
   featured = false,
+  borderClassName,
 }: KpiFlipCardProps) {
   const { activeTheme } = useAppStore();
   const theme = THEMES[activeTheme];
@@ -74,7 +77,7 @@ export function KpiFlipCard({
           className={cn(
             "flip-face absolute inset-0 flex flex-col overflow-hidden rounded-2xl p-4 shadow-card transition-shadow hover:shadow-card-hover",
             !featured &&
-              "border border-ledger-100 bg-white dark:border-ledger-700 dark:bg-ink-900"
+              cn("border border-ledger-100 bg-white dark:border-ledger-700 dark:bg-ink-900", borderClassName)
           )}
           style={
             featured
@@ -109,12 +112,14 @@ export function KpiFlipCard({
             <div
               className={cn(
                 "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
+                featured && "sales-today-kpi-icon",
                 featured
-                  ? "bg-white/15 text-white"
+                  ? "bg-white text-white"
                   : style.badge
               )}
+              style={featured ? { backgroundColor: "#fff", color: theme.colors.primary } : undefined}
             >
-              <div className="h-4 w-4">{icon}</div>
+              <div className="h-4 w-4" style={featured ? { color: theme.colors.primary } : undefined}>{icon}</div>
             </div>
           </div>
 
@@ -128,7 +133,7 @@ export function KpiFlipCard({
                 : "text-ink-900 dark:text-white"
             )}
           >
-            {formatKpiCurrencySpacing(value)}
+            <AnimatedKpiValue value={value} />
           </p>
 
           {trend && (
@@ -191,7 +196,7 @@ export function KpiFlipCard({
         </div>
 
         {/* BACK */}
-        <div className="flip-face flip-face-back flex flex-col rounded-2xl border border-ledger-100 bg-white p-4 shadow-card dark:border-ledger-700 dark:bg-ink-900">
+        <div className={cn("flip-face flip-face-back flex flex-col rounded-2xl border border-ledger-100 bg-white p-4 shadow-card dark:border-ledger-700 dark:bg-ink-900", borderClassName)}>
           <p className="text-xs font-semibold uppercase tracking-wide text-ledger-400">
             {label}
           </p>
@@ -205,14 +210,39 @@ export function KpiFlipCard({
   );
 }
 
+function AnimatedKpiValue({ value }: { value: string }) {
+  const numericMatch = value.match(/^(.*?)(-?\d[\d,]*(?:\.\d+)?)(.*)$/);
+  const target = numericMatch ? Number(numericMatch[2].replace(/,/g, "")) : null;
+  const [current, setCurrent] = useState(target ?? 0);
+
+  useEffect(() => {
+    if (target === null) return;
+    let frame = 0;
+    const started = performance.now();
+    const duration = 650;
+    const tick = (now: number) => {
+      const progress = Math.min((now - started) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setCurrent(target * eased);
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+
+  if (target === null || !numericMatch) return <>{value}</>;
+  const decimals = numericMatch[2].includes(".") ? numericMatch[2].split(".")[1].length : 0;
+  return <>{numericMatch[1]}{current.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}{numericMatch[3]}</>;
+}
+
 /**
  * Keeps the currency symbol in the same font as the amount,
  * but introduces a small visual gap.
  *
  * Example:
- * GH₵1,320.00
+ * Currency symbol and amount
  * becomes
- * GH₵ 1,320.00
+ * are rendered as one consistent unit.
  */
 function formatKpiCurrencySpacing(value: string) {
   const match = value.match(/^([^\d-]+)(.*)$/);

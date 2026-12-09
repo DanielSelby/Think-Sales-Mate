@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Package,
   Plus,
@@ -15,16 +16,58 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
+import { formatCurrencyAmount } from "@/lib/currency";
 import type { FixedAsset, DepreciationMethod } from "@/types/accounting";
+import { getAssetsForAccounting } from "@/app/(dashboard)/assets/actions";
+import { postFixedAssetDepreciation, saveFixedAssetTreatment } from "@/app/(dashboard)/accounting/actions";
 
-export function FixedAssetsTab() {
+export function FixedAssetsTab({ initialFixedAssets = [] }: { initialFixedAssets?: FixedAsset[] }) {
   const {
-    fixedAssets,
     currentCurrency,
+    currencyConfig,
     currentBranch,
-    addFixedAsset,
-    runDepreciationPosting,
   } = useAccountingStore();
+  const fixedAssets = initialFixedAssets;
+  const [operationalAssets, setOperationalAssets] = useState<FixedAsset[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getAssetsForAccounting().then((assets) => {
+      if (!active) return;
+      const mappedAssets = assets.map((asset) => {
+        const treatment = fixedAssets.find((fixedAsset) => fixedAsset.assetCode === asset.assetCode);
+        return {
+          id: treatment?.id ?? asset.id,
+          assetCode: asset.assetCode,
+          assetName: asset.name,
+          category: asset.category ?? "Other",
+          purchaseDate: asset.purchaseDate,
+          cost: asset.purchaseCost,
+          depreciationMethod: treatment?.depreciationMethod ?? "none",
+          usefulLifeYears: treatment?.usefulLifeYears ?? 0,
+          salvageValue: treatment?.salvageValue ?? 0,
+          accumulatedDepreciation: treatment?.accumulatedDepreciation ?? Math.max(0, asset.purchaseCost - asset.currentValue),
+          currentValue: asset.currentValue,
+          branch: treatment?.branch ?? asset.location ?? currentBranch ?? "Main Branch",
+          status: asset.status,
+          notes: treatment?.notes,
+        };
+      });
+      const operationalCodes = new Set(mappedAssets.map((asset) => asset.assetCode));
+      setOperationalAssets([
+        ...mappedAssets,
+        ...fixedAssets.filter((asset) => !operationalCodes.has(asset.assetCode)),
+      ]);
+    }).catch((error: unknown) => {
+      console.error(error);
+      if (active) setOperationalAssets([]);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentBranch, fixedAssets]);
+
+  const accountingAssets = operationalAssets ?? [];
 
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -43,7 +86,7 @@ export function FixedAssetsTab() {
   const [salvageValue, setSalvageValue] = useState<number>(0);
   const [branch, setBranch] = useState(currentBranch || "Main Branch");
 
-  const filteredAssets = fixedAssets.filter((a) => {
+  const filteredAssets = accountingAssets.filter((a) => {
     const matchesCategory = categoryFilter === "all" || a.category === categoryFilter;
     const matchesSearch =
       a.assetName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -52,25 +95,25 @@ export function FixedAssetsTab() {
     return matchesCategory && matchesSearch;
   });
 
-  const totalCost = fixedAssets.reduce((sum, a) => sum + a.cost, 0);
-  const totalAccumulated = fixedAssets.reduce((sum, a) => sum + a.accumulatedDepreciation, 0);
-  const totalCurrentValue = fixedAssets.reduce((sum, a) => sum + a.currentValue, 0);
+  const totalCost = accountingAssets.reduce((sum, a) => sum + a.cost, 0);
+  const totalAccumulated = accountingAssets.reduce((sum, a) => sum + a.accumulatedDepreciation, 0);
+  const totalCurrentValue = accountingAssets.reduce((sum, a) => sum + a.currentValue, 0);
 
   const handleAddAsset = (e: React.FormEvent) => {
     e.preventDefault();
     if (!assetName || cost <= 0) return;
 
-    addFixedAsset({
-      assetCode: "",
-      assetName,
-      category,
-      purchaseDate,
-      cost,
-      depreciationMethod: method,
-      usefulLifeYears: usefulLife,
-      salvageValue,
-      branch,
-      status: "in_use",
+    void saveFixedAssetTreatment({
+      assetCode: `AST-${Date.now()}`,
+      assetName, category, purchaseDate, cost, depreciationMethod: method,
+      usefulLifeYears: usefulLife, salvageValue, currentValue: cost,
+      accumulatedDepreciation: 0, status: "in_use", notes: null,
+    }).then((result) => {
+      if (!result.ok) {
+        console.error(result.error);
+        return;
+      }
+      setOperationalAssets(null);
     });
 
     setIsAddModalOpen(false);
@@ -79,9 +122,13 @@ export function FixedAssetsTab() {
     setSalvageValue(0);
   };
 
-  const handleRunDepreciation = () => {
-    const res = runDepreciationPosting(deprMonths);
-    setDeprResult(res);
+  const handleRunDepreciation = async () => {
+    const result = await postFixedAssetDepreciation(deprMonths);
+    if (!result.ok) {
+      console.error(result.error);
+      return;
+    }
+    setDeprResult({ totalDepreciation: result.totalDepreciation ?? 0, entriesCreated: result.entriesCreated ?? 0 });
     setTimeout(() => {
       setDeprResult(null);
       setIsDeprModalOpen(false);
@@ -112,12 +159,23 @@ export function FixedAssetsTab() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-3 dark:border-blue-950/60 dark:bg-blue-950/20">
+        <div>
+          <p className="text-xs font-semibold text-blue-800 dark:text-blue-200">Accounting register</p>
+          <p className="mt-0.5 text-[11px] text-blue-700/80 dark:text-blue-300/80">
+            Use Asset Management for operational assets, assignments, locations, and imports. This tab is for capitalization and depreciation only.
+          </p>
+        </div>
+        <Link href="/assets" className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-slate-900 dark:text-blue-300">
+          Open Asset Management
+        </Link>
+      </div>
       {/* ── Top Metric Cards ── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <p className="text-xs text-slate-400">Total Asset Cost (Acquisition)</p>
           <p className="mt-1 font-display text-xl font-bold text-slate-900 dark:text-white">
-            {currentCurrency} {totalCost.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+            {formatCurrencyAmount(totalCost, currencyConfig)}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">{fixedAssets.length} registered assets</p>
         </div>
@@ -125,7 +183,7 @@ export function FixedAssetsTab() {
         <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <p className="text-xs text-slate-400">Accumulated Depreciation</p>
           <p className="mt-1 font-display text-xl font-bold text-rose-500">
-            {currentCurrency} {totalAccumulated.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+            {formatCurrencyAmount(totalAccumulated, currencyConfig)}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">Total amortization to date</p>
         </div>
@@ -133,7 +191,7 @@ export function FixedAssetsTab() {
         <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <p className="text-xs text-slate-400">Net Book Value (Current)</p>
           <p className="mt-1 font-display text-xl font-bold text-emerald-600 dark:text-emerald-400">
-            {currentCurrency} {totalCurrentValue.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+            {formatCurrencyAmount(totalCurrentValue, currencyConfig)}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">Carrying balance in Balance Sheet</p>
         </div>
@@ -179,12 +237,12 @@ export function FixedAssetsTab() {
             <Calculator className="h-3.5 w-3.5" /> Run Depreciation
           </button>
 
-          <button
-            onClick={() => setIsAddModalOpen(true)}
+          <Link
+            href="/assets/new"
             className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Asset
-          </button>
+            <Plus className="h-3.5 w-3.5" /> Add in Asset Management
+          </Link>
         </div>
       </div>
 
@@ -218,17 +276,17 @@ export function FixedAssetsTab() {
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{asset.category}</td>
                   <td className="px-4 py-3 text-slate-500">{asset.purchaseDate}</td>
                   <td className="px-4 py-3 text-right font-display text-slate-900 dark:text-white font-medium">
-                    {asset.cost.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {formatCurrencyAmount(asset.cost, currencyConfig)}
                   </td>
                   <td className="px-4 py-3 capitalize text-slate-600 dark:text-slate-400">
                     {asset.depreciationMethod.replace("_", " ")}
                   </td>
                   <td className="px-4 py-3 text-center font-mono">{asset.usefulLifeYears}y</td>
                   <td className="px-4 py-3 text-right font-display text-rose-500">
-                    {asset.accumulatedDepreciation.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {formatCurrencyAmount(asset.accumulatedDepreciation, currencyConfig)}
                   </td>
                   <td className="px-4 py-3 text-right font-display font-bold text-emerald-600 dark:text-emerald-400">
-                    {asset.currentValue.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    {formatCurrencyAmount(asset.currentValue, currencyConfig)}
                   </td>
                   <td className="px-4 py-3 text-center">
                     <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
@@ -410,7 +468,7 @@ export function FixedAssetsTab() {
               {deprResult && (
                 <div className="rounded-xl bg-emerald-50 p-3 text-emerald-700 font-medium text-xs dark:bg-emerald-950/60 dark:text-emerald-300">
                   <CheckCircle2 className="inline h-4 w-4 mr-1.5" />
-                  Successfully posted depreciation: <b>{currentCurrency} {deprResult.totalDepreciation.toLocaleString()}</b>.
+                  Successfully posted depreciation: <b>{formatCurrencyAmount(deprResult.totalDepreciation, currencyConfig)}</b>.
                 </div>
               )}
 

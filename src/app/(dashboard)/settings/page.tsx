@@ -8,7 +8,9 @@ import {
   Percent,
   CreditCard,
   Mail,
-  ShoppingBag
+  ShoppingBag,
+  ShieldCheck,
+  PackageCheck
 } from "lucide-react";
 
 const SECTIONS = [
@@ -20,7 +22,9 @@ const SECTIONS = [
   { label: "Taxes", desc: "Tax rates & rules", href: "/settings/taxes", icon: Percent },
   { label: "Payments", desc: "Payment methods", href: "/settings/payments", icon: CreditCard },
   { label: "Email", desc: "Email templates", href: "/settings/email", icon: Mail },
-  { label: "Customer Ordering", desc: "Storefront & order settings", href: "/settings/customer-ordering", icon: ShoppingBag }
+  { label: "Customer Ordering", desc: "Storefront & order settings", href: "/settings/customer-ordering", icon: ShoppingBag },
+  { label: "Products & Access", desc: "Subscriptions and product requests", href: "/settings/products", icon: PackageCheck },
+  { label: "Duplicate Product Control", desc: "Prevent duplicate catalog items", href: "/settings/products/duplicates", icon: ShieldCheck }
 ];
 
 export default function SettingsHubPage() {

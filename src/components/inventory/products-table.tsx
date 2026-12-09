@@ -42,7 +42,7 @@ export function ProductsTable({ products, canManage, currency = "GHS" }: { produ
   }
 
   return (
-    <div className="space-y-3">
+    <div className="product-page space-y-3">
       {error && <p className="rounded-md bg-alert-soft px-3 py-2 text-sm text-alert">{error}</p>}
 
       <div className="overflow-hidden rounded-card border border-ledger-100 bg-white shadow-card dark:border-ledger-700 dark:bg-ink-900">
@@ -54,7 +54,7 @@ export function ProductsTable({ products, canManage, currency = "GHS" }: { produ
                 <th className="px-4 py-3 min-w-[180px] whitespace-nowrap">Product</th>
                 <th className="px-4 py-3 min-w-[100px] text-right whitespace-nowrap">Price</th>
                 <th className="px-4 py-3 min-w-[90px] text-right whitespace-nowrap">Stock</th>
-                {canManage && <th className="px-4 py-3 min-w-[80px]" />}
+                {canManage && <th className="px-4 py-3 min-w-[80px] whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody>

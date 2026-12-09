@@ -18,11 +18,18 @@ export default async function CartPage({ params }: { params: Promise<{ orgSlug: 
   return (
     <CheckoutView
       orgSlug={orgSlug}
+      storefrontPath={`/order/${orgSlug}`}
       orgId={context.orgId}
       orgName={context.orgName}
+      customerPortalHeroUrl={context.customerPortalHeroUrl}
+      whatsappBusinessNumber={context.whatsappBusinessNumber}
+      customerPortalWhatsAppMessage={context.customerPortalWhatsAppMessage}
       currency={context.currency}
       showPrices={context.showPrices}
       allowSelectDelivery={context.allowCustomerSelectDelivery}
+      standardDeliveryFee={context.standardDeliveryFee}
+      expressDeliveryFee={context.expressDeliveryFee}
+      pickupDeliveryFee={context.pickupDeliveryFee}
       allowNotes={context.allowOrderNotes}
       allowLocationSelection={context.allowCustomerLocationSelection}
       locations={locations}

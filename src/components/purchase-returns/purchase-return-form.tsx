@@ -18,6 +18,9 @@ import { AttachmentsDropzone, type StagedFile } from "@/components/purchases/att
 import {
   getPurchaseForReturn, createPurchaseReturn, type EligiblePurchase, type PurchaseForReturn, type ReturnableLine,
 } from "@/app/(dashboard)/purchases/returns/actions";
+import { TransactionFeedback } from "@/components/transactions/transaction-feedback";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SmartProductSummary, useSmartProductLocator } from "@/components/transactions/smart-product-locator";
 
 export interface LocationOption { id: string; name: string; }
 export interface BankAccountOption { id: string; name: string; }
@@ -46,6 +49,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
   const [isPending, startTransition] = React.useTransition();
   const [loadingPurchase, setLoadingPurchase] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [transactionFeedback, setTransactionFeedback] = React.useState<{ kind: "success" | "error"; message: string } | null>(null);
 
   const [purchase, setPurchase] = React.useState<PurchaseForReturn | null>(null);
   const [locationId, setLocationId] = React.useState("");
@@ -60,6 +64,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
   const [paymentStatus, setPaymentStatus] = React.useState("Unpaid");
 
   const [lines, setLines] = React.useState<LineState[]>([]);
+  const [pendingRemoveLineId, setPendingRemoveLineId] = React.useState<string | null>(null);
   const [restockingFee, setRestockingFee] = React.useState(0);
   const [taxAdjustment, setTaxAdjustment] = React.useState(0);
 
@@ -68,6 +73,9 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
   const [refundStatus, setRefundStatus] = React.useState<string>(REFUND_STATUSES[0]);
   const [attachments, setAttachments] = React.useState<StagedFile[]>([]);
   const [itemSearch, setItemSearch] = React.useState("");
+  const smartRows = lines.map((line) => ({ key: line.purchaseItemId, productId: line.productId, quantity: Number(line.returnQty) }));
+  const smartProducts = lines.map((line) => ({ id: line.productId, name: line.productName, sku: line.sku }));
+  const smartLocator = useSmartProductLocator(smartRows);
 
   function loadPurchase(selected: EligiblePurchase) {
     setLoadingPurchase(true);
@@ -96,7 +104,13 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
     setLines((prev) => prev.map((l) => (l.purchaseItemId === purchaseItemId ? { ...l, ...patch } : l)));
   }
   function removeLine(purchaseItemId: string) {
-    setLines((prev) => prev.filter((l) => l.purchaseItemId !== purchaseItemId));
+    setPendingRemoveLineId(purchaseItemId);
+  }
+
+  function confirmRemoveLine() {
+    if (!pendingRemoveLineId) return;
+    setLines((prev) => prev.filter((l) => l.purchaseItemId !== pendingRemoveLineId));
+    setPendingRemoveLineId(null);
   }
 
   const activeLines = lines.filter((l) => Number(l.returnQty) > 0);
@@ -151,15 +165,18 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
         action,
       });
       if (!result.ok) {
+        setTransactionFeedback({ kind: "error", message: result.error ?? "Review the return details and try again." });
         setError(result.error ?? "Something went wrong.");
         return;
       }
-      router.push(`/purchases/returns/${result.returnId}`);
+      setTransactionFeedback({ kind: "success", message: `Purchase return ${action === "draft" ? "saved as draft" : "submitted"} successfully.` });
+      window.setTimeout(() => router.push(`/purchases/returns/${result.returnId}`), 900);
     });
   }
 
   return (
-    <div className="space-y-4 pb-24 text-xs">
+    <div className="procurement-page procurement-grid-lines purchase-page space-y-4 pb-24 text-xs">
+      {transactionFeedback && <TransactionFeedback {...transactionFeedback} onClose={() => setTransactionFeedback(null)} />}
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -167,6 +184,12 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
           <p className="mt-1 flex items-center gap-1 text-sm text-ledger-500 dark:text-ledger-400">
             Purchases <ChevronRight className="h-3.5 w-3.5" /> Purchase Returns <ChevronRight className="h-3.5 w-3.5" /> New Return
           </p>
+          <ConfirmDialog
+            open={pendingRemoveLineId !== null}
+            description="Remove this item from the purchase return?"
+            onCancel={() => setPendingRemoveLineId(null)}
+            onConfirm={confirmRemoveLine}
+          />
         </div>
         <div className="flex items-center gap-3">
           <span className="rounded-full bg-amber-soft px-3 py-1 text-xs font-semibold text-amber">Draft</span>
@@ -206,7 +229,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
               </div>
               <div className="space-y-3">
                 <Field label="Supplier">
-                  <Input value={purchase?.supplierName ?? ""} disabled className="opacity-70" />
+                  <Input value={purchase?.supplierName ?? ""} readOnly />
                 </Field>
                 <Field label="Related Purchase Invoice" required>
                   <OrderPicker onSelect={loadPurchase} selectedLabel={purchase ? formatReturnNumber(purchase.purchaseNumber).replace("PR-", "PO-") : null} />
@@ -245,7 +268,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
             <CardHeader className="pb-2">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">Returned Items</CardTitle>
-                <div className="relative min-w-[240px] flex-1 md:max-w-md">
+                <div className="relative min-w-[300px] flex-1 md:max-w-xl">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ledger-400" />
                   <Input value={itemSearch} onChange={(event) => setItemSearch(event.target.value)} placeholder="Search product, SKU or barcode..." className="h-8 pl-8 text-xs" />
                 </div>
@@ -255,8 +278,10 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
               {!purchase ? (
                 <p className="py-10 text-center text-sm text-ledger-400">Select an original purchase order above to load its items.</p>
               ) : (
-                <div className="overflow-x-auto rounded-md border border-ledger-100 dark:border-ledger-700">
-                  <table className="w-full text-left text-xs">
+                <div>
+                  <SmartProductSummary products={smartProducts} rows={smartRows} onLocate={smartLocator.locate} className="mb-3" />
+                  <div className="overflow-x-auto rounded-md border border-ledger-100 dark:border-ledger-700">
+                  <table className="purchase-line-grid w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-ledger-100 bg-ledger-50/60 text-xs text-ledger-400 dark:border-ledger-700 dark:bg-white/[0.03]">
                         <th className="w-8 px-3 py-2 font-medium">#</th>
@@ -272,7 +297,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
                     </thead>
                     <tbody className="divide-y divide-ledger-100 dark:divide-ledger-700">
                       {visibleLines.map((l, i) => (
-                        <tr key={l.purchaseItemId}>
+                        <tr key={l.purchaseItemId} ref={(element) => { smartLocator.rowRefs.current[l.purchaseItemId] = element; }} className={smartLocator.rowClassName(l.purchaseItemId)}>
                           <td className="px-3 py-2 text-ledger-400">{i + 1}</td>
                           <td className="px-3 py-2 text-ink-900 dark:text-white"><p className="font-medium">{l.productName}</p><p className="font-mono text-[10px] text-ledger-400">{l.sku}</p></td>
                           <td className="px-3 py-2 text-xs text-ledger-500">Purchased product</td>
@@ -302,6 +327,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
             </CardContent>
@@ -369,7 +395,7 @@ export function PurchaseReturnForm({ locations, bankAccounts, currency }: Purcha
         </div>
 
         {/* Sidebar */}
-        <div className="space-y-5">
+        <div className="purchase-page space-y-5">
           <Card accent="signal" className="rounded-2xl shadow-card xl:sticky xl:top-2">
             <CardHeader className="pb-2"><CardTitle className="normal-case tracking-normal text-[13px] font-semibold text-ink-900 dark:text-white">Return Summary</CardTitle></CardHeader>
             <CardContent className="space-y-2.5 pt-0 text-sm">

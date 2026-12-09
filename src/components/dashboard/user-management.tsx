@@ -27,9 +27,7 @@ import {
   AlertTriangle,
   X,
   Sparkles,
-  Smartphone,
   Check,
-  Laptop,
   Activity,
   UserPlus,
   KeyRound,
@@ -38,6 +36,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAppAlert } from "@/components/ui/app-alert-provider";
 
 // Sub-components & Tabs
 import { UsersTab } from "./user-management/tabs/users-tab";
@@ -70,100 +69,124 @@ import type {
   UserFilterState,
   AuditLogEntry,
   InvitationRecord,
-  LoginSession,
   ModuleCategory,
   PermissionAction
 } from "./user-management/types";
+import type { BranchAccessRule } from "./user-management/types";
 
 import {
   DEFAULT_ROLES,
-  DEFAULT_BRANCHES,
-  INITIAL_USERS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_INVITATIONS,
-  DEPARTMENTS
+  DEPARTMENTS,
+  PERMISSION_TEMPLATES,
+  MODULE_CONFIGS,
+  PERMISSION_PAGE_CONFIGS,
+  getOrganizationPermissionConfigs
 } from "./user-management/constants";
 
 import {
   inviteMember,
-  updateMemberRole,
   updateMemberBranch,
   updateMemberStatus,
   removeMember,
   bulkInviteMembers,
   resendInvite,
-  updateMemberAccessScope
+  updateMemberAccessScope,
+  saveRolePermissions,
+  deleteRoleTemplate
 } from "@/app/(dashboard)/settings/organization/actions";
 import { createStaffAccount, saveRoleTheme, resetMemberPassword } from "@/app/(dashboard)/settings/organization/actions";
-import { THEMES, type ThemeKey } from "@/store/useAppStore";
+import { THEMES, type ThemeKey, useAppStore } from "@/store/useAppStore";
 
 export type { ManagedUser, UserBranch } from "./user-management/types";
 
 interface UserManagementProps {
   users?: ManagedUser[];
   branches?: UserBranch[];
+  roles?: RoleDefinition[];
+  auditLogs?: AuditLogEntry[];
+  invitations?: InvitationRecord[];
   canManage?: boolean;
   orgName?: string;
+  companyWebsite?: string | null;
+  employeeNames?: string[];
   roleThemes?: Record<string, string>;
   canManageThemes?: boolean;
+  restaurantOnlyOrganization?: boolean;
+  enabledModules?: string[];
 }
 
 export function UserManagement({
   users: initialUsersProp,
   branches: initialBranchesProp,
+  roles: initialRolesProp,
+  auditLogs: initialAuditLogsProp,
+  invitations: initialInvitationsProp,
   canManage = true,
-  orgName = "ThinkSales Pro"
-  , roleThemes = {}, canManageThemes = false
+  orgName = "Organization",
+  companyWebsite,
+  employeeNames = [],
+  roleThemes = {},
+  canManageThemes = false,
+  restaurantOnlyOrganization = false,
+  enabledModules
 }: UserManagementProps) {
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
+  const { setTheme } = useAppStore();
+  const showAlert = useAppAlert();
+  const [roleThemeState, setRoleThemeState] = useState<Record<string, string>>(roleThemes);
+  const permissionConfigs = useMemo(
+    () => enabledModules
+      ? getOrganizationPermissionConfigs(enabledModules)
+      : { modules: MODULE_CONFIGS, pages: PERMISSION_PAGE_CONFIGS },
+    [enabledModules]
+  );
 
   // Primary Data State
   const [branches] = useState<UserBranch[]>(
-    initialBranchesProp && initialBranchesProp.length > 0 ? initialBranchesProp : DEFAULT_BRANCHES
+    initialBranchesProp ?? []
   );
 
   const [users, setUsers] = useState<ManagedUser[]>(() => {
-    if (initialUsersProp && initialUsersProp.length > 0) {
-      // Merge with default mock fields for rich display
+    if (initialUsersProp) {
       return initialUsersProp.map((u, idx) => {
-        const fallback = INITIAL_USERS[idx % INITIAL_USERS.length] || INITIAL_USERS[0];
         return {
-          ...fallback,
           ...u,
           id: u.id,
           email: u.email,
-          fullName: u.fullName || u.name || fallback.fullName || u.email.split("@")[0],
-          phone: u.phone || fallback.phone,
-          employeeId: u.employeeId || fallback.employeeId || `TS-EMP-0${idx + 1}`,
-          role: u.role || fallback.role,
-          roleLabel: u.roleLabel || fallback.roleLabel || u.role,
+          fullName: u.fullName || u.name || u.email.split("@")[0],
+          phone: u.phone || "",
+          employeeId: u.employeeId || "",
+          role: u.role || "staff",
+          roleLabel: u.roleLabel || u.role || "Staff",
           status: u.status || "active",
-          locationId: u.locationId || fallback.locationId,
-          locationName: u.locationName || fallback.locationName,
-          secondaryBranches: u.secondaryBranches || fallback.secondaryBranches,
-          secondaryBranchNames: u.secondaryBranchNames || fallback.secondaryBranchNames,
-          branchScope: u.branchScope || fallback.branchScope || "single",
-          canViewOtherTransactions: u.canViewOtherTransactions ?? fallback.canViewOtherTransactions ?? true,
-          canCheckCrossBranchStock: u.canCheckCrossBranchStock ?? fallback.canCheckCrossBranchStock ?? false,
-          approvalPermissions: u.approvalPermissions || fallback.approvalPermissions,
-          accessPermissions: u.accessPermissions || fallback.accessPermissions,
-          performance: fallback.performance,
-          attentionReason: fallback.attentionReason
+          locationId: u.locationId ?? null,
+          locationName: u.locationName ?? null,
+          secondaryBranches: u.secondaryBranches || [],
+          secondaryBranchNames: u.secondaryBranchNames || [],
+          branchScope: u.branchScope || "single",
+          canViewOtherTransactions: u.canViewOtherTransactions ?? true,
+          canCheckCrossBranchStock: u.canCheckCrossBranchStock ?? false,
+          approvalPermissions: u.approvalPermissions,
+          accessPermissions: u.accessPermissions,
+          performance: u.performance,
+          attentionReason: u.attentionReason ?? null
         };
       });
     }
-    return INITIAL_USERS;
+    return [];
   });
 
-  const [roles, setRoles] = useState<RoleDefinition[]>(DEFAULT_ROLES);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
-  const [invitations, setInvitations] = useState<InvitationRecord[]>(INITIAL_INVITATIONS);
+  const [roles, setRoles] = useState<RoleDefinition[]>(
+    initialRolesProp && initialRolesProp.length > 0 ? initialRolesProp : DEFAULT_ROLES
+  );
+  const auditLogs = initialAuditLogsProp ?? [];
+  const [invitations, setInvitations] = useState<InvitationRecord[]>(initialInvitationsProp ?? []);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab & Filters
   const [activeTab, setActiveTab] = useState<ActiveTab>("users");
   const [showSummary, setShowSummary] = useState(true);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Global & Card Filter State
@@ -173,9 +196,6 @@ export function UserManagement({
     department: "all",
     role: "all",
     status: "all",
-    dateCreated: "all",
-    lastActive: "all",
-    twoFactorOnly: false,
     multiBranchOnly: false,
     attentionOnly: false
   });
@@ -210,44 +230,10 @@ export function UserManagement({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Add Log Entry Helper
-  const recordAudit = (
-    action: string,
-    mod: string,
-    details: string,
-    opts?: { recordId?: string; oldValue?: string; newValue?: string }
-  ) => {
-    const newEntry: AuditLogEntry = {
-      id: `log-${Date.now()}`,
-      logId: `ACT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-      timestamp: new Date().toISOString(),
-      userId: "usr-01",
-      userName: "John Doe (You)",
-      userEmail: "john.doe@thinksales.com",
-      role: "Administrator",
-      branch: "Head Office",
-      module: mod,
-      page: `/settings/users`,
-      action,
-      recordType: mod,
-      recordId: opts?.recordId,
-      oldValue: opts?.oldValue,
-      newValue: opts?.newValue,
-      device: "Admin Workstation",
-      ipAddress: "102.176.94.12",
-      status: "success",
-      details
-    };
-    setAuditLogs((prev) => [newEntry, ...prev]);
-  };
-
   // Refresh handler
   const handleRefresh = () => {
     setIsRefreshing(true);
-    setTimeout(() => {
-      setIsRefreshing(false);
-      showToast("User management data refreshed successfully");
-    }, 600);
+    window.location.reload();
   };
 
   // Clear filters
@@ -258,9 +244,6 @@ export function UserManagement({
       department: "all",
       role: "all",
       status: "all",
-      dateCreated: "all",
-      lastActive: "all",
-      twoFactorOnly: false,
       multiBranchOnly: false,
       attentionOnly: false
     });
@@ -268,12 +251,16 @@ export function UserManagement({
 
   // 1-Click Permission Template Handler
   const handleApplyTemplate = (templateKey: string) => {
-    const roleDef = roles.find((r) => r.key === templateKey || r.id.includes(templateKey));
+    const template = PERMISSION_TEMPLATES.find((item) => item.key === templateKey);
+    const roleKey = template?.roleKey ?? templateKey;
+    const roleDef = roles.find((r) => r.key === roleKey || r.id === `role-${roleKey}`);
     if (roleDef) {
       setSelectedRoleForModal(roleDef);
       setRoleModalMode("edit");
       setIsRoleModalOpen(true);
       showToast(`Loaded "${roleDef.name}" permission template`);
+    } else {
+      showToast(`No saved role exists for the "${template?.name ?? templateKey}" template.`);
     }
   };
 
@@ -320,11 +307,6 @@ export function UserManagement({
         return false;
       }
 
-      // 2FA
-      if (filters.twoFactorOnly && !u.twoFactorEnabled) {
-        return false;
-      }
-
       // Multi-branch
       if (filters.multiBranchOnly && (!u.secondaryBranches || u.secondaryBranches.length === 0)) {
         return false;
@@ -338,7 +320,7 @@ export function UserManagement({
   const totalUsersCount = users.length;
   const activeUsersCount = users.filter((u) => u.status === "active").length;
   const inactiveUsersCount = users.filter((u) => u.status === "inactive" || u.status === "suspended").length;
-  const pendingInvitationsCount = users.filter((u) => u.status === "pending").length + invitations.filter((i) => i.status === "pending").length;
+  const pendingInvitationsCount = invitations.filter((invitation) => invitation.status === "pending").length;
   const rolesCount = roles.length;
   const permissionsCount = roles.reduce((max, role) => Math.max(max, role.permissionCount), 0);
 
@@ -377,25 +359,26 @@ export function UserManagement({
   // User Actions Handlers
   const handleCreateUser = (newUser: Partial<ManagedUser>) => {
     const user: ManagedUser = {
-      id: `usr-${Date.now()}`,
-      userId: `u-${Date.now()}`,
+      id: `pending-${crypto.randomUUID()}`,
+      userId: null,
       name: newUser.name || newUser.fullName || "New User",
       fullName: newUser.fullName || newUser.name || "New User",
       email: newUser.email || "",
-      phone: newUser.phone || "+233 24 000 0000",
-      employeeId: newUser.employeeId || `TS-EMP-0${users.length + 1}`,
+      phone: newUser.phone || "",
+      employeeId: newUser.employeeId || "",
       role: newUser.role || "sales_officer",
       roleLabel: newUser.roleLabel || "Sales Associate",
       status: newUser.status || "active",
-      department: newUser.department || "Sales & Marketing",
-      locationId: newUser.locationId || "b-head",
-      locationName: newUser.locationName || "Head Office",
+      avatarUrl: newUser.avatarUrl || null,
+      department: newUser.department || "",
+      locationId: newUser.locationId || null,
+      locationName: newUser.locationName || null,
       secondaryBranches: newUser.secondaryBranches || [],
       secondaryBranchNames: newUser.secondaryBranchNames || [],
       lastSignInAt: null,
       joinedAt: new Date().toISOString(),
       isSelf: false,
-      twoFactorEnabled: newUser.twoFactorEnabled || false,
+      twoFactorEnabled: newUser.twoFactorEnabled ?? null,
       approvalPermissions: newUser.approvalPermissions || {
         stockTransfers: false,
         purchases: false,
@@ -407,23 +390,22 @@ export function UserManagement({
     };
 
     setUsers((prev) => [user, ...prev]);
-    recordAudit("User Created", "User Management", `Created user account for ${user.fullName} (${user.email})`, {
-      recordId: user.id,
-      newValue: `Role: ${user.roleLabel}, Branch: ${user.locationName}`
-    });
-    showToast(`User ${user.fullName} created successfully`);
-
     // Persist the member and send the invitation using the configured company email.
     startTransition(async () => {
       const formData = new FormData();
       formData.set("name", user.fullName || user.name);
       formData.set("email", user.email);
+      if (newUser.avatar instanceof File) formData.set("avatar", newUser.avatar);
+      formData.set("phone", user.phone);
+      formData.set("employee_id", user.employeeId);
+      formData.set("department", user.department);
       formData.set("role", user.role);
       formData.set("location_id", user.locationId ?? "");
       formData.set("branch_scope", user.branchScope ?? "assigned");
       formData.set("secondary_location_ids", (user.secondaryBranches ?? []).join(","));
       formData.set("can_view_other_users_transactions", String(user.canViewOtherTransactions !== false));
       formData.set("can_check_cross_branch_stock", String(user.canCheckCrossBranchStock === true));
+      formData.set("approval_permissions", JSON.stringify(user.approvalPermissions ?? {}));
       const result = await inviteMember(formData);
       if (result && "error" in result) {
         setUsers((prev) => prev.filter((item) => item.id !== user.id));
@@ -431,10 +413,27 @@ export function UserManagement({
         return;
       }
       if ("memberId" in result && result.memberId) {
-        const persistedUser = { ...user, id: result.memberId };
+        const persistedUser = { ...user, id: result.memberId, avatarUrl: result.avatarUrl ?? null };
         setUsers((prev) => prev.map((item) => item.id === user.id ? persistedUser : item));
+        setInvitations((previous) => [{
+          id: result.memberId!,
+          name: persistedUser.fullName || persistedUser.name,
+          email: persistedUser.email,
+          role: String(persistedUser.role),
+          roleLabel: persistedUser.roleLabel || String(persistedUser.role),
+          branchId: persistedUser.locationId ?? "",
+          branchName: persistedUser.locationName ?? "Unassigned",
+          invitedBy: "",
+          invitedAt: new Date().toISOString(),
+          status: "pending"
+        }, ...previous]);
+        showToast(`Invitation sent to ${persistedUser.email}`);
+        if (result.warning) showToast(result.warning);
         setSelectedUserForReset(persistedUser);
         setIsResetPasswordOpen(true);
+      } else {
+        setUsers((prev) => prev.filter((item) => item.id !== user.id));
+        showToast("The invitation was created, but its organization membership could not be confirmed. Refresh before retrying.");
       }
     });
   };
@@ -458,36 +457,33 @@ export function UserManagement({
   );
 
   if (updatedUser) {
-    recordAudit(
-      "User Updated",
-      "User Management",
-      `Updated profile & access settings for ${updatedUser.fullName}`,
-      {
-        recordId: updatedUser.id,
-        oldValue: `Role: ${oldUser?.roleLabel}, Branch: ${oldUser?.locationName}`,
-        newValue: `Role: ${updatedUser.roleLabel}, Branch: ${updatedUser.locationName}`
-      }
-    );
-
-    showToast(`Updated ${updatedUser.fullName}'s profile`);
-
     startTransition(async () => {
       const result = await updateMemberAccessScope({
         memberId: userId,
+        avatar: updates.avatar,
         fullName: updates.fullName ?? oldUser?.fullName,
         phone: updates.phone ?? oldUser?.phone,
         employeeId: updates.employeeId ?? oldUser?.employeeId,
         department: updates.department ?? oldUser?.department,
-        locationId: updates.locationId ?? oldUser?.locationId ?? null,
-        secondaryLocationIds: updates.secondaryBranches ?? oldUser?.secondaryBranches ?? [],
+        locationId: updates.locationId !== undefined ? updates.locationId : oldUser?.locationId ?? null,
+        secondaryLocationIds: updates.branchScope === "all"
+          ? []
+          : updates.secondaryBranches ?? oldUser?.secondaryBranches ?? [],
         branchScope: updates.branchScope ?? oldUser?.branchScope ?? "single",
         canViewOtherTransactions: updates.canViewOtherTransactions ?? oldUser?.canViewOtherTransactions ?? true,
         canCheckCrossBranchStock: updates.canCheckCrossBranchStock ?? oldUser?.canCheckCrossBranchStock ?? false,
         role: updates.role ?? oldUser?.role,
         approvalPermissions: updates.approvalPermissions ?? oldUser?.approvalPermissions
+        , priceGroups: updates.priceGroups ?? oldUser?.priceGroups,
+        permissions: updates.accessPermissions?.permissions as Record<string, unknown> | undefined
       });
       if (result?.error) {
         showToast(`Failed to save access changes: ${result.error}`);
+        if (oldUser) {
+          setUsers((prev) => prev.map((user) => user.id === userId ? oldUser : user));
+        }
+      } else {
+        showToast(`Updated ${updatedUser.fullName}'s profile`);
       }
     });
   }
@@ -496,31 +492,30 @@ export function UserManagement({
   const handleToggleStatus = (user: ManagedUser) => {
     const nextStatus = user.status === "active" ? "inactive" : "active";
     const persistedStatus = nextStatus === "active" ? "active" : "suspended";
-    setUsers((prev) =>
-      prev.map((u) => (u.id === user.id ? { ...u, status: persistedStatus, attentionReason: null } : u))
-    );
-    recordAudit(
-      nextStatus === "active" ? "User Activated" : "User Deactivated",
-      "User Management",
-      `Changed ${user.fullName}'s status from ${user.status} to ${nextStatus}`,
-      { recordId: user.id, oldValue: user.status, newValue: nextStatus }
-    );
-    showToast(`User ${user.fullName} is now ${nextStatus}`);
     startTransition(async () => {
       const result = await updateMemberStatus(user.id, persistedStatus);
-      if (result?.error) showToast(result.error);
+      if ("error" in result && result.error) {
+        showToast(result.error);
+        return;
+      }
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, status: persistedStatus, attentionReason: null } : u))
+      );
+      showToast(`User ${user.fullName} is now ${nextStatus}`);
     });
   };
 
   const handleDeleteUser = (user: ManagedUser) => {
-    if (!confirm(`Are you sure you want to delete user ${user.fullName || user.email}?`)) return;
-    setUsers((prev) => prev.filter((u) => u.id !== user.id));
-    recordAudit("User Deleted", "User Management", `Deleted user account ${user.fullName} (${user.email})`, {
-      recordId: user.id,
-      oldValue: user.email,
-      newValue: "Deleted"
+    if (!confirm(`Remove ${user.fullName || user.email} from this organization? Their authentication account will not be deleted.`)) return;
+    startTransition(async () => {
+      const result = await removeMember(user.id);
+      if ("error" in result && result.error) {
+        showToast(result.error);
+        return;
+      }
+      setUsers((prev) => prev.filter((u) => u.id !== user.id));
+      showToast(`Removed ${user.fullName} from the organization`);
     });
-    showToast(`Deleted ${user.fullName}`);
   };
 
   // Send Invitation Handler
@@ -537,26 +532,25 @@ export function UserManagement({
       showToast(result.error);
       return false;
     }
+    if (!("memberId" in result) || !result.memberId) {
+      showToast("Invitation was sent, but the organization membership could not be confirmed.");
+      return false;
+    }
 
     const newInvite: InvitationRecord = {
-      id: "memberId" in result && result.memberId ? result.memberId : `inv-${Date.now()}`,
+      id: result.memberId,
       name: inviteData.name,
       email: inviteData.email,
       role: inviteData.role,
       roleLabel: roleDef?.name || "Staff",
       branchId: inviteData.branchId,
-      branchName: branchDef?.name || "Head Office",
-      invitedBy: "John Doe (You)",
+      branchName: branchDef?.name || "Unassigned",
+      invitedBy: "",
       invitedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       status: "pending"
     };
 
     setInvitations((prev) => [newInvite, ...prev]);
-    recordAudit("User Invited", "User Management", `Sent account invitation email to ${inviteData.email} as ${newInvite.roleLabel}`, {
-      recordId: newInvite.id,
-      newValue: `Role: ${newInvite.roleLabel}, Branch: ${newInvite.branchName}`
-    });
     showToast(`Invitation sent to ${inviteData.email}`);
     return true;
   };
@@ -567,13 +561,18 @@ export function UserManagement({
       showToast(result.error);
       return result;
     }
+    if (!("memberId" in result) || !result.memberId) {
+      const error = "The account was created, but its organization membership could not be confirmed.";
+      showToast(error);
+      return { ...result, error };
+    }
 
     const roleKey = String(formData.get("role") ?? "staff");
     const branchId = String(formData.get("location_id") ?? "");
     const roleDef = roles.find((item) => item.key === roleKey);
     const branchDef = branches.find((item) => item.id === branchId);
     const createdUser: ManagedUser = {
-      id: result.memberId ?? `usr-${Date.now()}`,
+      id: result.memberId,
       userId: result.userId,
       name: String(formData.get("full_name") ?? ""),
       fullName: String(formData.get("full_name") ?? ""),
@@ -581,6 +580,7 @@ export function UserManagement({
       email: String(formData.get("email") ?? ""),
       phone: String(formData.get("phone") ?? ""),
       employeeId: String(formData.get("employee_id") ?? ""),
+      avatarUrl: result.avatarUrl ?? null,
       role: roleKey,
       roleLabel: roleDef?.name ?? roleKey,
       status: "active",
@@ -593,66 +593,102 @@ export function UserManagement({
       lastSignInAt: null,
       joinedAt: new Date().toISOString(),
       isSelf: false,
-      twoFactorEnabled: false
+      twoFactorEnabled: null
     };
     setUsers((previous) => [createdUser, ...previous]);
-    recordAudit("Staff Account Created", "User Management", `Created staff account for ${createdUser.fullName} (${createdUser.username})`, {
-      recordId: createdUser.id,
-      newValue: `Role: ${createdUser.roleLabel}, Branch: ${createdUser.locationName ?? "Unassigned"}`
-    });
+    if (result.warning) showToast(result.warning);
     return result;
   };
 
   // Bulk Actions Handlers
   const handleBulkActivate = (userIds: string[]) => {
-    setUsers((prev) =>
-      prev.map((u) => (userIds.includes(u.id) ? { ...u, status: "active" as const, attentionReason: null } : u))
-    );
-    recordAudit("Bulk User Activated", "User Management", `Bulk activated ${userIds.length} user accounts.`);
-    showToast(`Activated ${userIds.length} users`);
+    startTransition(async () => {
+      const results = await Promise.all(userIds.map((id) => updateMemberStatus(id, "active")));
+      const succeeded = new Set(userIds.filter((_, index) => !("error" in results[index]) || !results[index].error));
+      setUsers((prev) => prev.map((user) =>
+        succeeded.has(user.id) ? { ...user, status: "active", attentionReason: null } : user
+      ));
+      const failedCount = userIds.length - succeeded.size;
+      const failure = results.find((result) => result?.error)?.error;
+      showToast(failedCount
+        ? `Activated ${succeeded.size}; ${failedCount} failed. ${failure ?? ""}`
+        : `Activated ${succeeded.size} users`);
+    });
   };
 
   const handleBulkDeactivate = (userIds: string[]) => {
-    setUsers((prev) =>
-      prev.map((u) => (userIds.includes(u.id) ? { ...u, status: "inactive" as const } : u))
-    );
-    recordAudit("Bulk User Deactivated", "User Management", `Bulk deactivated ${userIds.length} user accounts.`);
-    showToast(`Deactivated ${userIds.length} users`);
+    startTransition(async () => {
+      const results = await Promise.all(userIds.map((id) => updateMemberStatus(id, "suspended")));
+      const succeeded = new Set(userIds.filter((_, index) => !("error" in results[index]) || !results[index].error));
+      setUsers((prev) => prev.map((user) =>
+        succeeded.has(user.id) ? { ...user, status: "inactive" } : user
+      ));
+      const failedCount = userIds.length - succeeded.size;
+      const failure = results.find((result) => result?.error)?.error;
+      showToast(failedCount
+        ? `Deactivated ${succeeded.size}; ${failedCount} failed. ${failure ?? ""}`
+        : `Deactivated ${succeeded.size} users`);
+    });
   };
 
   const handleBulkAssignRoleSubmit = (roleKey: string) => {
     const roleDef = roles.find((r) => r.key === roleKey || r.id === roleKey);
-    setUsers((prev) =>
-      prev.map((u) =>
-        bulkSelectedIds.includes(u.id)
-          ? { ...u, role: roleKey, roleLabel: roleDef?.name || roleKey }
-          : u
-      )
-    );
-    recordAudit("Bulk Role Assigned", "User Management", `Assigned role ${roleDef?.name} to ${bulkSelectedIds.length} users.`);
-    showToast(`Assigned ${roleDef?.name} to ${bulkSelectedIds.length} users`);
+    if (roleDef) {
+      startTransition(async () => {
+        const results = await Promise.all(
+          bulkSelectedIds.map((memberId) =>
+            updateMemberAccessScope({
+              memberId,
+              role: roleDef.key,
+              approvalPermissions: roleDef.approvalCapabilities
+            })
+          )
+        );
+        const succeededIds = new Set(bulkSelectedIds.filter((_, index) => !results[index]?.error));
+        setUsers((prev) => prev.map((user) =>
+          succeededIds.has(user.id) ? { ...user, role: roleKey, roleLabel: roleDef.name } : user
+        ));
+        const failedCount = bulkSelectedIds.length - succeededIds.size;
+        const failure = results.find((result) => result?.error)?.error;
+        showToast(failedCount
+          ? `Assigned role to ${succeededIds.size}; ${failedCount} failed. ${failure ?? ""}`
+          : `Assigned ${roleDef.name} to ${succeededIds.size} users`);
+      });
+    }
     setIsBulkRoleOpen(false);
   };
 
   const handleBulkAssignBranchSubmit = (branchId: string) => {
     const branchDef = branches.find((b) => b.id === branchId);
-    setUsers((prev) =>
-      prev.map((u) =>
-        bulkSelectedIds.includes(u.id)
-          ? { ...u, locationId: branchId, locationName: branchDef?.name || "Head Office" }
-          : u
-      )
-    );
-    recordAudit("Bulk Branch Assigned", "User Management", `Assigned branch ${branchDef?.name} to ${bulkSelectedIds.length} users.`);
-    showToast(`Assigned ${branchDef?.name} to ${bulkSelectedIds.length} users`);
-    setIsBulkBranchOpen(false);
+    startTransition(async () => {
+      const results = await Promise.all(bulkSelectedIds.map((id) => updateMemberBranch(id, branchId)));
+      const succeeded = new Set(bulkSelectedIds.filter((_, index) => !("error" in results[index]) || !results[index].error));
+      setUsers((prev) => prev.map((user) =>
+        succeeded.has(user.id)
+          ? { ...user, locationId: branchId, locationName: branchDef?.name ?? "Unassigned" }
+          : user
+      ));
+      const failedCount = bulkSelectedIds.length - succeeded.size;
+      const failure = results.find((result) => result?.error)?.error;
+      showToast(failedCount
+        ? `Assigned ${succeeded.size}; ${failedCount} failed. ${failure ?? ""}`
+        : `Assigned ${branchDef?.name} to ${succeeded.size} users`);
+      setIsBulkBranchOpen(false);
+    });
   };
 
   const handleBulkDeleteSubmit = () => {
-    setUsers((prev) => prev.filter((u) => !bulkSelectedIds.includes(u.id)));
-    recordAudit("Bulk User Deleted", "User Management", `Permanently deleted ${bulkSelectedIds.length} user accounts.`);
-    showToast(`Deleted ${bulkSelectedIds.length} users`);
-    setIsBulkDeleteOpen(false);
+    startTransition(async () => {
+      const results = await Promise.all(bulkSelectedIds.map((id) => removeMember(id)));
+      const succeeded = new Set(bulkSelectedIds.filter((_, index) => !("error" in results[index]) || !results[index].error));
+      setUsers((prev) => prev.filter((user) => !succeeded.has(user.id)));
+      const failedCount = bulkSelectedIds.length - succeeded.size;
+      const failure = results.find((result) => result?.error)?.error;
+      showToast(failedCount
+        ? `Removed ${succeeded.size}; ${failedCount} failed. ${failure ?? ""}`
+        : `Removed ${succeeded.size} members from the organization`);
+      setIsBulkDeleteOpen(false);
+    });
   };
 
   const handleExportUsersCsv = () => {
@@ -678,11 +714,10 @@ export function UserManagement({
     link.download = `thinksales_users_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    recordAudit("Users Exported", "User Management", `Exported ${filteredUsers.length} user records to CSV.`);
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="user-management-page space-y-6 animate-in fade-in duration-200">
       
       {/* Toast Banner */}
       {toastMessage && (
@@ -888,15 +923,9 @@ export function UserManagement({
         {/* More Filters Expandable */}
         {showMoreFilters && (
           <div className="pt-3 border-t border-ledger-100 dark:border-ledger-800 grid grid-cols-1 sm:grid-cols-3 gap-3 animate-in fade-in duration-150">
-            <label className="flex items-center gap-2 text-xs font-semibold text-ink-900 dark:text-white cursor-pointer">
-              <input
-                type="checkbox"
-                checked={filters.twoFactorOnly}
-                onChange={(e) => setFilters({ ...filters, twoFactorOnly: e.target.checked })}
-                className="h-4 w-4 rounded border-ledger-300 text-blue-600 focus:ring-blue-500"
-              />
-              <span>2FA Enforced Only</span>
-            </label>
+            <p className="text-xs text-ledger-500 dark:text-ledger-400">
+              2FA enrollment status is unavailable from the authentication provider.
+            </p>
 
             <label className="flex items-center gap-2 text-xs font-semibold text-ink-900 dark:text-white cursor-pointer">
               <input
@@ -1107,7 +1136,7 @@ export function UserManagement({
           { key: "users", label: "Users", count: filteredUsers.length },
           { key: "roles", label: "Roles & Templates", count: roles.length },
           { key: "permissions", label: "Permissions", count: permissionsCount },
-          { key: "matrix", label: "Access Matrix" },
+          { key: "action_permissions", label: "Page & Tab Permissions" },
           { key: "approvals", label: "Approval Matrix" },
           { key: "branches", label: "Branch Access" },
           { key: "audit", label: "Activity Logs", count: auditLogs.length },
@@ -1197,6 +1226,8 @@ export function UserManagement({
             roles={roles}
             users={users}
             canManage={canManage}
+            restaurantOnlyOrganization={restaurantOnlyOrganization}
+            moduleConfigs={permissionConfigs.modules}
             onCreateRole={() => {
               setSelectedRoleForModal(null);
               setRoleModalMode("create");
@@ -1214,61 +1245,69 @@ export function UserManagement({
               setIsRoleModalOpen(true);
             }}
             onDeleteRole={(role) => {
-              if (role.isSystem) return alert("System default roles cannot be removed.");
+              if (role.isSystem) {
+                void showAlert("System default roles cannot be removed.", { title: "Action not allowed", tone: "info" });
+                return;
+              }
               if (!confirm(`Delete custom role "${role.name}"?`)) return;
-              setRoles((prev) => prev.filter((r) => r.id !== role.id));
-              showToast(`Deleted role ${role.name}`);
+              startTransition(async () => {
+                const result = await deleteRoleTemplate(role.id);
+                if ("error" in result && result.error) {
+                  showToast(result.error);
+                  return;
+                }
+                setRoles((prev) => prev.filter((item) => item.id !== role.id));
+                showToast(`Deleted role ${role.name}`);
+              });
             }}
             onFilterByRole={(roleKey) => {
               setFilters({ ...filters, role: roleKey });
               setActiveTab("users");
             }}
-            roleThemes={roleThemes}
+            roleThemes={roleThemeState}
             canManageThemes={canManageThemes}
             onSaveRoleTheme={(roleKey, themeKey) => {
               startTransition(async () => {
                 const result = await saveRoleTheme(roleKey, themeKey);
-                if (result?.error) showToast(result.error);
-                else showToast("Role theme saved for all users in this role.");
+                if (result?.error) {
+                  showToast(result.error);
+                  return;
+                }
+                setRoleThemeState((previous) => ({ ...previous, [roleKey]: themeKey }));
+                const currentUser = users.find((user) => user.isSelf);
+                if (currentUser && String(currentUser.role) === roleKey) setTheme(themeKey);
+                showToast("Role theme saved for all users in this role.");
               });
             }}
           />
         )}
 
         {activeTab === "permissions" && (
-          <PermissionsTab roles={roles} canManage={canManage}
+          <PermissionsTab
+            roles={roles}
+            canManage={canManage}
+            moduleConfigs={permissionConfigs.modules}
           />
         )}
 
-        {activeTab === "matrix" && (
+        {activeTab === "action_permissions" && (
           <AccessMatrixTab
-          roles={roles}
-          canManage={canManage}
-          onUpdateRolePermissions={(roleId, permissions) => {
-    setRoles((prev) =>
-      prev.map((role) =>
-        role.id === roleId
-          ? { ...role, permissions }
-          : role
-      )
-    );
-
-    const updatedRole = roles.find((role) => role.id === roleId);
-
-    recordAudit(
-      "Role Permissions Updated",
-      "User Management",
-      `Updated access permissions for ${updatedRole?.name || roleId}`,
-      {
-        recordId: roleId
-      }
-    );
-
-    showToast(
-      `Permissions updated for ${updatedRole?.name || "role"}`
-    );
-  }}
-/>
+            roles={roles}
+            canManage={canManage}
+            moduleConfigs={permissionConfigs.modules}
+            pageConfigs={permissionConfigs.pages}
+            onUpdateRolePermissions={async (roleId, permissions) => {
+              const updatedRole = roles.find((role) => role.id === roleId);
+              const result = await saveRolePermissions(updatedRole?.key || roleId, permissions, updatedRole?.name);
+              if ("error" in result && result.error) {
+                showToast(result.error);
+                return result;
+              }
+              setRoles((previous) => previous.map((role) => role.id === roleId ? { ...role, permissions } : role));
+              showToast(`Permissions updated for ${updatedRole?.name || "role"}`);
+              return {};
+            }}
+          />
         )}
 
         {activeTab === "approvals" && (
@@ -1276,7 +1315,27 @@ export function UserManagement({
         )}
 
         {activeTab === "branches" && (
-          <BranchAccessTab branches={branches} canManage={canManage} />
+          <BranchAccessTab
+            branches={branches}
+            users={users}
+            canManage={canManage}
+            onSaveAccess={async (rule: BranchAccessRule) => {
+              const user = users.find((item) => item.id === rule.userId);
+               if (!user) return { error: "The selected member could not be found." };
+              const result = await updateMemberAccessScope({
+                memberId: rule.userId,
+                locationId: rule.primaryBranchId || null,
+                secondaryLocationIds: rule.additionalBranchIds,
+                branchScope: rule.viewAllBranches ? "all" : "assigned",
+                canCheckCrossBranchStock: rule.canTransferBetweenBranches,
+                approvalPermissions: {
+                  ...(user.approvalPermissions ?? {}),
+                  customerOrders: rule.canApproveBranchOrders
+                }
+              });
+              return result?.error ? { error: result.error } : undefined;
+            }}
+          />
         )}
 
         {activeTab === "audit" && (
@@ -1314,6 +1373,8 @@ export function UserManagement({
         onClose={() => setIsCreateStaffOpen(false)}
         branches={branches}
         roles={roles}
+        companyWebsite={companyWebsite}
+        employeeNames={employeeNames}
         onCreateStaff={handleCreateStaffAccount}
       />
 
@@ -1327,26 +1388,39 @@ export function UserManagement({
         onResendInvite={(id) => {
           startTransition(async () => {
             const result = await resendInvite(id);
-            showToast(result?.error ?? "Invitation resent successfully");
+            showToast(result?.error ?? ("success" in result && result.success
+              ? "Invitation resent successfully"
+              : "Invitation could not be resent."));
           });
         }}
-        onRevokeInvite={(id) => {
-          setInvitations((prev) => prev.filter((i) => i.id !== id));
-          showToast("Invitation revoked");
-        }}
+          onRevokeInvite={(id) => {
+            if (!confirm("Remove this invitation from the organization? This does not delete the authentication account.")) return;
+            startTransition(async () => {
+              const result = await removeMember(id);
+              if ("error" in result && result.error) {
+                showToast(result.error);
+                return;
+              }
+              setInvitations((previous) => previous.filter((invitation) => invitation.id !== id));
+              setUsers((previous) => previous.filter((user) => user.id !== id));
+              showToast("Invitation removed from the organization.");
+            });
+          }}
       />
 
-      <EditUserModal
-        isOpen={isEditUserOpen}
-        onClose={() => {
-          setIsEditUserOpen(false);
-          setSelectedUserForEdit(null);
-        }}
-        user={selectedUserForEdit}
-        branches={branches}
-        roles={roles}
-        onUpdateUser={handleUpdateUser}
-      />
+      {isEditUserOpen && selectedUserForEdit && (
+        <EditUserModal
+          isOpen
+          onClose={() => {
+            setIsEditUserOpen(false);
+            setSelectedUserForEdit(null);
+          }}
+          user={selectedUserForEdit}
+          branches={branches}
+          roles={roles}
+          onUpdateUser={handleUpdateUser}
+        />
+      )}
 
       <UserDetailsDrawer
         isOpen={isDrawerOpen}
@@ -1358,6 +1432,26 @@ export function UserManagement({
         roleDef={roles.find(
           (r) => r.key === selectedUserForDrawer?.role || r.id === selectedUserForDrawer?.role
         )}
+        canManage={canManage}
+        onResetPermissions={async (user) => {
+          const result = await updateMemberAccessScope({
+            memberId: user.id,
+            inheritPermissions: true
+          });
+          if (result?.error) return result;
+          const nextAccessPermissions = {
+            ...(user.accessPermissions ?? {}),
+            permissions_mode: "inherit"
+          };
+          setUsers((previous) => previous.map((member) => member.id === user.id
+            ? { ...member, accessPermissions: nextAccessPermissions }
+            : member));
+          setSelectedUserForDrawer((previous) => previous?.id === user.id
+            ? { ...previous, accessPermissions: nextAccessPermissions }
+            : previous);
+          showToast(`Role permissions now apply to ${user.fullName || user.name}.`);
+          return {};
+        }}
         auditLogs={auditLogs}
         onEdit={(u) => {
           setIsDrawerOpen(false);
@@ -1372,44 +1466,114 @@ export function UserManagement({
         onToggleStatus={handleToggleStatus}
       />
 
-      <RoleModal
-        isOpen={isRoleModalOpen}
-        mode={roleModalMode}
-        onClose={() => {
-          setIsRoleModalOpen(false);
-          setSelectedRoleForModal(null);
-        }}
-        roleToEdit={selectedRoleForModal}
-        onSaveRole={(saved) => {
-          if (roleModalMode === "create" || roleModalMode === "clone") {
-            setRoles((prev) => [...prev, saved]);
-            showToast(`Role "${saved.name}" created.`);
-          } else {
-            setRoles((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
-            showToast(`Role "${saved.name}" updated.`);
-          }
-          setIsRoleModalOpen(false);
-        }}
-      />
+      {isRoleModalOpen && (
+        <RoleModal
+          isOpen
+          mode={roleModalMode}
+          onClose={() => {
+            setIsRoleModalOpen(false);
+            setSelectedRoleForModal(null);
+          }}
+          roleToEdit={selectedRoleForModal}
+          moduleConfigs={permissionConfigs.modules}
+          onSaveRole={async (saved) => {
+            if (roles.some((role) => role.key === saved.key && role.id !== saved.id)) {
+              await showAlert("A role with this key already exists. Choose a different name.", {
+                title: "Role could not be saved",
+                tone: "error"
+              });
+              return { error: "A role with this key already exists. Choose a different name." };
+            }
+            try {
+              const result = await saveRolePermissions(saved.key, saved.permissions, saved.name);
+              if ("error" in result && result.error) {
+                await showAlert(result.error, { title: "Role could not be saved", tone: "error" });
+                return result;
+              }
+              if (roleModalMode === "create" || roleModalMode === "clone") {
+                setRoles((previous) => [...previous, saved]);
+                showToast(`Role "${saved.name}" created.`);
+              } else {
+                setRoles((previous) => previous.map((role) => role.id === saved.id ? saved : role));
+                showToast(`Role "${saved.name}" updated.`);
+              }
+              return {};
+            } catch (error) {
+              const message = error instanceof Error ? error.message : "Could not save this role.";
+              await showAlert(message, { title: "Role could not be saved", tone: "error" });
+              return { error: message };
+            }
+          }}
+        />
+      )}
 
       <ImportUsersModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         roles={roles}
         branches={branches}
-        onImportUsers={(imported) => {
-         imported.forEach((importedUser) => {
-         handleCreateUser(importedUser);
-         });
-
-               recordAudit(
-                    "Users Imported",
-            "User Management",
-               `Imported ${imported.length} users from CSV.`
-        );
-
-                     showToast(`Successfully imported ${imported.length} users`);
-                      }}
+        onImportUsers={async (imported) => {
+          const result = await bulkInviteMembers(imported.map((user) => ({
+            email: user.email ?? "",
+            role: String(user.role ?? "staff"),
+            locationId: user.locationId,
+            fullName: user.fullName ?? user.name,
+            phone: user.phone,
+            employeeId: user.employeeId,
+            department: user.department,
+            sourceRow: user.sourceRow
+          })));
+          const createdInvitations: InvitationRecord[] = result.members.map((member) => {
+            const roleDef = roles.find((role) => role.key === member.role);
+            const branchDef = branches.find((branch) => branch.id === member.locationId);
+            return {
+              id: member.id,
+              name: member.fullName,
+              email: member.email,
+              role: member.role,
+              roleLabel: roleDef?.name ?? member.role,
+              branchId: member.locationId ?? "",
+              branchName: branchDef?.name ?? "Unassigned",
+              invitedBy: "",
+              invitedAt: member.createdAt,
+              status: "pending"
+            };
+          });
+          setInvitations((previous) => [...createdInvitations, ...previous]);
+          setUsers((previous) => [
+            ...result.members.map((member) => {
+              const roleDef = roles.find((role) => role.key === member.role);
+              const branchDef = branches.find((branch) => branch.id === member.locationId);
+              return {
+                id: member.id,
+                userId: member.userId,
+                name: member.fullName,
+                fullName: member.fullName,
+                email: member.email,
+                phone: member.phone ?? "",
+                employeeId: member.employeeId ?? "",
+                role: member.role,
+                roleLabel: roleDef?.name ?? member.role,
+                status: "pending" as const,
+                department: member.department ?? "",
+                locationId: member.locationId,
+                locationName: branchDef?.name ?? null,
+                secondaryBranches: [],
+                secondaryBranchNames: [],
+                branchScope: member.locationId ? "single" as const : "assigned" as const,
+                lastSignInAt: null,
+                joinedAt: member.createdAt,
+                isSelf: false,
+                twoFactorEnabled: null
+              };
+            }),
+            ...previous
+          ]);
+          showToast(result.skipped.length
+            ? `Invited ${result.invited}; ${result.skipped.length} row(s) failed.`
+            : `Invited ${result.invited} user(s).`);
+          return result;
+        }}
       />
 
       <ResetPasswordModal
@@ -1419,39 +1583,20 @@ export function UserManagement({
           setSelectedUserForReset(null);
         }}
         user={selectedUserForReset}
-        onConfirmReset={(userId, mode, tempPassword) => {
-  const resetUser = users.find((u) => u.id === userId);
+        onConfirmReset={async (userId, mode, tempPassword) => {
+          const resetUser = users.find((u) => u.id === userId);
+          if (!resetUser) return { error: "The selected user could not be found." };
 
-  if (!resetUser) return;
+          const result = await resetMemberPassword(userId, mode, tempPassword);
+          if (result?.error) return { error: result.error };
 
-  startTransition(async () => {
-    const result = await resetMemberPassword(userId, mode, tempPassword);
-    if (result?.error) {
-      showToast(result.error);
-      return;
-    }
-  });
-
-  recordAudit(
-    "Password Reset Dispatched",
-    "User Management",
-    mode === "email"
-      ? `Dispatched password reset email to ${resetUser.email}`
-      : `Reset password using temporary password for ${resetUser.email}`,
-    {
-      recordId: userId,
-      newValue: mode === "email"
-        ? "Password reset email"
-        : "Temporary password"
-    }
-  );
-
-  showToast(
-    mode === "email"
-      ? `Reset email dispatched to ${resetUser.email}`
-      : `Temporary password generated for ${resetUser.email}`
-  );
-}}
+          showToast(
+            mode === "email"
+              ? `Password reset email sent to ${resetUser.email}`
+              : `Temporary password set for ${resetUser.email}`
+          );
+          return {};
+        }}
       />
 
       <BulkRoleModal
@@ -1480,7 +1625,6 @@ export function UserManagement({
       <SecuritySettingsModal
         isOpen={isSecuritySettingsOpen}
         onClose={() => setIsSecuritySettingsOpen(false)}
-        onSaveNotification={(msg) => showToast(msg)}
       />
 
     </div>

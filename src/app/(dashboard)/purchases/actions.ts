@@ -1,9 +1,15 @@
 "use server";
 
+import { canPermission, requirePermission, requireTabPermission } from "@/lib/rbac/permissions";
+
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
+import { canUseLocation } from "@/lib/organizations/location-access";
 import { formatPurchaseNumber } from "@/lib/purchases/format";
+import type { PurchaseStatus } from "@/types/database";
+import { recordAuditEvent } from "@/lib/audit/record-audit-event";
+import { postOperationalJournal, resolveOperationalAccounts } from "@/lib/accounting/post-operational-journal";
 
 export interface PurchaseItemInput {
   productId: string;
@@ -70,6 +76,8 @@ function computeTotals(items: PurchaseItemInput[], discountAmount: number, shipp
 }
 
 export async function createPurchase(input: CreatePurchaseInput): Promise<CreatePurchaseResult> {
+  await requireTabPermission("purchases", "purchases", "new_purchase", "create");
+  await requirePermission("purchases", "create");
   if (input.items.length === 0) {
     return { ok: false, error: "Add at least one product before saving." };
   }
@@ -87,6 +95,9 @@ export async function createPurchase(input: CreatePurchaseInput): Promise<Create
 
   const context = await getCurrentOrgContext();
   if (!context) return { ok: false, error: "No active organization." };
+  if (!canUseLocation(context, input.locationId)) {
+    return { ok: false, error: "You are not assigned to this branch." };
+  }
 
   const { lines, subtotal, discount, tax, total } = computeTotals(
     input.items,
@@ -173,14 +184,41 @@ export async function createPurchase(input: CreatePurchaseInput): Promise<Create
     }
   }
 
-  await supabase.from("audit_logs").insert({
-    org_id: context.orgId,
-    actor_id: user.id,
+  const creationAudit = await recordAuditEvent(supabase, {
+    orgId: context.orgId,
+    actorId: user.id,
     action: "purchase.created",
-    entity_type: "purchases",
-    entity_id: purchase.id,
-    metadata: { status, purchase_number: purchase.purchase_number, total },
+    entityType: "purchases",
+    entityId: purchase.id,
+    module: "Purchases",
+    description: `Created purchase ${formatPurchaseNumber(purchase.purchase_number)}`,
+    branchId: input.locationId,
+    newValues: { status, purchase_number: purchase.purchase_number, total },
   });
+  if (creationAudit.error) return { ok: false, error: creationAudit.error };
+
+  if (status !== "draft") {
+    const accounts = await resolveOperationalAccounts(supabase, context.orgId, "purchase");
+    if (accounts.error) {
+      console.error("Automatic purchase journal was not posted:", accounts.error);
+    } else if (accounts.debitAccountId && accounts.creditAccountId) {
+      const journal = await postOperationalJournal(supabase, {
+        orgId: context.orgId,
+        actorId: user.id,
+        sourceModule: "purchases",
+        sourceId: purchase.id,
+        date: input.purchaseDate,
+        locationId: input.locationId,
+        reference: formatPurchaseNumber(purchase.purchase_number),
+        description: `Purchase ${formatPurchaseNumber(purchase.purchase_number)}`,
+        lines: [
+          { account_id: accounts.debitAccountId, description: "Inventory purchased", debit: Number(total), credit: 0 },
+          { account_id: accounts.creditAccountId, description: "Supplier payable", debit: 0, credit: Number(total) },
+        ],
+      });
+      if (journal.error) console.error("Automatic purchase journal was not posted:", journal.error);
+    }
+  }
 
   revalidatePath("/purchases");
   revalidatePath("/inventory");
@@ -201,12 +239,70 @@ export interface ReceivableLine {
   remaining: number;
 }
 
-export async function getPurchaseReceivableItems(purchaseId: string): Promise<ReceivableLine[]> {
+export interface PurchasePrintData {
+  purchaseNumber: number;
+  purchaseDate: string;
+  supplierName: string;
+  invoiceNumber: string | null;
+  items: { name: string; quantity: number; unitPrice: number; lineTotal: number }[];
+  subtotal: number;
+  taxAmount: number;
+  shippingCost: number;
+  total: number;
+}
+
+export async function getPurchasePrintData(purchaseId: string): Promise<PurchasePrintData | null> {
+  await requireTabPermission("purchases", "purchases", "purchase_history", "view");
+  const context = await getCurrentOrgContext();
+  if (!context) return null;
   const supabase = await createClient();
+  const { data: purchase } = await supabase
+    .from("purchases")
+    .select("purchase_number, purchase_date, invoice_number, subtotal, tax_amount, shipping_cost, total, location_id, supplier:suppliers(name)")
+    .eq("id", purchaseId)
+    .eq("org_id", context.orgId)
+    .single();
+  if (!purchase || !canUseLocation(context, purchase.location_id)) return null;
+  const { data: items } = await supabase
+    .from("purchase_items")
+    .select("quantity, unit_price, line_total, product:products(name)")
+    .eq("purchase_id", purchaseId)
+    .eq("org_id", context.orgId);
+  return {
+    purchaseNumber: purchase.purchase_number,
+    purchaseDate: purchase.purchase_date,
+    supplierName: (purchase.supplier as { name: string } | null)?.name ?? "Unknown supplier",
+    invoiceNumber: purchase.invoice_number,
+    items: (items ?? []).map((item) => ({
+      name: (item.product as { name: string } | null)?.name ?? "Unknown product",
+      quantity: item.quantity,
+      unitPrice: item.unit_price,
+      lineTotal: item.line_total,
+    })),
+    subtotal: purchase.subtotal,
+    taxAmount: purchase.tax_amount,
+    shippingCost: purchase.shipping_cost,
+    total: purchase.total,
+  };
+}
+
+export async function getPurchaseReceivableItems(purchaseId: string): Promise<ReceivableLine[]> {
+  await requireTabPermission("purchases", "purchases", "purchase_history", "view");
+  const context = await getCurrentOrgContext();
+  if (!context) return [];
+  const supabase = await createClient();
+  const { data: purchase, error: purchaseError } = await supabase
+    .from("purchases")
+    .select("org_id, location_id")
+    .eq("id", purchaseId)
+    .maybeSingle();
+  if (purchaseError) throw new Error(`Could not verify purchase access: ${purchaseError.message}`);
+  if (!purchase || purchase.org_id !== context.orgId || !canUseLocation(context, purchase.location_id)) return [];
   const { data: items } = await supabase
     .from("purchase_items")
     .select("id, product_id, quantity, quantity_received, product:products ( name )")
-    .eq("purchase_id", purchaseId);
+    .eq("purchase_id", purchaseId)
+    .eq("org_id", context.orgId);
 
   return (items ?? []).map((item) => ({
     purchaseItemId: item.id,
@@ -234,6 +330,7 @@ export async function receivePurchaseItems({
   lines,
   note,
 }: ReceivePurchaseItemsInput): Promise<ReceivePurchaseItemsResult> {
+  await requireTabPermission("purchases", "purchases", "purchase_history", "edit");
   const toReceive = lines.filter((l) => l.quantity > 0);
   if (toReceive.length === 0) return { ok: false, error: "Enter a quantity for at least one item." };
 
@@ -249,6 +346,10 @@ export async function receivePurchaseItems({
     .eq("id", purchaseId)
     .single();
   if (fetchError || !purchase) return { ok: false, error: "Purchase not found." };
+  const context = await getCurrentOrgContext();
+  if (!context || purchase.org_id !== context.orgId || !canUseLocation(context, purchase.location_id)) {
+    return { ok: false, error: "Purchase not found." };
+  }
 
   const { data: allItems, error: itemsError } = await supabase
     .from("purchase_items")
@@ -298,14 +399,17 @@ export async function receivePurchaseItems({
       .eq("id", purchaseId);
     if (statusError) throw new Error(statusError.message);
 
-    await supabase.from("audit_logs").insert({
-      org_id: purchase.org_id,
-      actor_id: user.id,
+    const receiveAudit = await recordAuditEvent(supabase, {
+      orgId: purchase.org_id,
+      actorId: user.id,
       action: "purchase.items_received",
-      entity_type: "purchases",
-      entity_id: purchaseId,
-      metadata: { lines: toReceive, note, resulting_status: nextStatus },
+      entityType: "purchases",
+      entityId: purchaseId,
+      module: "Purchases",
+      description: `Received purchase items; status is now ${nextStatus}`,
+      newValues: { lines: toReceive, note, resulting_status: nextStatus },
     });
+    if (receiveAudit.error) throw new Error(receiveAudit.error);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Something went wrong receiving items." };
   }
@@ -327,6 +431,7 @@ export interface DuplicatePurchaseResult {
 }
 
 export async function duplicatePurchase(purchaseId: string): Promise<DuplicatePurchaseResult> {
+  await requireTabPermission("purchases", "purchases", "new_purchase", "create");
   const supabase = await createClient();
   const {
     data: { user },
@@ -339,6 +444,10 @@ export async function duplicatePurchase(purchaseId: string): Promise<DuplicatePu
     .eq("id", purchaseId)
     .single();
   if (fetchError || !original) return { ok: false, error: "Purchase not found." };
+  const context = await getCurrentOrgContext();
+  if (!context || original.org_id !== context.orgId || !canUseLocation(context, original.location_id)) {
+    return { ok: false, error: "Purchase not found." };
+  }
 
   const { data: copy, error: insertError } = await supabase
     .from("purchases")
@@ -394,14 +503,17 @@ export async function duplicatePurchase(purchaseId: string): Promise<DuplicatePu
     return { ok: false, error: itemsError.message };
   }
 
-  await supabase.from("audit_logs").insert({
-    org_id: original.org_id,
-    actor_id: user.id,
+  const duplicateAudit = await recordAuditEvent(supabase, {
+    orgId: original.org_id,
+    actorId: user.id,
     action: "purchase.duplicated",
-    entity_type: "purchases",
-    entity_id: copy.id,
-    metadata: { duplicated_from: purchaseId, purchase_number: copy.purchase_number },
+    entityType: "purchases",
+    entityId: copy.id,
+    module: "Purchases",
+    description: "Duplicated a purchase",
+    newValues: { duplicated_from: purchaseId, purchase_number: copy.purchase_number },
   });
+  if (duplicateAudit.error) return { ok: false, error: duplicateAudit.error };
 
   revalidatePath("/purchases");
   return { ok: true, purchaseId: copy.id, purchaseNumber: formatPurchaseNumber(copy.purchase_number) };
@@ -419,9 +531,11 @@ export interface RecordPurchasePaymentResult {
 export async function recordPurchasePayment(
   purchaseId: string,
   amount: number,
-  note?: string
+  note?: string,
+  bankAccountId?: string,
 ): Promise<RecordPurchasePaymentResult> {
-  if (amount <= 0) return { ok: false, error: "Enter an amount greater than zero." };
+  await requireTabPermission("purchases", "purchases", "purchase_history", "edit");
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Enter an amount greater than zero." };
 
   const supabase = await createClient();
   const {
@@ -431,28 +545,138 @@ export async function recordPurchasePayment(
 
   const { data: purchase, error: fetchError } = await supabase
     .from("purchases")
-    .select("id, org_id, total, paid_amount")
+    .select("id, org_id, location_id, total, paid_amount")
     .eq("id", purchaseId)
     .single();
   if (fetchError || !purchase) return { ok: false, error: "Purchase not found." };
+  const context = await getCurrentOrgContext();
+  if (!context || purchase.org_id !== context.orgId || !canUseLocation(context, purchase.location_id)) {
+    return { ok: false, error: "Purchase not found." };
+  }
+  if (!await canPermission("purchases", "edit")) {
+    return { ok: false, error: "You do not have permission to pay supplier bills." };
+  }
 
   const nextPaid = Math.min(purchase.total, purchase.paid_amount + amount);
+  const appliedAmount = nextPaid - purchase.paid_amount;
+  if (appliedAmount <= 0) return { ok: false, error: "This purchase is already fully paid." };
 
-  const { error: updateError } = await supabase
-    .from("purchases")
-    .update({ paid_amount: nextPaid })
-    .eq("id", purchaseId);
-  if (updateError) return { ok: false, error: updateError.message };
+  if (bankAccountId) {
+    if (!await canPermission("banking", "edit")) {
+      return { ok: false, error: "You do not have permission to pay from a bank account." };
+    }
+    const { data: paidAmount, error: paymentError } = await supabase.rpc("record_purchase_bank_payment", {
+      p_purchase_id: purchaseId,
+      p_org_id: context.orgId,
+      p_bank_account_id: bankAccountId,
+      p_amount: appliedAmount,
+      p_actor_id: user.id,
+    });
+    if (paymentError) return { ok: false, error: paymentError.message };
+    if (paidAmount == null) return { ok: false, error: "The supplier payment was not recorded." };
+  } else {
+    const { error: updateError } = await supabase
+      .from("purchases")
+      .update({ paid_amount: nextPaid })
+      .eq("id", purchaseId);
+    if (updateError) return { ok: false, error: updateError.message };
+  }
 
-  await supabase.from("audit_logs").insert({
-    org_id: purchase.org_id,
-    actor_id: user.id,
+  const accounts = await resolveOperationalAccounts(supabase, purchase.org_id, "purchase_payment");
+  if (!accounts.error && accounts.debitAccountId && accounts.creditAccountId) {
+    const journal = await postOperationalJournal(supabase, {
+      orgId: purchase.org_id,
+      actorId: user.id,
+      sourceModule: "purchase_payments",
+      sourceId: `${purchaseId}:${nextPaid}`,
+      date: new Date().toISOString().slice(0, 10),
+      locationId: purchase.location_id,
+      reference: purchaseId,
+      description: "Purchase payment",
+      lines: [
+        { account_id: accounts.debitAccountId, description: "Reduce supplier payable", debit: Number(appliedAmount), credit: 0 },
+        { account_id: accounts.creditAccountId, description: "Payment from cash/bank", debit: 0, credit: Number(appliedAmount) },
+      ],
+    });
+    if (journal.error) console.error("Automatic purchase payment journal was not posted:", journal.error);
+  } else if (accounts.error) {
+    console.error("Automatic purchase payment journal was not posted:", accounts.error);
+  }
+
+  const paymentAudit = await recordAuditEvent(supabase, {
+    orgId: purchase.org_id,
+    actorId: user.id,
     action: "purchase.payment_recorded",
-    entity_type: "purchases",
-    entity_id: purchaseId,
-    metadata: { amount, note, resulting_paid_amount: nextPaid },
+    entityType: "purchases",
+    entityId: purchaseId,
+    module: "Purchases",
+    description: "Recorded a payment against a purchase",
+    previousValues: { paid_amount: purchase.paid_amount },
+    newValues: { paid_amount: nextPaid, payment_amount: amount, note, bank_account_id: bankAccountId ?? null },
   });
+  if (paymentAudit.error) return { ok: false, error: paymentAudit.error };
 
+  revalidatePath("/purchases");
+  revalidatePath("/banking");
+  revalidatePath("/accounting");
+  return { ok: true };
+}
+
+export async function schedulePurchasePayment(
+  purchaseId: string,
+  scheduledDate: string,
+  paymentMethod: string
+): Promise<{ ok: boolean; error?: string }> {
+  await requireTabPermission("purchases", "purchases", "purchase_history", "edit");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
+    return { ok: false, error: "Enter a valid scheduled payment date." };
+  }
+  if (!paymentMethod.trim()) return { ok: false, error: "Select a payment method." };
+
+  const supabase = await createClient();
+  const context = await getCurrentOrgContext();
+  if (!context || !(await canPermission("purchases", "edit"))) {
+    return { ok: false, error: "You do not have permission to schedule supplier payments." };
+  }
+
+  const { data: purchase, error: fetchError } = await supabase
+    .from("purchases")
+    .select("id, org_id, location_id, total, paid_amount")
+    .eq("id", purchaseId)
+    .eq("org_id", context.orgId)
+    .single();
+  if (fetchError || !purchase || !canUseLocation(context, purchase.location_id)) {
+    return { ok: false, error: "Purchase not found." };
+  }
+  if (Number(purchase.total) <= Number(purchase.paid_amount)) {
+    return { ok: false, error: "This purchase is already fully paid." };
+  }
+
+  const db = supabase as any;
+  const { error } = await db
+    .from("purchases")
+    .update({
+      scheduled_payment_date: scheduledDate,
+      scheduled_payment_method: paymentMethod.trim(),
+    })
+    .eq("id", purchaseId)
+    .eq("org_id", context.orgId);
+  if (error) return { ok: false, error: error.message };
+
+  const audit = await recordAuditEvent(supabase, {
+    orgId: context.orgId,
+    actorId: context.userId,
+    action: "purchase.payment_scheduled",
+    entityType: "purchases",
+    entityId: purchaseId,
+    module: "Purchases",
+    branchId: purchase.location_id,
+    description: "Scheduled a supplier payment",
+    newValues: { scheduled_payment_date: scheduledDate, scheduled_payment_method: paymentMethod.trim() },
+  });
+  if (audit.error) return { ok: false, error: audit.error };
+
+  revalidatePath("/accounting");
   revalidatePath("/purchases");
   return { ok: true };
 }
@@ -495,6 +719,7 @@ export interface UpdatePurchaseInput {
   payFromAccount: string | null;
   purchaseNote: string | null;
   internalNote: string | null;
+  status: PurchaseStatus;
 }
 
 export interface UpdatePurchaseResult {
@@ -504,6 +729,8 @@ export interface UpdatePurchaseResult {
 }
 
 export async function updatePurchase(purchaseId: string, input: UpdatePurchaseInput): Promise<UpdatePurchaseResult> {
+  await requireTabPermission("purchases", "purchases", "purchase_history", "edit");
+  await requirePermission("purchases", "edit");
   if (input.items.length === 0) {
     return { ok: false, error: "Add at least one product before saving." };
   }
@@ -524,11 +751,14 @@ export async function updatePurchase(purchaseId: string, input: UpdatePurchaseIn
 
   const { data: purchase, error: fetchError } = await supabase
     .from("purchases")
-    .select("id, org_id")
+    .select("id, org_id, location_id")
     .eq("id", purchaseId)
     .eq("org_id", context.orgId)
     .single();
   if (fetchError || !purchase) return { ok: false, error: "Purchase not found." };
+  if (!canUseLocation(context, purchase.location_id) || !canUseLocation(context, input.locationId)) {
+    return { ok: false, error: "You are not assigned to this branch." };
+  }
 
   const { data: existingItems, error: existingItemsError } = await supabase
     .from("purchase_items")
@@ -597,6 +827,7 @@ export async function updatePurchase(purchaseId: string, input: UpdatePurchaseIn
       pay_from_account: input.payFromAccount,
       purchase_note: input.purchaseNote,
       internal_note: input.internalNote,
+      status: input.status,
     })
     .eq("id", purchaseId);
   if (updateError) return { ok: false, error: updateError.message };
@@ -641,14 +872,17 @@ export async function updatePurchase(purchaseId: string, input: UpdatePurchaseIn
     }
   }
 
-  await supabase.from("audit_logs").insert({
-    org_id: context.orgId,
-    actor_id: user.id,
+  const updateAudit = await recordAuditEvent(supabase, {
+    orgId: context.orgId,
+    actorId: context.userId,
     action: "purchase.updated",
-    entity_type: "purchases",
-    entity_id: purchaseId,
-    metadata: { total },
+    entityType: "purchases",
+    entityId: purchaseId,
+    module: "Purchases",
+    description: "Updated purchase details",
+    newValues: { total },
   });
+  if (updateAudit.error) return { ok: false, error: updateAudit.error };
 
   revalidatePath("/purchases");
   revalidatePath(`/purchases/${purchaseId}`);

@@ -1,97 +1,143 @@
 import Link from "next/link";
+import { CalendarDays, ChevronRight, FileText, Filter, Play, WalletCards, Users } from "lucide-react";
 import { cookies } from "next/headers";
-import { ArrowLeft } from "lucide-react";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
 import { createClient } from "@/lib/supabase/server";
 import { can } from "@/lib/rbac";
-import { Button } from "@/components/ui/button";
-import { runPayroll } from "@/app/(dashboard)/hrm/payroll/actions";
 import { formatCurrency } from "@/lib/sales/format";
+import { runPayroll } from "./actions";
+import { PayrollKpi } from "@/components/hrm/payroll-kpi";
+import { PayrollFilters } from "@/components/hrm/payroll/payroll-filters";
+import { PayrollRecordsTable, type PayrollRecordRow } from "@/components/hrm/payroll/payroll-records-table";
+import { PayrollErrorPopup } from "@/components/hrm/payroll/payroll-error-popup";
 
-function formatMoney(value: number) {
-  return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
-}
+type SearchParams = { month?: string; year?: string; branch?: string; department?: string; status?: string; payroll_type?: string; employee?: string; error?: string };
 
-export default async function PayrollPage({ searchParams }: { searchParams: { error?: string } }) {
-  const activeOrgId = await (await cookies()).get("active_org_id")?.value;
+const monthName = (value: string) => new Date(`${value}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+
+export default async function PayrollPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const activeOrgId = (await cookies()).get("active_org_id")?.value;
   const context = await getCurrentOrgContext(activeOrgId);
   if (!context) return null;
+  if (!can(context.role, "hrm.view")) return <div className="mx-auto max-w-2xl rounded-xl border border-dashed border-ledger-200 bg-white p-10 text-center dark:border-ledger-700 dark:bg-ink-900"><p className="text-sm text-ledger-500">Payroll data is restricted to managers and above.</p></div>;
 
-  if (!can(context.role, "hrm.view")) {
-    return (
-      <div className="mx-auto max-w-2xl rounded-card border border-dashed border-ledger-200 bg-white p-10 text-center dark:border-ledger-700 dark:bg-ink-900">
-        <p className="text-sm text-ledger-500 dark:text-ledger-400">Payroll data is restricted to managers and above.</p>
-      </div>
-    );
-  }
-
+  const filters = await searchParams;
   const supabase = await createClient();
-  const { data: runs } = await supabase
-    .from("payroll_runs")
-    .select("id, period_label, total_amount, employee_count, created_at")
-    .eq("org_id", context.orgId)
-    .order("period_month", { ascending: false });
-
+  const employeeBaseQuery = supabase.from("employees").select("id, employee_number, full_name, department, location_id, monthly_salary").eq("org_id", context.orgId).eq("status", "active").order("full_name");
+  const locationBaseQuery = supabase.from("business_locations").select("id, name").eq("org_id", context.orgId).eq("is_active", true).order("name");
+  const allowedLocationIds = context.isBranchScoped ? context.allowedLocationIds : null;
+  const employeeQuery = allowedLocationIds
+    ? allowedLocationIds.length ? employeeBaseQuery.in("location_id", allowedLocationIds) : employeeBaseQuery.eq("id", "00000000-0000-0000-0000-000000000000")
+    : employeeBaseQuery;
+  const locationQuery = allowedLocationIds
+    ? allowedLocationIds.length ? locationBaseQuery.in("id", allowedLocationIds) : locationBaseQuery.eq("id", "00000000-0000-0000-0000-000000000000")
+    : locationBaseQuery;
+  const [{ data: employees }, { data: locations }] = await Promise.all([employeeQuery, locationQuery]);
+  const { data: allRuns } = await supabase.from("payroll_runs").select("id, period_label, period_month, total_amount, employee_count, created_at, approval_status, status, payroll_type, deductions, allowances, net_pay, processed_by, payment_date, expense_id").eq("org_id", context.orgId).order("period_month", { ascending: false }).limit(500);
+  const allRunIds = (allRuns ?? []).map((run) => run.id);
+  const { data: allItems } = allRunIds.length ? await supabase.from("payroll_run_items").select("id, payroll_run_id, employee_id, employee_name, amount, basic_pay, deductions, net_pay, payment_status, paid_at").in("payroll_run_id", allRunIds).order("employee_name") : { data: [] };
+  const locationNames = new Map((locations ?? []).map((location) => [location.id, location.name]));
+  const employeeMap = new Map((employees ?? []).map((employee) => [employee.id, employee]));
+  const runMap = new Map((allRuns ?? []).map((run) => [run.id, run]));
+  const filteredRuns = (allRuns ?? []).filter((run) =>
+    (!filters.month || run.period_month?.slice(0, 7) === filters.month)
+    && (!filters.year || run.period_month?.slice(0, 4) === filters.year)
+    && (!filters.payroll_type || run.payroll_type === filters.payroll_type),
+  );
+  const filteredRunIds = new Set(filteredRuns.map((run) => run.id));
+  const { data: payslipRows } = filteredRuns.length ? await supabase.from("payslips").select("id, payroll_run_id, employee_id").eq("org_id", context.orgId).in("payroll_run_id", filteredRuns.map((run) => run.id)) : { data: [] };
+  const payslipMap = new Map((payslipRows ?? []).map((payslip) => [`${payslip.payroll_run_id}:${payslip.employee_id}`, payslip.id]));
+  const filteredItems = (allItems ?? []).filter((item) => {
+    const employee = employeeMap.get(item.employee_id ?? "");
+    const run = runMap.get(item.payroll_run_id);
+    const paymentStatus = item.payment_status ?? "pending";
+    const status = paymentStatus === "paid" ? "paid" : paymentStatus === "partially_paid" ? "partially_paid" : run?.status === "processing" ? "processing" : "pending";
+    return filteredRunIds.has(item.payroll_run_id)
+      && (allowedLocationIds === null || employeeMap.has(item.employee_id ?? ""))
+      && (!filters.department || employee?.department === filters.department)
+      && (!filters.branch || employee?.location_id === filters.branch)
+      && (!filters.employee || `${item.employee_name} ${employeeMap.get(item.employee_id ?? "")?.employee_number ?? ""}`.toLowerCase().includes(filters.employee.trim().toLowerCase()))
+      && (!filters.status || status === filters.status);
+  });
+  const currentRun = filteredRuns[0];
+  const totalPayroll = filteredItems.reduce((sum, item) => sum + Number(item.net_pay ?? item.amount), 0);
+  const deductions = filteredItems.reduce((sum, item) => sum + Number(item.deductions ?? 0), 0);
+  const grossPayrollAmount = filteredItems.reduce((sum, item) => {
+    const run = runMap.get(item.payroll_run_id);
+    const allowanceShare = Number(run?.allowances ?? 0) / Math.max(Number(run?.employee_count ?? 1), 1);
+    return sum + Number(item.basic_pay ?? item.amount) + allowanceShare;
+  }, 0);
+  const paidEmployees = filteredItems.filter((item) => item.payment_status === "paid").length;
+  const pendingEmployees = filteredItems.filter((item) => item.payment_status !== "paid").length;
+  const monthOptions = Array.from(new Set((allRuns ?? []).map((run) => run.period_month?.slice(0, 7)).filter(Boolean))) as string[];
+  const yearOptions = Array.from(new Set((allRuns ?? []).map((run) => run.period_month?.slice(0, 4)).filter(Boolean))) as string[];
+  const departmentOptions = Array.from(new Set((employees ?? []).map((employee) => employee.department).filter(Boolean))) as string[];
   const canManage = can(context.role, "hrm.manage");
+  const matchingEmployees = (employees ?? []).filter((employee) =>
+    (!filters.branch || employee.location_id === filters.branch)
+    && (!filters.department || employee.department === filters.department)
+    && (!filters.employee || `${employee.full_name} ${employee.employee_number ?? ""}`.toLowerCase().includes(filters.employee.trim().toLowerCase())),
+  );
+  const rows: PayrollRecordRow[] = filteredItems.map((item) => {
+    const employee = employeeMap.get(item.employee_id ?? "");
+    const run = runMap.get(item.payroll_run_id);
+    const paymentStatus = item.payment_status ?? "pending";
+    const status: PayrollRecordRow["status"] = paymentStatus === "paid"
+      ? "Paid"
+      : paymentStatus === "partially_paid"
+        ? "Partially Paid"
+        : run?.status === "processing" ? "Processing" : "Pending";
+    const payrollRun = run!;
+    return {
+      id: item.id,
+      runId: item.payroll_run_id,
+      payrollDate: payrollRun.payment_date ? new Date(payrollRun.payment_date).toLocaleDateString() : new Date(payrollRun.created_at).toLocaleDateString(),
+      salaryMonth: payrollRun.period_month ? monthName(payrollRun.period_month.slice(0, 7)) : payrollRun.period_label,
+      employeeId: employee?.employee_number ? `EMP-${employee.employee_number}` : "—",
+      employeeName: item.employee_name,
+      branch: locationNames.get(employee?.location_id ?? "") ?? "—",
+      department: employee?.department ?? "—",
+      basicSalary: Number(item.basic_pay ?? item.amount),
+      allowances: Number(payrollRun.allowances ?? 0) / Math.max(Number(payrollRun.employee_count ?? 1), 1),
+      deductions: Number(item.deductions ?? 0),
+      netSalary: Number(item.net_pay ?? item.amount),
+      status,
+      approvalStatus: payrollRun.approval_status,
+      payslipId: payslipMap.get(`${item.payroll_run_id}:${item.employee_id}`) ?? null,
+      canEdit: payrollRun.approval_status !== "approved" && payrollRun.status !== "completed",
+    };
+  });
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div>
-        <Link href="/hrm" className="inline-flex items-center gap-1 text-sm text-ledger-500 hover:text-ink-900 dark:hover:text-white">
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to employees
-        </Link>
-        <div className="mt-2 flex items-start justify-between gap-4">
-          <div>
-            <h1 className="font-display text-2xl font-semibold text-ink-900 dark:text-white">Payroll</h1>
-            <p className="text-sm text-ledger-500 dark:text-ledger-400">
-              Running payroll pays every active employee and logs it as an expense automatically.
-            </p>
-          </div>
-          {canManage && (
-            <form action={runPayroll}>
-              <Button type="submit">Run payroll</Button>
-            </form>
-          )}
+    <div className="mx-auto max-w-[1680px] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#dce8f2] bg-white p-4 shadow-sm dark:border-ledger-700 dark:bg-ink-900">
+          <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-xl text-white" style={{ backgroundColor: "var(--theme-primary)" }}><WalletCards className="h-6 w-6" /></div><div><div className="mb-1 text-[11px] font-semibold text-[var(--theme-primary)]">HRM &amp; Payroll <span className="mx-1 text-slate-300">›</span> Payroll</div><h1 className="text-xl font-bold text-[#12345a] dark:text-white">Payroll</h1><p className="text-xs text-ledger-500">Manage employee salaries, generate payslips and track payroll records.</p></div></div>
+          {canManage && <form action={runPayroll}><button type="submit" className="inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold text-white shadow-sm" style={{ backgroundColor: "var(--theme-primary)" }}><Play className="h-4 w-4" />Generate Payroll</button></form>}
         </div>
-      </div>
+        {filters.error && <PayrollErrorPopup message={filters.error} />}
 
-      {searchParams.error && <p className="rounded-md bg-alert-soft px-3 py-2 text-sm text-alert">{searchParams.error}</p>}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+          <PayrollKpi icon={<Users className="h-4 w-4" />} label="Total Employees" value={String(matchingEmployees.length)} tone="blue" />
+          <PayrollKpi icon={<WalletCards className="h-4 w-4" />} label="Total Payroll Amount" value={formatCurrency(grossPayrollAmount, context.currency)} tone="green" />
+          <PayrollKpi icon={<CalendarDays className="h-4 w-4" />} label="Paid Employees" value={String(paidEmployees)} tone="teal" />
+          <PayrollKpi icon={<CalendarDays className="h-4 w-4" />} label="Pending Payments" value={String(pendingEmployees)} tone="orange" />
+          <PayrollKpi icon={<Filter className="h-4 w-4" />} label="Payroll Deductions" value={formatCurrency(deductions, context.currency)} tone="purple" />
+          <PayrollKpi icon={<WalletCards className="h-4 w-4" />} label="Net Salary Payable" value={formatCurrency(totalPayroll, context.currency)} tone="blue" />
+        </div>
 
-      {!runs || runs.length === 0 ? (
-        <div className="rounded-card border border-dashed border-ledger-200 bg-white p-10 text-center dark:border-ledger-700 dark:bg-ink-900">
-          <p className="text-sm text-ledger-500 dark:text-ledger-400">No payroll runs yet.</p>
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-card border border-ledger-100 bg-white shadow-card dark:border-ledger-700 dark:bg-ink-900">
-          <table className="w-full text-sm">
-            <thead className="border-b border-ledger-100 text-left text-xs font-medium uppercase tracking-wide text-ledger-400 dark:border-ledger-700">
-              <tr>
-                <th className="px-4 py-3">Period</th>
-                <th className="px-4 py-3">Employees</th>
-                <th className="px-4 py-3">Run on</th>
-                <th className="px-4 py-3 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id} className="border-b border-ledger-50 last:border-0 dark:border-ledger-700/50">
-                  <td className="px-4 py-3">
-                    <Link href={`/hrm/payroll/${run.id}`} className="font-medium text-ink-900 hover:underline dark:text-white">
-                      {run.period_label}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-3 text-ledger-500 dark:text-ledger-400">{run.employee_count}</td>
-                  <td className="px-4 py-3 text-ledger-500 dark:text-ledger-400">
-                    {new Date(run.created_at).toLocaleDateString()}
-                  </td>
-                  <td className="px-4 py-3 text-right figure text-alert">{formatCurrency(run.total_amount, context.currency)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+        <PayrollFilters
+          key={JSON.stringify(filters)}
+          filters={filters}
+          monthOptions={monthOptions}
+          yearOptions={yearOptions}
+          branches={locations ?? []}
+          departmentOptions={departmentOptions}
+        />
+
+        <section className="overflow-hidden rounded-xl border border-[#dce8f2] bg-white shadow-sm dark:border-ledger-700 dark:bg-ink-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 dark:border-ledger-700"><div><h2 className="font-bold text-[#12345a] dark:text-white">Payroll Records</h2><p className="text-xs text-slate-500">Showing {filteredItems.length} employee records across {filteredRuns.length} payroll runs.</p></div><div className="flex gap-2"><Link href="/expenses?category=payroll" className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-ledger-700 dark:text-slate-300"><WalletCards className="h-3.5 w-3.5" />Salary Expenses</Link><Link href="/hrm/payslips" className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-ledger-700 dark:text-slate-300"><FileText className="h-3.5 w-3.5" />Payslip Generated</Link>{currentRun && <Link href={`/hrm/payroll/${currentRun.id}`} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-ledger-700 dark:text-slate-300">Latest run <ChevronRight className="h-3.5 w-3.5" /></Link>}</div></div>
+          <PayrollRecordsTable rows={rows} currency={context.currency} canManage={canManage} />
+        </section>
     </div>
   );
 }
