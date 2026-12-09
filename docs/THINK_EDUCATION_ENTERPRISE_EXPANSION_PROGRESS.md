@@ -41,6 +41,10 @@ Drafted in source:
   correction. Receipt and invoice RPCs also reject duplicate purchase lines.
 - Create-only users can read their own requisitions and invoices after saving;
   they do not gain access to other users' records through those policies.
+- Approvers and supplier editors have scoped read access to the procurement
+  queues and shared supplier directory where their action permissions require it.
+- Goods receipt creators can read the receipts they recorded, and supplier
+  creation-only users can load the shared supplier directory for the create form.
 - Review RPCs explicitly reject a missing decision rather than allowing SQL
   null semantics to fall through into the approval path.
 

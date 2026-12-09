@@ -223,7 +223,7 @@ export default async function EducationProcurementPage() {
       : Promise.resolve({ data: [], error: null }),
     (canViewSuppliers || canViewRequests || canCreateRequests || canViewPurchaseOrders
       || canViewReceipts || canReceiveGoods || canViewInvoices || canCreateInvoices || canPayInvoices
-      || canEditSuppliers)
+      || canCreateSuppliers || canEditSuppliers)
       ? supabase.from("suppliers")
         .select("id, name, contact_person, phone, email, category, country, payment_terms, address, status")
         .eq("org_id", context.orgId).order("name").limit(1000)
@@ -284,7 +284,7 @@ export default async function EducationProcurementPage() {
   const canViewRequestWorkflow = canViewRequests || canCreateRequests || canSubmitRequests;
   const visibleRequests = canViewRequestWorkflow ? requests : [];
   const visibleRequestItems = canViewRequestWorkflow ? requestItems : [];
-  const visibleReceipts = canViewReceipts ? receipts : [];
+  const visibleReceipts = canViewReceipts || canReceiveGoods ? receipts : [];
   const visibleInvoices = canViewInvoices || canCreateInvoices || canPayInvoices ? invoices : [];
   const visibleInvoiceIds = new Set(visibleInvoices.map((invoice) => invoice.id));
   const visibleInvoiceItems = canViewInvoices || canCreateInvoices || canPayInvoices

@@ -187,6 +187,7 @@ create policy "education procurement requests read"
   on public.education_procurement_requests for select
   using (
     public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'view')
+    or public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'approve')
     or (
       requested_by = auth.uid()
       and (
@@ -203,6 +204,7 @@ create policy "education procurement request items read"
       and request.id = education_procurement_request_items.request_id
       and (
         public.education_can_access_branch(request.org_id, request.branch_id, 'education_procurement', 'view')
+        or public.education_can_access_branch(request.org_id, request.branch_id, 'education_procurement', 'approve')
         or (
           request.requested_by = auth.uid()
           and (
@@ -214,20 +216,33 @@ create policy "education procurement request items read"
   ));
 create policy "education procurement receipts read"
   on public.education_procurement_goods_receipts for select
-  using (public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'view'));
+  using (
+    public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'view')
+    or (
+      received_by = auth.uid()
+      and public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'create')
+    )
+  );
 create policy "education procurement receipt items read"
   on public.education_procurement_goods_receipt_items for select
   using (exists (
     select 1 from public.education_procurement_goods_receipts receipt
     where receipt.org_id = education_procurement_goods_receipt_items.org_id
       and receipt.id = education_procurement_goods_receipt_items.receipt_id
-      and public.education_can_access_branch(receipt.org_id, receipt.branch_id, 'education_procurement', 'view')
+      and (
+        public.education_can_access_branch(receipt.org_id, receipt.branch_id, 'education_procurement', 'view')
+        or (
+          receipt.received_by = auth.uid()
+          and public.education_can_access_branch(receipt.org_id, receipt.branch_id, 'education_procurement', 'create')
+        )
+      )
   ));
 create policy "education procurement invoices read"
   on public.education_procurement_supplier_invoices for select
   using (
     public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'view')
     or public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'edit')
+    or public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'approve')
     or (
       recorded_by = auth.uid()
       and public.education_can_access_branch(org_id, branch_id, 'education_procurement', 'create')
@@ -242,6 +257,7 @@ create policy "education procurement invoice items read"
       and (
         public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'view')
         or public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'edit')
+        or public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'approve')
         or (
           invoice.recorded_by = auth.uid()
           and public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'create')
@@ -257,6 +273,7 @@ create policy "education procurement invoice payments read"
       and (
         public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'view')
         or public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'edit')
+        or public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'approve')
         or (
           invoice.recorded_by = auth.uid()
           and public.education_can_access_branch(invoice.org_id, invoice.branch_id, 'education_procurement', 'create')

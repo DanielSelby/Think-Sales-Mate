@@ -623,7 +623,7 @@ export function ProcurementWorkspace(props: ProcurementWorkspaceProps) {
           )}>{busy ? "Submitting..." : "Submit for approval"}</button>}
           {request.status === "pending_approval" && props.permissions.canApproveRequests && <a className="mt-3 inline-block text-sm font-semibold text-blue-700 underline dark:text-blue-400" href="/education/approvals">Review in Approvals &amp; Attention</a>}
         </article>) : <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">No requisitions are available in your campus scope.</p>}
-      </div>
+      </div>}
     </section>}
 
     {(props.permissions.canViewPurchaseOrders || props.permissions.canReceiveGoods || props.permissions.canCreateInvoices) && <section className={cardClass}>
