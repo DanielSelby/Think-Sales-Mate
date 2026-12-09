@@ -858,7 +858,7 @@ export function ProcurementWorkspace(props: ProcurementWorkspaceProps) {
           </details>}
         </article>)}
         {!props.suppliers.length && <p className="text-sm text-slate-600 dark:text-slate-400">No suppliers are available in this organization.</p>}
-      </div>
+      </div>}
     </section>}
 
     {props.permissions.canViewReports && <section id="reports" className={`${cardClass} scroll-mt-24`}>
