@@ -16,18 +16,28 @@ const SUPPLIER_STATUSES: SupplierStatus[] = ["active", "inactive", "blacklisted"
 
 type ProcurementTab = "requests" | "approvals" | "purchase_orders" | "goods_receipts" | "invoices" | "suppliers";
 type ProcurementAction = "view" | "create" | "edit" | "approve";
+type ProcurementAccessResult =
+  | { ok: false; error: string }
+  | {
+    ok: true;
+    context: NonNullable<Awaited<ReturnType<typeof getCurrentOrgContext>>>;
+    campuses: Awaited<ReturnType<typeof getAccessibleEducationCampuses>>["campuses"];
+  };
 
 export type ProcurementActionResult =
   | { ok: true; id: string }
   | { ok: false; error: string };
 
-async function getAuthorizedProcurementContext(tab: ProcurementTab, action: ProcurementAction) {
+async function getAuthorizedProcurementContext(
+  tab: ProcurementTab,
+  action: ProcurementAction,
+): Promise<ProcurementAccessResult> {
   await requireTabPermission("education_procurement", "procurement", tab, action);
   const context = await getCurrentOrgContext();
-  if (!context) return { error: "No active organization." as const };
+  if (!context) return { ok: false, error: "No active organization." };
   const { campuses } = await getAccessibleEducationCampuses(context.orgId, context.userId);
-  if (!campuses.length) return { error: "No accessible active education campuses were found." as const };
-  return { context, campuses };
+  if (!campuses.length) return { ok: false, error: "No accessible active education campuses were found." };
+  return { ok: true, context, campuses };
 }
 
 function isValidDate(value: string): boolean {
@@ -70,7 +80,7 @@ export async function createEducationProcurementRequest(
   input: ProcurementRequestInput,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("requests", "create");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   const { context, campuses } = access;
   const title = input.title.trim();
   const justification = input.justification.trim();
@@ -114,7 +124,7 @@ export async function createEducationProcurementRequest(
 
 export async function submitEducationProcurementRequest(requestId: string): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("requests", "edit");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   if (!UUID_PATTERN.test(requestId)) return invalid("Choose a valid procurement request.");
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("education_procurement_submit_request", {
@@ -133,7 +143,7 @@ export async function reviewEducationProcurementRequest(
   note: string,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("approvals", "approve");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   const trimmedNote = note.trim();
   if (!UUID_PATTERN.test(requestId) || !["approved", "rejected"].includes(decision)
     || trimmedNote.length > 2000 || (decision === "rejected" && trimmedNote.length < 3)) {
@@ -175,7 +185,7 @@ export async function receiveEducationProcurementGoods(
   input: ReceiveProcurementInput,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("goods_receipts", "create");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   if (!UUID_PATTERN.test(input.purchaseId) || input.deliveryReference.length > 120
     || input.notes.length > 2000 || input.items.length < 1 || input.items.length > 100
     || new Set(input.items.map((item) => item.purchaseItemId)).size !== input.items.length
@@ -218,7 +228,7 @@ export async function recordEducationSupplierInvoice(
   input: SupplierInvoiceInput,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("invoices", "create");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   if (!UUID_PATTERN.test(input.purchaseId) || input.invoiceNumber.trim().length < 1
     || input.invoiceNumber.trim().length > 120 || !isValidDate(input.invoiceDate)
     || (input.dueDate !== null && !isValidDate(input.dueDate))
@@ -264,7 +274,7 @@ export async function reviewEducationSupplierInvoice(
   note: string,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("invoices", "approve");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   const trimmedNote = note.trim();
   if (!UUID_PATTERN.test(invoiceId) || !["approved", "rejected"].includes(decision)
     || trimmedNote.length > 2000 || (decision === "rejected" && trimmedNote.length < 3)) {
@@ -300,7 +310,7 @@ export async function voidDisputedEducationSupplierInvoice(
   note: string,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("invoices", "edit");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   const trimmedNote = note.trim();
   if (!UUID_PATTERN.test(invoiceId) || trimmedNote.length < 3 || trimmedNote.length > 2000) {
     return invalid("Provide a correction note before voiding this disputed invoice.");
@@ -324,7 +334,7 @@ export async function payEducationSupplierInvoice(
   requestKey: string,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("invoices", "edit");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   if (!UUID_PATTERN.test(invoiceId) || !UUID_PATTERN.test(bankAccountId)
     || !UUID_PATTERN.test(requestKey) || !Number.isFinite(amount) || amount <= 0) {
     return invalid("Check the payment account and amount.");
@@ -362,7 +372,7 @@ export async function saveEducationSupplier(
     "suppliers",
     supplierId ? "edit" : "create",
   );
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   const name = input.name.trim();
   const email = input.email.trim();
   if (name.length < 1 || name.length > 200
@@ -421,7 +431,7 @@ export async function setEducationSupplierStatus(
   status: SupplierStatus,
 ): Promise<ProcurementActionResult> {
   const access = await getAuthorizedProcurementContext("suppliers", "edit");
-  if ("error" in access) return invalid(access.error);
+  if (!access.ok) return invalid(access.error);
   if (!UUID_PATTERN.test(supplierId) || !SUPPLIER_STATUSES.includes(status)) {
     return invalid("Choose a valid supplier status.");
   }
