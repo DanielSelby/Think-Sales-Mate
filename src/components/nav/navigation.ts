@@ -1,13 +1,15 @@
 import {
   LayoutDashboard, ShoppingCart, Boxes, Users, Contact,
-  Wallet, Landmark, Receipt, Package, FolderKanban,
+  Wallet, Landmark, Receipt, Package, FolderKanban, BookOpen,
   BarChart3, Settings, Sparkles, TrendingUp,
   ChevronLeft, ChevronRight, ChevronDown,
-  Truck, ClipboardEdit, Users2, FileText, Tag,
+  Truck, ClipboardEdit, ClipboardList, Users2, FileText, Tag,
   PlusCircle, List, ShoppingBag, LayoutGrid, CalendarClock, Layers, Upload, Clock3,
   Inbox, MessageSquare, DollarSign, GitMerge, ClipboardCheck, ShieldCheck, ShieldAlert,
   Star, Building2, UserPlus, GraduationCap, PackageCheck, Network, WifiOff, Route, Barcode,
-  Utensils,
+  Utensils, Bell, Link2,
+  Wrench, CreditCard,
+  Percent,
 } from "lucide-react";
 
 export interface NavChild {
@@ -15,6 +17,8 @@ export interface NavChild {
   href: string;
   icon?: React.ComponentType<{ className?: string }>;
   restaurantIntegration?: boolean;
+  alwaysVisible?: boolean;
+  section?: string;
 }
 
 export interface NavItem {
@@ -23,11 +27,85 @@ export interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   status: "live" | "soon";
   children?: NavChild[];
+  alwaysVisible?: boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, status: "live" },
   { label: "Approval Center", href: "/approvals", icon: ClipboardCheck, status: "live" },
+  { label: "Attendance Management", href: "/hrm/attendance", icon: CalendarClock, status: "live", alwaysVisible: true },
+  {
+    label: "Think Education", href: "/education/dashboard", icon: GraduationCap, status: "live",
+    children: [
+      { label: "Dashboard", href: "/education/dashboard", icon: LayoutDashboard, section: "Overview" },
+      { label: "Approvals & Attention", href: "/education/approvals", icon: ClipboardCheck, section: "Overview" },
+      { label: "Students", href: "/education/students", icon: Users, section: "Students & Admissions" },
+      { label: "Parents & Guardians", href: "/education/guardians", icon: Users2, section: "Students & Admissions" },
+      { label: "Admissions", href: "/education/admissions", icon: UserPlus, section: "Students & Admissions" },
+      { label: "Promotion & Graduation", href: "/education/promotion", icon: TrendingUp, section: "Students & Admissions" },
+      { label: "Transfer Register", href: "/education/transfers", icon: Truck, section: "Students & Admissions" },
+      { label: "Request Student Transfer", href: "/education/transfers/request", icon: PlusCircle, section: "Students & Admissions" },
+      { label: "Academic Management", href: "/education/academics", icon: GraduationCap, section: "Teaching & Academics" },
+      { label: "Classes & Sections", href: "/education/academics?tab=classes", icon: Users2, section: "Teaching & Academics" },
+      { label: "Departments", href: "/education/academics/departments", icon: Building2, section: "Teaching & Academics" },
+      { label: "Student Attendance", href: "/education/attendance", icon: CalendarClock, section: "Teaching & Academics" },
+      { label: "Staff Attendance", href: "/education/attendance/staff", icon: CalendarClock, section: "Teaching & Academics" },
+      { label: "Timetables", href: "/education/timetables", icon: ClipboardList, section: "Teaching & Academics" },
+      { label: "Examinations", href: "/education/examinations", icon: ClipboardCheck, section: "Teaching & Academics" },
+      { label: "Results & Report Cards", href: "/education/results", icon: FileText, section: "Teaching & Academics" },
+      { label: "Organization & Branches", href: "/education/organization", icon: Building2, section: "Campus Operations" },
+      { label: "Staff", href: "/education/staff", icon: Users2, section: "Campus Operations" },
+      { label: "Staff Leave", href: "/education/staff/leave", icon: CalendarClock, section: "Campus Operations" },
+      { label: "Staff Transfer Register", href: "/education/staff/transfers", icon: Truck, section: "Campus Operations" },
+      { label: "Request Staff Transfer", href: "/education/staff/transfers/request", icon: PlusCircle, section: "Campus Operations" },
+      { label: "Library", href: "/education/library", icon: List, section: "Campus Operations" },
+      { label: "Transport", href: "/education/transport", icon: Truck, section: "Campus Operations" },
+      { label: "Inventory List", href: "/education/inventory", icon: Package, section: "Campus Operations" },
+      { label: "Procurement & Suppliers", href: "/education/procurement", icon: ShoppingBag, section: "Campus Operations" },
+      { label: "Fees & Finance", href: "/education/finance", icon: Wallet, section: "Finance" },
+      { label: "Class Fee Structures", href: "/education/finance/structures", icon: BookOpen, section: "Finance", alwaysVisible: true },
+      { label: "Fee Categories", href: "/education/finance/categories", icon: Tag, section: "Finance" },
+      { label: "Billing Batches", href: "/education/finance/billing", icon: Receipt, section: "Finance" },
+      { label: "Scholarships & Discounts", href: "/education/finance/concessions", icon: Percent, section: "Finance" },
+      { label: "Optional Services", href: "/education/finance/optional-services", icon: DollarSign, section: "Finance" },
+      { label: "Fee Payments", href: "/education/finance/payments", icon: CreditCard, section: "Finance" },
+      { label: "Payment Plans", href: "/education/finance/payment-plans", icon: CalendarClock, section: "Finance" },
+      { label: "Accounting", href: "/education/accounting", icon: Landmark, section: "Finance", alwaysVisible: true },
+      { label: "Expenses", href: "/education/expenses", icon: Tag, section: "Finance" },
+      { label: "Communication", href: "/education/communication", icon: MessageSquare, section: "Communication & Records" },
+      { label: "AI Assistant", href: "/education/ai", icon: Sparkles, section: "Communication & Records" },
+      { label: "Documents", href: "/education/documents", icon: FileText, section: "Communication & Records" },
+      { label: "Notifications", href: "/education/notifications", icon: Bell, section: "Communication & Records" },
+      { label: "Audit & Activity", href: "/education/activity", icon: ClipboardList, section: "Communication & Records" },
+      { label: "Reports", href: "/education/reports", icon: BarChart3, section: "Communication & Records" },
+      { label: "Offline Center", href: "/education/offline", icon: WifiOff, section: "Communication & Records" },
+      { label: "User Management", href: "/education/settings/users", icon: Users2, section: "Administration" },
+      { label: "Roles & Permissions", href: "/education/settings/roles", icon: ShieldCheck, section: "Administration" },
+      { label: "Google Classroom", href: "/education/settings/integrations/google-classroom", icon: Link2, section: "Administration" },
+      { label: "Settings", href: "/education/settings", icon: Settings, section: "Administration" },
+      { label: "Portal Links", href: "/education/settings/portals", icon: Link2, section: "Administration" },
+    ],
+  },
+  {
+    label: "Think Service & Repairs", href: "/service-center", icon: Wrench, status: "live",
+    children: [
+      { label: "Dashboard", href: "/service-center/dashboard", icon: LayoutDashboard },
+      { label: "Service Jobs", href: "/service-center#service-jobs", icon: ClipboardList },
+      { label: "Appointments", href: "/service-center/appointments", icon: CalendarClock },
+      { label: "Customers", href: "/service-center/customers", icon: Contact },
+      { label: "Technicians", href: "/service-center/technicians", icon: Users },
+      { label: "Quotations", href: "/service-center/quotations", icon: FileText },
+      { label: "Invoices", href: "/service-center/invoices", icon: Receipt },
+      { label: "Inventory", href: "/inventory", icon: Package },
+      { label: "Suppliers", href: "/purchases/suppliers", icon: Truck },
+      { label: "Warranty", href: "/service-center/warranty", icon: ShieldCheck },
+      { label: "Communications", href: "/service-center?view=communications", icon: MessageSquare },
+      { label: "Reports", href: "/service-center/reports", icon: BarChart3 },
+      { label: "Staff & Roles", href: "/settings/team", icon: Users2 },
+      { label: "Settings", href: "/settings", icon: Settings },
+      { label: "Subscription", href: "/subscription-status", icon: Wallet },
+    ],
+  },
   {
     label: "Restaurant", href: "/restaurant", icon: Utensils, status: "live",
     children: [
@@ -125,7 +203,7 @@ export const NAV_ITEMS: NavItem[] = [
   {
     label: "Expenses", href: "/expenses", icon: Tag, status: "live",
     children: [
-      { label: "All Expenses", href: "/expenses", icon: List },
+      { label: "List Expenses", href: "/expenses/list", icon: List },
       { label: "Add Expense", href: "/expenses/new", icon: PlusCircle },
       { label: "Expense Categories", href: "/expenses/categories", icon: LayoutGrid },
     ],
@@ -135,7 +213,14 @@ export const NAV_ITEMS: NavItem[] = [
     children: [
       { label: "Dashboard", href: "/hrm", icon: LayoutDashboard },
       { label: "Employees", href: "/hrm/employees", icon: Users2 },
-      { label: "Attendance", href: "/hrm/attendance", icon: CalendarClock },
+      { label: "Shift Management & Scheduling", href: "/hrm/attendance/shifts", icon: Clock3 },
+      { label: "Locations & Geofencing", href: "/hrm/attendance/locations", icon: Building2 },
+      { label: "Attendance Corrections & Approvals", href: "/hrm/attendance/corrections", icon: ClipboardCheck },
+      { label: "Attendance Reports & Analytics", href: "/hrm/attendance/reports", icon: BarChart3 },
+      { label: "Break Management", href: "/hrm/attendance/breaks", icon: CalendarClock },
+      { label: "Employee Attendance Calendar", href: "/hrm/attendance/calendar", icon: CalendarClock },
+      { label: "Overtime Management", href: "/hrm/attendance/overtime", icon: Clock3 },
+      { label: "Attendance Settings & Policies", href: "/hrm/attendance/settings", icon: Settings },
       { label: "Leave Management", href: "/hrm/leave", icon: ClipboardEdit },
       { label: "Payroll", href: "/hrm/payroll", icon: Wallet },
       { label: "Performance Reviews", href: "/hrm/performance-reviews", icon: Star },
@@ -175,7 +260,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { label: "Audit Center", href: "/audit", icon: ShieldCheck, status: "live" },
   { label: "Fraud & Anomaly Detection", href: "/fraud", icon: ShieldAlert, status: "live" },
-  { label: "ThinkSales Ai Agent", href: "/ai", icon: Sparkles, status: "live" },
+  { label: "AI Assistant", href: "/ai", icon: Sparkles, status: "live" },
   {
     label: "Communication",
     href: "/customer-messaging",
@@ -198,6 +283,7 @@ export const SETTINGS_CHILDREN: NavChild[] = [
   { label: "Locations", href: "/settings/locations" },
   { label: "Currencies", href: "/settings/currencies" },
   { label: "Customer Ordering", href: "/settings/customer-ordering" },
+  { label: "Products & Access", href: "/settings/products", icon: PackageCheck, alwaysVisible: true },
 ];
 
 // Feature Access keeps some business-facing names that differ from the

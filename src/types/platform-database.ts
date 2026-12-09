@@ -6,7 +6,18 @@ export type PlatformRole =
   | "technical_administrator";
 
 export type PlatformModule = string;
-export type PlatformProductSlug = "thinksales-erp" | "restaurant";
+export const PLATFORM_PRODUCT_SLUGS = ["thinksales-erp", "restaurant", "think-service-repairs", "think-education"] as const;
+export type PlatformProductSlug = (typeof PLATFORM_PRODUCT_SLUGS)[number];
+export const PLATFORM_PRODUCT_LABELS: Record<PlatformProductSlug, string> = {
+  "thinksales-erp": "ThinkSales ERP",
+  restaurant: "Restaurant",
+  "think-service-repairs": "Think Service & Repairs",
+  "think-education": "Think Education",
+};
+
+export function isPlatformProductSlug(value: string): value is PlatformProductSlug {
+  return (PLATFORM_PRODUCT_SLUGS as readonly string[]).includes(value);
+}
 export type PlatformProductSubscriptionStatus =
   | "pending"
   | "trial"
@@ -450,6 +461,33 @@ export interface PlatformDatabase {
         updated_by?: string | null;
         updated_at?: string;
       }>;
+      platform_hub_announcements: PlatformTable<{
+        id: string;
+        title: string;
+        summary: string;
+        link_url: string | null;
+        product_slugs: string[];
+        status: "draft" | "published" | "archived";
+        published_at: string | null;
+        expires_at: string | null;
+        created_by: string | null;
+        updated_by: string | null;
+        created_at: string;
+        updated_at: string;
+      }, {
+        id?: string;
+        title: string;
+        summary: string;
+        link_url?: string | null;
+        product_slugs?: string[];
+        status?: "draft" | "published" | "archived";
+        published_at?: string | null;
+        expires_at?: string | null;
+        created_by?: string | null;
+        updated_by?: string | null;
+        created_at?: string;
+        updated_at?: string;
+      }>;
       platform_registration_deliveries: PlatformTable<{
         id: string;
         dedupe_key: string;
@@ -485,6 +523,7 @@ export interface PlatformDatabase {
         background_artwork: string | null;
         background_artwork_visibility: number;
         login_form_transparent: boolean;
+        login_form_background_mode: "light" | "dark";
         theme_type: string;
         is_active: boolean;
         created_at: string;
@@ -497,6 +536,7 @@ export interface PlatformDatabase {
         background_artwork?: string | null;
         background_artwork_visibility?: number;
         login_form_transparent?: boolean;
+        login_form_background_mode?: "light" | "dark";
         theme_type: string;
         is_active?: boolean;
         created_at?: string;

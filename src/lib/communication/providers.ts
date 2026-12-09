@@ -2,10 +2,32 @@ import "server-only";
 
 export type DeliveryChannel = "WhatsApp" | "SMS" | "Email";
 export type ProviderResult = { sent: boolean; provider: string; reason?: string; fallback?: boolean };
+export type EmailAttachment = { filename: string; content: string };
 
 const configured = (...names: string[]) => names.map((name) => process.env[name]).find(Boolean);
 const formPost = async (url: string, headers: Record<string, string>, values: Record<string, string>) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(values) });
+
+export function hasConfiguredMessageProvider(channel: DeliveryChannel): boolean {
+  if (channel === "SMS") {
+    return Boolean(
+      (configured("TWILIO_ACCOUNT_SID") && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER)
+      || (configured("HUBTEL_CLIENT_ID") && process.env.HUBTEL_CLIENT_SECRET && process.env.HUBTEL_FROM)
+      || (configured("ARKESEL_API_KEY") && process.env.ARKESEL_SENDER)
+      || (configured("AFRICASTALKING_API_KEY") && process.env.AFRICASTALKING_USERNAME && process.env.AFRICASTALKING_FROM)
+    );
+  }
+  if (channel === "WhatsApp") {
+    return Boolean(
+      (configured("WHATSAPP_CLOUD_ACCESS_TOKEN", "META_WHATSAPP_ACCESS_TOKEN", "META_ACCESS_TOKEN")
+        && configured("WHATSAPP_CLOUD_PHONE_NUMBER_ID", "META_WHATSAPP_PHONE_NUMBER_ID", "META_PHONE_NUMBER_ID"))
+      || (configured("META_WHATSAPP_API_URL", "WHATSAPP_CLOUD_API_URL")
+        && configured("META_WHATSAPP_TOKEN", "WHATSAPP_CLOUD_TOKEN"))
+      || (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_WHATSAPP_FROM)
+    );
+  }
+  return Boolean(configured("RESEND_API_KEY") && process.env.RESEND_FROM_EMAIL);
+}
 
 async function sendSms(recipient: string, content: string): Promise<ProviderResult> {
   const twilioSid = configured("TWILIO_ACCOUNT_SID");
@@ -69,6 +91,7 @@ async function sendWhatsApp(recipient: string, content: string): Promise<Provide
 export async function deliverMessage(input: {
   channel: DeliveryChannel; recipient: string; subject?: string | null; content: string;
   fallbackToSms?: boolean; smsRecipient?: string | null;
+  attachments?: EmailAttachment[];
 }): Promise<ProviderResult> {
   try {
     if (input.channel === "SMS") return await sendSms(input.recipient, input.content);
@@ -84,7 +107,13 @@ export async function deliverMessage(input: {
     if (resendKey && process.env.RESEND_FROM_EMAIL) {
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST", headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL, to: [input.recipient], subject: input.subject || "Message", text: input.content }),
+        body: JSON.stringify({
+          from: process.env.RESEND_FROM_EMAIL,
+          to: [input.recipient],
+          subject: input.subject || "Message",
+          text: input.content,
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        }),
       });
       return { sent: response.ok, provider: "resend", reason: response.ok ? undefined : "Resend rejected the email." };
     }

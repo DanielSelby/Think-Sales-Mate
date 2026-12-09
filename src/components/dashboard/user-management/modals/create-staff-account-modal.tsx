@@ -12,6 +12,7 @@ interface CreateStaffAccountResult {
   success?: boolean;
   username?: string;
   temporaryPassword?: string;
+  warning?: string;
 }
 
 interface CreateStaffAccountModalProps {
@@ -21,6 +22,9 @@ interface CreateStaffAccountModalProps {
   branches: UserBranch[];
   companyWebsite?: string | null;
   employeeNames?: string[];
+  productScopeName?: string | null;
+  canManageProductAccess?: boolean;
+  productRoleOptions?: Array<{ key: string; name: string }>;
   onCreateStaff: (formData: FormData) => Promise<CreateStaffAccountResult>;
 }
 
@@ -43,7 +47,7 @@ function getCompanyDomain(website?: string | null) {
 function makeUsername(name: string, companyWebsite?: string | null) {
   const base = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "");
   const domain = getCompanyDomain(companyWebsite);
-  return domain ? `${base || "staff"}@${domain}` : base || "staff";
+  return domain ? `${base || "staff"}@${domain}` : "";
 }
 
 export function CreateStaffAccountModal({
@@ -53,10 +57,14 @@ export function CreateStaffAccountModal({
   branches,
   companyWebsite,
   employeeNames = [],
+  productScopeName = null,
+  canManageProductAccess = false,
+  productRoleOptions = [],
   onCreateStaff
 }: CreateStaffAccountModalProps) {
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
+  const [usernameEdited, setUsernameEdited] = useState(false);
   const [password, setPassword] = useState("");
   const [employeeId, setEmployeeId] = useState("");
   const [email, setEmail] = useState("");
@@ -69,6 +77,7 @@ export function CreateStaffAccountModal({
       ?? roles[0]?.key
       ?? "staff"
   );
+  const [productRole, setProductRole] = useState("");
   const [locationId, setLocationId] = useState(branches[0]?.id ?? "");
   const [branchScope, setBranchScope] = useState<"all" | "assigned" | "single">("assigned");
   const [secondaryBranches, setSecondaryBranches] = useState<string[]>([]);
@@ -78,12 +87,14 @@ export function CreateStaffAccountModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdCredentials, setCreatedCredentials] = useState<{ username: string; password: string } | null>(null);
+  const [createdWarning, setCreatedWarning] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const resetForm = () => {
     setFullName("");
     setUsername("");
+    setUsernameEdited(false);
     setPassword("");
     setEmployeeId("");
     setEmail("");
@@ -96,6 +107,7 @@ export function CreateStaffAccountModal({
         ?? roles[0]?.key
         ?? "staff"
     );
+    setProductRole("");
     setLocationId(branches[0]?.id ?? "");
     setBranchScope("assigned");
     setSecondaryBranches([]);
@@ -107,6 +119,7 @@ export function CreateStaffAccountModal({
 
   const resetAndClose = () => {
     setCreatedCredentials(null);
+    setCreatedWarning(null);
     resetForm();
     onClose();
   };
@@ -130,6 +143,7 @@ export function CreateStaffAccountModal({
     if (avatar) formData.set("avatar", avatar);
     formData.set("department", department);
     formData.set("role", role);
+    if (productRole) formData.set("product_role", productRole);
     formData.set("location_id", locationId);
     formData.set("branch_scope", branchScope);
     formData.set("secondary_location_ids", secondaryBranches.join(","));
@@ -146,6 +160,7 @@ export function CreateStaffAccountModal({
           username: result.username ?? resolvedUsername,
           password: result.temporaryPassword ?? resolvedPassword
         });
+        setCreatedWarning(result.warning ?? null);
         resetForm();
       }
     } finally {
@@ -167,6 +182,13 @@ export function CreateStaffAccountModal({
             <div>
               <h2 className="text-base font-semibold text-ink-900 dark:text-white">Create Staff Account</h2>
               <p className="text-xs text-ledger-500 dark:text-ledger-400">Provision immediate access without changing the invitation workflow</p>
+              {productScopeName && (
+                <p className="mt-1 text-xs text-ledger-500 dark:text-ledger-400">
+                  {canManageProductAccess
+                    ? `This account will receive access to ${productScopeName} only. Choose its product-specific role below.`
+                    : `Only an organization owner or super administrator can grant this account access to ${productScopeName}.`}
+                </p>
+              )}
             </div>
           </div>
           <button type="button" onClick={resetAndClose} className="rounded-lg p-1.5 text-ledger-400 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-4 w-4" /></button>
@@ -178,6 +200,11 @@ export function CreateStaffAccountModal({
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
               <div><p className="text-sm font-semibold">Staff account created</p><p className="mt-1 text-xs">Save these credentials securely. The password will not be shown again.</p></div>
             </div>
+            {createdWarning && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200" role="status">
+                {createdWarning}
+              </p>
+            )}
             <div className="rounded-xl border border-ledger-200 bg-slate-50 p-4 dark:border-ledger-700 dark:bg-slate-800/60">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div><p className="text-[10px] font-bold uppercase text-ledger-400">Username</p><p className="mt-1 font-mono text-sm font-semibold text-ink-900 dark:text-white">{createdCredentials.username}</p></div>
@@ -206,7 +233,7 @@ export function CreateStaffAccountModal({
                       value={fullName}
                       onChange={(event) => {
                         setFullName(event.target.value);
-                        setUsername(makeUsername(event.target.value, companyWebsite));
+                        if (!usernameEdited) setUsername(makeUsername(event.target.value, companyWebsite));
                       }}
                       className="mt-1 h-9 text-xs"
                       placeholder="Search an HR employee or enter a new name"
@@ -219,7 +246,40 @@ export function CreateStaffAccountModal({
                     </span>
                   </label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Employee ID<Input value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} className="mt-1 h-9 text-xs font-mono" placeholder="TS-EMP-015" /></label>
-                  <label className="text-xs font-semibold text-ink-900 dark:text-white">Username *<div className="mt-1 flex gap-2"><Input required readOnly value={username || makeUsername(fullName, companyWebsite)} className="h-9 text-xs font-mono" placeholder="kwame.mensah@company.com" /><Button type="button" variant="outline" size="sm" className="h-9 shrink-0 text-[11px]" onClick={() => setUsername(makeUsername(fullName, companyWebsite))}>Generate</Button></div></label>
+                  <label className="text-xs font-semibold text-ink-900 dark:text-white">
+                    Username *
+                    <div className="mt-1 flex gap-2">
+                      <Input
+                        required
+                        type="email"
+                        value={username || makeUsername(fullName, companyWebsite)}
+                        onChange={(event) => {
+                          setUsername(event.target.value);
+                          setUsernameEdited(true);
+                        }}
+                        className="h-9 text-xs font-mono"
+                        placeholder="name@company.com"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!companyWebsite?.trim()}
+                        className="h-9 shrink-0 text-[11px]"
+                        onClick={() => {
+                          setUsername(makeUsername(fullName, companyWebsite));
+                          setUsernameEdited(false);
+                        }}
+                      >
+                        Generate
+                      </Button>
+                    </div>
+                    {!companyWebsite?.trim() && (
+                      <span className="mt-1 block text-[10px] font-normal text-ledger-400">
+                        Enter a valid email-style username, or add a company website to generate one.
+                      </span>
+                    )}
+                  </label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Password *<div className="mt-1 flex gap-2"><Input required minLength={8} type="text" value={password} onChange={(event) => setPassword(event.target.value)} className="h-9 text-xs font-mono" placeholder="Generate a secure password" /><Button type="button" variant="outline" size="sm" className="h-9 shrink-0 text-[11px]" onClick={() => setPassword(makePassword())}>Generate</Button></div></label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Email (optional)<Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1 h-9 text-xs" placeholder="name@company.com" /></label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Phone<Input value={phone} onChange={(event) => setPhone(event.target.value)} className="mt-1 h-9 text-xs" placeholder="+233 24 123 4567" /></label>
@@ -230,6 +290,20 @@ export function CreateStaffAccountModal({
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-ledger-500"><Shield className="h-3.5 w-3.5 text-purple-600" /> Role & branch access</div>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Role<select value={role} onChange={(event) => setRole(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-xs dark:border-ledger-700 dark:bg-slate-900 dark:text-white">{roles.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</select></label>
+                  {productScopeName && canManageProductAccess && (
+                    <label className="text-xs font-semibold text-ink-900 dark:text-white">
+                      {productScopeName} role
+                      <select
+                        required
+                        value={productRole}
+                        onChange={(event) => setProductRole(event.target.value)}
+                        className="mt-1 h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-xs dark:border-ledger-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        <option value="">Select a product role</option>
+                        {productRoleOptions.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}
+                      </select>
+                    </label>
+                  )}
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Department<select value={department} onChange={(event) => setDepartment(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-xs dark:border-ledger-700 dark:bg-slate-900 dark:text-white">{DEPARTMENTS.map((item) => <option key={item}>{item}</option>)}</select></label>
                   <label className="text-xs font-semibold text-ink-900 dark:text-white">Primary branch<select required value={locationId} onChange={(event) => setLocationId(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-ledger-200 bg-white px-2 text-xs dark:border-ledger-700 dark:bg-slate-900 dark:text-white">{branches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
                 </div>

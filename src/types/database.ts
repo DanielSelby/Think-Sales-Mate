@@ -15,6 +15,25 @@ export type ExpenseStatus = "pending_approval" | "approved" | "rejected";
 export type ExpensePaymentStatus = "unpaid" | "paid";
 export type ExpenseCategoryStatus = "active" | "inactive";
 export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
+export type ServiceJobStatus =
+  | "received"
+  | "inspection"
+  | "awaiting_quotation"
+  | "awaiting_customer_approval"
+  | "approved"
+  | "rejected"
+  | "in_progress"
+  | "awaiting_parts"
+  | "quality_check"
+  | "ready_for_collection"
+  | "awaiting_payment"
+  | "completed"
+  | "closed"
+  | "cancelled";
+export type ServiceJobPriority = "low" | "normal" | "high" | "urgent";
+export type ServiceAppointmentStatus = "scheduled" | "confirmed" | "completed" | "cancelled" | "no_show";
+export type ServiceQuotationStatus = "draft" | "sent" | "approved" | "rejected" | "superseded" | "withdrawn";
+export type ServiceWarrantyClaimStatus = "pending" | "covered" | "not_covered";
 export type PayrollRunStatus = "draft" | "processing" | "completed" | "failed";
 export type PayslipStatus = "pending" | "generated" | "archived";
 export type PayrollApprovalStatus = "pending" | "approved" | "rejected";
@@ -27,6 +46,1379 @@ export type OrderPaymentStatus = "paid" | "partial" | "unpaid";
 export type OrderDeliveryStatus = "not_shipped" | "picking" | "packing" | "in_delivery" | "delivered";
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+type EducationDatabaseTable<Row, Required extends keyof Row = never> = {
+  Row: Row;
+  Insert: Omit<Partial<Row>, Required> & Pick<Row, Required>;
+  Update: Partial<Row>;
+  Relationships: [];
+};
+
+type EducationBranchScope = {
+  org_id: string;
+  user_id: string;
+  scope_type: "organization" | "branch";
+  branch_id: string | null;
+  granted_by: string | null;
+  created_at: string;
+};
+type EducationProcurementRequest = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  request_number: number;
+  supplier_id: string;
+  title: string;
+  justification: string;
+  needed_by: string | null;
+  status: "draft" | "pending_approval" | "approved" | "rejected" | "converted" | "cancelled";
+  requested_by: string;
+  submitted_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  purchase_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationProcurementRequestItem = {
+  id: string;
+  org_id: string;
+  request_id: string;
+  product_id: string;
+  description: string;
+  quantity: number;
+  unit: string;
+  estimated_unit_price: number;
+  created_at: string;
+};
+type EducationProcurementGoodsReceipt = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  purchase_id: string;
+  receipt_number: number;
+  delivery_reference: string | null;
+  notes: string | null;
+  received_by: string;
+  received_at: string;
+};
+type EducationProcurementGoodsReceiptItem = {
+  id: string;
+  org_id: string;
+  receipt_id: string;
+  purchase_item_id: string;
+  product_id: string;
+  quantity_received: number;
+  notes: string | null;
+  created_at: string;
+};
+type EducationProcurementSupplierInvoice = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  purchase_id: string;
+  supplier_id: string;
+  invoice_number: string;
+  invoice_date: string;
+  due_date: string | null;
+  subtotal: number;
+  tax_amount: number;
+  discount_amount: number;
+  shipping_amount: number;
+  total: number;
+  status: "pending_review" | "disputed" | "approved" | "rejected" | "partially_paid" | "paid" | "voided";
+  match_status: "pending" | "matched" | "quantity_mismatch" | "price_mismatch" | "totals_mismatch" | "unreceived_goods";
+  notes: string | null;
+  recorded_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationProcurementSupplierInvoiceItem = {
+  id: string;
+  org_id: string;
+  invoice_id: string;
+  purchase_item_id: string;
+  product_id: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  created_at: string;
+};
+type EducationProcurementSupplierInvoicePayment = {
+  id: string;
+  org_id: string;
+  invoice_id: string;
+  purchase_id: string;
+  request_key: string;
+  amount: number;
+  bank_account_id: string;
+  bank_transaction_id: string;
+  journal_id: string | null;
+  recorded_by: string;
+  paid_at: string;
+};
+type EducationInstitutionSettings = {
+  org_id: string;
+  institution_name: string;
+  institution_code: string;
+  institution_type: "basic" | "primary" | "junior_high" | "senior_high" | "college" | "university" | "technical_vocational" | "training" | "multi_level" | "other";
+  institution_logo_url: string | null;
+  terminology: Json;
+  settings: Json;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationPortalLink = {
+  org_id: string;
+  portal_type: "student" | "family" | "staff";
+  portal_path: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationCampus = {
+  org_id: string;
+  branch_id: string;
+  administrator_user_id: string | null;
+  status: "active" | "inactive" | "archived";
+  created_at: string;
+  updated_at: string;
+};
+type EducationGoogleClassroomConnection = {
+  org_id: string;
+  refresh_token_ciphertext: string;
+  granted_scopes: string[];
+  connected_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationGoogleClassroomOAuthState = {
+  state_hash: string;
+  org_id: string;
+  user_id: string;
+  expires_at: string;
+  created_at: string;
+};
+type EducationGoogleClassroomMapping = {
+  id: string;
+  org_id: string;
+  google_course_id: string;
+  class_id: string;
+  branch_id: string;
+  academic_year_id: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationGoogleClassroomAuditEvent = {
+  id: string;
+  org_id: string;
+  actor_id: string | null;
+  action: "oauth_started" | "connected" | "disconnected" | "courses_listed" | "course_mapped" | "roster_previewed" | "roster_imported";
+  metadata: Json;
+  created_at: string;
+};
+type EducationAcademicYear = {
+  id: string;
+  org_id: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+  is_current: boolean;
+  status: "planned" | "active" | "completed" | "archived";
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationSubject = {
+  id: string;
+  org_id: string;
+  name: string;
+  status: "active" | "inactive";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationClassSubject = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  class_id: string;
+  subject_id: string;
+  lead_staff_id: string | null;
+  status: "active" | "inactive";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationGradeBand = {
+  id: string;
+  org_id: string;
+  label: string;
+  minimum_percentage: number;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAcademicTerm = {
+  id: string;
+  org_id: string;
+  academic_year_id: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+  sequence_number: number;
+  status: "planned" | "active" | "completed" | "archived";
+  created_at: string;
+};
+type EducationDepartment = {
+  id: string;
+  org_id: string;
+  branch_id: string | null;
+  name: string;
+  department_type: "academic" | "administrative" | "support";
+  is_active: boolean;
+  created_at: string;
+};
+type EducationStudent = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  user_id: string | null;
+  student_number: string;
+  first_name: string;
+  last_name: string;
+  other_names: string | null;
+  email: string | null;
+  phone: string | null;
+  photo_path: string | null;
+  date_of_birth: string | null;
+  gender: string | null;
+  nationality: string | null;
+  home_address: string | null;
+  status: "active" | "on_hold" | "graduated" | "transferred" | "withdrawn" | "archived";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAssignment = {
+  id: string;
+  org_id: string;
+  class_id: string;
+  title: string;
+  description: string;
+  due_on: string;
+  max_score: number;
+  status: "draft" | "published" | "archived";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAssignmentTarget = {
+  org_id: string;
+  assignment_id: string;
+  student_id: string;
+  created_at: string;
+};
+type EducationAssignmentSubmission = {
+  id: string;
+  org_id: string;
+  assignment_id: string;
+  student_id: string;
+  submission_text: string;
+  submitted_at: string;
+  score: number | null;
+  feedback: string | null;
+  graded_by: string | null;
+  graded_at: string | null;
+  revision_requested_at: string | null;
+  revision_requested_by: string | null;
+  revision_request_note: string | null;
+  updated_at: string;
+};
+type EducationAssignmentAttachment = {
+  id: string;
+  org_id: string;
+  assignment_id: string;
+  submission_id: string | null;
+  kind: "assignment" | "submission";
+  file_name: string;
+  content_type: string;
+  file_size: number;
+  storage_path: string;
+  uploaded_by: string;
+  created_at: string;
+};
+type EducationGuardian = {
+  id: string;
+  org_id: string;
+  user_id: string | null;
+  first_name: string;
+  last_name: string;
+  email: string | null;
+  phone: string | null;
+  status: "active" | "inactive";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationStudentGuardian = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  guardian_id: string;
+  relationship: string;
+  is_primary: boolean;
+  status: "pending" | "verified" | "rejected" | "revoked";
+  verified_by: string | null;
+  verified_at: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+type EducationStudentConsentEvent = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  consent_type: string;
+  disclosure_version: string;
+  decision: "granted" | "denied" | "withdrawn";
+  signer_name: string;
+  signer_relationship: string;
+  evidence_note: string | null;
+  recorded_by: string;
+  recorded_at: string;
+};
+type EducationExpense = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  request_id: string | null;
+  expense_number: number;
+  category: string;
+  vendor: string | null;
+  description: string;
+  amount: number;
+  expense_date: string;
+  reference: string | null;
+  status: "pending_approval" | "approved" | "rejected";
+  payment_status: "unpaid" | "paid";
+  payment_method: string | null;
+  paid_on: string | null;
+  rejection_reason: string | null;
+  created_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationLibraryBook = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  isbn: string | null;
+  title: string;
+  author: string;
+  publisher: string | null;
+  category: string;
+  publication_year: number | null;
+  status: "active" | "archived";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationLibraryCopy = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  book_id: string;
+  copy_number: string;
+  status: "available" | "maintenance" | "withdrawn";
+  created_at: string;
+  updated_at: string;
+};
+type EducationLibraryLoan = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  copy_id: string;
+  student_id: string;
+  loaned_on: string;
+  due_on: string;
+  returned_on: string | null;
+  renewal_count: number;
+  issued_by: string;
+  returned_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationTransportVehicle = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  registration_number: string;
+  make_model: string;
+  capacity: number;
+  status: "active" | "maintenance" | "retired";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationTransportRoute = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  vehicle_id: string;
+  name: string;
+  driver_name: string;
+  driver_phone: string | null;
+  stops: string[];
+  status: "active" | "paused" | "retired";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationTransportAssignment = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  route_id: string;
+  student_id: string;
+  pickup_stop: string;
+  dropoff_stop: string;
+  starts_on: string;
+  ends_on: string | null;
+  status: "active" | "ended";
+  created_by: string;
+  ended_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationInventoryItem = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  quantity_on_hand: number;
+  reorder_level: number;
+  status: "active" | "archived";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationInventoryMovement = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  item_id: string;
+  movement_type: "opening" | "receipt" | "issue" | "adjustment";
+  quantity_change: number;
+  quantity_after: number;
+  reason: string;
+  created_by: string;
+  created_at: string;
+};
+type EducationAsset = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  asset_tag: string;
+  name: string;
+  category: string;
+  serial_number: string | null;
+  purchase_date: string | null;
+  condition: "new" | "good" | "fair" | "poor";
+  status: "available" | "assigned" | "maintenance" | "retired";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAssetAssignment = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  asset_id: string;
+  student_id: string | null;
+  staff_id: string | null;
+  assigned_on: string;
+  returned_on: string | null;
+  assigned_by: string;
+  returned_by: string | null;
+  created_at: string;
+};
+type EducationCommunication = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  title: string;
+  body: string;
+  audience: "all" | "guardians" | "students" | "staff";
+  status: "draft" | "published" | "archived";
+  created_by: string;
+  published_by: string | null;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationDocument = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string | null;
+  staff_id: string | null;
+  admission_id: string | null;
+  title: string;
+  category: "student_record" | "admission" | "medical" | "finance" | "staff" | "institutional" | "other";
+  file_name: string;
+  content_type: string;
+  file_size: number;
+  storage_path: string;
+  retention_until: string | null;
+  status: "active" | "archived";
+  verification_status: "not_required" | "pending" | "verified" | "rejected";
+  verification_note: string | null;
+  verified_by: string | null;
+  verified_at: string | null;
+  uploaded_by: string;
+  created_at: string;
+  updated_at: string;
+};
+type EducationNotification = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  user_id: string;
+  notification_type: "announcement" | "attendance" | "results" | "fees" | "admissions" | "transport" | "assignment";
+  title: string;
+  message: string;
+  announcement_id: string | null;
+  assignment_id: string | null;
+  assignment_event_key: string | null;
+  delivery_status: "delivered" | "read";
+  read_at: string | null;
+  created_at: string;
+};
+type EducationNotificationPreference = {
+  org_id: string;
+  user_id: string;
+  notification_type: "announcement" | "attendance" | "results" | "fees" | "admissions" | "transport" | "assignment";
+  in_app_enabled: boolean;
+  email_enabled: boolean;
+  sms_enabled: boolean;
+  updated_at: string;
+};
+type EducationAnnouncementDelivery = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  announcement_id: string;
+  recipient_user_id: string;
+  channel: "email" | "sms";
+  status: "pending" | "sending" | "sent" | "failed" | "unconfigured" | "skipped";
+  provider: string | null;
+  attempts: number;
+  last_error: string | null;
+  claimed_by: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationStaff = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  user_id: string | null;
+  staff_number: string;
+  first_name: string;
+  last_name: string;
+  other_names: string | null;
+  email: string | null;
+  phone: string | null;
+  date_of_birth: string | null;
+  address: string | null;
+  emergency_contact_name: string | null;
+  emergency_contact_phone: string | null;
+  photo_path: string | null;
+  hrm_employee_id: string | null;
+  staff_category: "teaching" | "non_teaching";
+  department_id: string | null;
+  job_title: string | null;
+  status: "active" | "inactive" | "on_leave" | "suspended" | "archived";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationStaffLeaveRequest = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  staff_id: string;
+  leave_type: "annual" | "sick" | "personal" | "maternity" | "paternity" | "unpaid" | "other";
+  starts_on: string;
+  ends_on: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | "cancelled";
+  requested_by: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationStaffTransfer = {
+  id: string;
+  org_id: string;
+  staff_id: string;
+  source_branch_id: string;
+  destination_branch_id: string;
+  effective_on: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | "completed";
+  requested_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationStaffEmploymentRecord = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  staff_id: string;
+  employment_type: "full_time" | "part_time" | "contract" | "temporary" | "casual";
+  job_title: string;
+  department_id: string | null;
+  department_name: string | null;
+  effective_on: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+};
+type EducationStaffQualification = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  staff_id: string;
+  qualification: string;
+  institution: string | null;
+  field_of_study: string | null;
+  awarded_on: string | null;
+  expires_on: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationStaffContract = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  staff_id: string;
+  contract_type: "permanent" | "fixed_term" | "temporary" | "casual" | "consultant";
+  reference_number: string | null;
+  position_title: string;
+  start_on: string;
+  end_on: string | null;
+  status: "draft" | "active" | "completed" | "terminated";
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationClass = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  academic_year_id: string;
+  department_id: string | null;
+  name: string;
+  class_code: string | null;
+  level_name: string | null;
+  stream_name: string | null;
+  room: string | null;
+  curriculum_stage: string | null;
+  medium: string | null;
+  class_teacher_id: string | null;
+  capacity: number | null;
+  status: "active" | "inactive" | "archived";
+  created_at: string;
+  updated_at: string;
+};
+type EducationStudentEnrollment = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  class_id: string;
+  academic_year_id: string;
+  status: "active" | "completed" | "withdrawn" | "transferred";
+  enrolled_on: string;
+  ended_on: string | null;
+  created_at: string;
+};
+type EducationFeeCharge = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  academic_year_id: string;
+  schedule_id: string | null;
+  structure_id: string | null;
+  structure_item_id: string | null;
+  fee_category_id: string | null;
+  term_id: string | null;
+  billing_period_key: string;
+  gross_amount: number | null;
+  discount_amount: number;
+  proration_method: "none" | "days" | "weeks" | "months";
+  invoice_snapshot: Json;
+  description: string;
+  amount: number;
+  due_on: string | null;
+  status: "open" | "void";
+  created_by: string | null;
+  created_at: string;
+};
+type EducationFeeCategory = {
+  id: string;
+  org_id: string;
+  branch_id: string | null;
+  code: string;
+  name: string;
+  description: string | null;
+  classification: string;
+  default_amount: number | null;
+  currency_code: string;
+  billing_frequency: "once_off" | "per_term" | "per_semester" | "per_academic_year" | "monthly" | "weekly" | "custom";
+  fee_type: "compulsory" | "optional" | "conditional";
+  refundable: boolean;
+  tax_treatment: "none" | "exclusive" | "inclusive" | "exempt";
+  tax_rate: number | null;
+  income_account_id: string | null;
+  default_due_days: number | null;
+  proration_method: "none" | "days" | "weeks" | "months";
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeStructure = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  class_id: string;
+  academic_year_id: string;
+  term_id: string | null;
+  version: number;
+  name: string;
+  currency_code: string;
+  effective_start: string;
+  effective_end: string | null;
+  status: "draft" | "pending_approval" | "approved" | "rejected" | "published" | "archived";
+  supersedes_structure_id: string | null;
+  approval_note: string | null;
+  archive_reason: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  published_by: string | null;
+  published_at: string | null;
+  archived_by: string | null;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeStructureItem = {
+  id: string;
+  org_id: string;
+  structure_id: string;
+  item_number: number;
+  fee_category_id: string;
+  category_code_snapshot: string;
+  category_name_snapshot: string;
+  description: string;
+  amount: number;
+  billing_frequency: "once_off" | "per_term" | "per_semester" | "per_academic_year" | "monthly" | "weekly" | "custom";
+  fee_type: "compulsory" | "optional" | "conditional";
+  due_on: string | null;
+  payment_deadline: string | null;
+  proration_method: "none" | "days" | "weeks" | "months";
+  refundable: boolean;
+  income_account_id: string | null;
+  eligibility_rule: Json;
+  custom_schedule: Json;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeServiceSelection = {
+  id: string;
+  org_id: string;
+  student_id: string;
+  structure_item_id: string;
+  is_selected: boolean;
+  selected_by: string | null;
+  selected_at: string;
+  updated_at: string;
+};
+type EducationFeeConcession = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  fee_category_id: string | null;
+  structure_item_id: string | null;
+  discount_type: "fixed" | "percentage";
+  discount_value: number;
+  effective_start: string;
+  effective_end: string | null;
+  reason: string;
+  status: "pending_approval" | "approved" | "rejected" | "cancelled";
+  review_note: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeBillingBatch = {
+  id: string;
+  org_id: string;
+  request_key: string;
+  branch_id: string;
+  class_id: string;
+  academic_year_id: string;
+  term_id: string | null;
+  structure_id: string;
+  student_id: string | null;
+  source_enrollment_request_id: string | null;
+  billing_frequency: EducationFeeStructureItem["billing_frequency"];
+  billing_period_key: string;
+  period_starts_on: string;
+  period_ends_on: string;
+  status: "previewed" | "approved" | "rejected" | "posted" | "cancelled";
+  ready_count: number;
+  excluded_count: number;
+  gross_total: number;
+  discount_total: number;
+  net_total: number;
+  review_note: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  posted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeEnrollmentBillingRequest = {
+  id: string;
+  org_id: string;
+  enrollment_id: string;
+  branch_id: string;
+  student_id: string;
+  class_id: string;
+  academic_year_id: string;
+  structure_id: string;
+  status: "pending" | "previewed" | "completed";
+  preview_batch_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeeBillingBatchItem = {
+  id: string;
+  org_id: string;
+  batch_id: string;
+  student_id: string;
+  structure_item_id: string;
+  concession_id: string | null;
+  charge_id: string | null;
+  item_status: "ready" | "excluded" | "already_billed" | "posted";
+  exclusion_reason: string | null;
+  original_amount: number;
+  proration_factor: number;
+  gross_amount: number;
+  discount_amount: number;
+  net_amount: number;
+  due_on: string | null;
+  invoice_snapshot: Json;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeePaymentPlan = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  charge_id: string;
+  student_id: string;
+  planned_amount: number;
+  installment_count: number;
+  interval_months: number;
+  first_due_on: string;
+  status: "active" | "cancelled";
+  cancellation_reason: string | null;
+  created_by: string | null;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationFeePaymentPlanInstallment = {
+  id: string;
+  org_id: string;
+  plan_id: string;
+  installment_number: number;
+  due_on: string;
+  amount: number;
+  created_at: string;
+};
+type EducationFeeSchedule = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  class_id: string;
+  academic_year_id: string;
+  description: string;
+  amount: number;
+  due_on: string | null;
+  status: "active" | "archived";
+  created_by: string | null;
+  created_at: string;
+};
+type EducationFeePayment = {
+  id: string;
+  org_id: string;
+  charge_id: string;
+  amount: number;
+  payment_method: "cash" | "mobile_money" | "bank_transfer" | "card" | "cheque" | "other" | "paystack";
+  reference: string | null;
+  recorded_by: string | null;
+  created_at: string;
+};
+type EducationGuardianFeePaymentAttempt = {
+  id: string;
+  reference: string;
+  org_id: string;
+  charge_id: string;
+  student_id: string;
+  guardian_id: string;
+  user_id: string;
+  amount: number;
+  currency: string;
+  payer_email: string;
+  status: "pending" | "paid" | "failed" | "expired";
+  expires_at: string;
+  initialization_started_at: string | null;
+  authorization_url: string | null;
+  payment_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAccountingAccount = {
+  id: string;
+  org_id: string;
+  branch_id: string | null;
+  code: string;
+  name: string;
+  account_type: "asset" | "liability" | "equity" | "income" | "expense";
+  normal_balance: "debit" | "credit";
+  parent_account_id: string | null;
+  description: string | null;
+  is_active: boolean;
+  is_cash_account: boolean;
+  cash_flow_activity: "operating" | "investing" | "financing" | null;
+  bank_account_type: "cash" | "checking" | "savings" | "mobile_money" | "card" | "other";
+  bank_account_number: string | null;
+  bank_logo_path: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAccountingFiscalYear = {
+  id: string;
+  org_id: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+  status: "open" | "closed";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAccountingPeriod = {
+  id: string;
+  org_id: string;
+  fiscal_year_id: string;
+  name: string;
+  sequence_number: number;
+  starts_on: string;
+  ends_on: string;
+  status: "open" | "closed";
+  closed_by: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAccountingJournal = {
+  id: string;
+  org_id: string;
+  journal_number: number;
+  branch_id: string | null;
+  fiscal_year_id: string;
+  period_id: string;
+  entry_date: string;
+  reference: string | null;
+  description: string;
+  source_module: "manual" | "fee_charge" | "fee_payment" | "fee_charge_void" | "expense_approved" | "expense_paid";
+  source_record_id: string | null;
+  status: "draft" | "posted";
+  total_debit: number;
+  total_credit: number;
+  created_by: string | null;
+  posted_by: string | null;
+  posted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAccountingJournalLine = {
+  id: string;
+  org_id: string;
+  journal_id: string;
+  line_number: number;
+  account_id: string;
+  description: string | null;
+  debit: number;
+  credit: number;
+  created_at: string;
+};
+type EducationAccountingSourceMapping = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  source_type: "fee_receivable" | "fee_income" | "expense_payable" | "payment_account" | "expense_category";
+  source_key: string;
+  account_id: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAccountingBankStatement = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  account_id: string;
+  period_starts_on: string;
+  period_ends_on: string;
+  opening_balance: number;
+  closing_balance: number;
+  status: "open" | "reconciled";
+  created_by: string | null;
+  reconciled_by: string | null;
+  reconciled_at: string | null;
+  created_at: string;
+};
+type EducationAccountingBankStatementLine = {
+  id: string;
+  org_id: string;
+  statement_id: string;
+  transaction_date: string;
+  reference: string | null;
+  description: string;
+  amount: number;
+  matched_journal_line_id: string | null;
+  matched_by: string | null;
+  matched_at: string | null;
+  created_at: string;
+};
+type EducationTimetableEntry = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  class_id: string;
+  staff_id: string | null;
+  academic_year_id: string;
+  subject_id: string | null;
+  subject_name: string;
+  weekday: number;
+  starts_at: string;
+  ends_at: string;
+  room: string | null;
+  status: "active" | "cancelled";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAdmission = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  application_number: string;
+  applicant_first_name: string;
+  applicant_last_name: string;
+  applicant_other_names: string | null;
+  applicant_email: string | null;
+  applicant_phone: string | null;
+  applicant_date_of_birth: string | null;
+  applicant_gender: string | null;
+  applicant_address: string | null;
+  guardian_first_name: string | null;
+  guardian_last_name: string | null;
+  guardian_email: string | null;
+  guardian_phone: string | null;
+  guardian_relationship: string | null;
+  requested_class_id: string | null;
+  status: "pending" | "under_review" | "admitted" | "rejected" | "withdrawn" | "enrolled";
+  applied_at: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  decision_note: string | null;
+  enrolled_student_id: string | null;
+  created_at: string;
+};
+type EducationAdmissionOffer = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  admission_id: string;
+  offer_number: number;
+  expires_on: string;
+  terms: string;
+  status: "offered" | "accepted" | "declined" | "expired" | "withdrawn";
+  issued_by: string;
+  issued_at: string;
+  responded_at: string | null;
+};
+type EducationAttendance = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  class_id: string | null;
+  student_id: string | null;
+  staff_id: string | null;
+  attendance_date: string;
+  status: "present" | "absent" | "late" | "excused";
+  note: string | null;
+  recorded_by: string | null;
+  created_at: string;
+};
+type EducationLessonAttendance = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  timetable_entry_id: string;
+  student_id: string;
+  attendance_date: string;
+  status: "present" | "absent" | "late" | "excused";
+  note: string | null;
+  recorded_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationExamination = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  academic_year_id: string;
+  term_id: string | null;
+  name: string;
+  examination_type: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  status: "draft" | "scheduled" | "in_progress" | "completed" | "results_pending" | "published" | "cancelled";
+  created_by: string | null;
+  created_at: string;
+};
+type EducationResult = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  examination_id: string;
+  student_id: string;
+  subject_id: string | null;
+  subject_name: string;
+  score: number;
+  maximum_score: number;
+  grade: string | null;
+  grade_override: string | null;
+  status: "draft" | "submitted" | "approved" | "published";
+  entered_by: string | null;
+  approved_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationAssessmentComponent = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  examination_id: string;
+  subject_id: string;
+  name: string;
+  weight_percentage: number;
+  maximum_score: number;
+  created_by: string | null;
+  created_at: string;
+};
+type EducationResultComponentScore = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  examination_id: string;
+  subject_id: string;
+  result_id: string;
+  component_id: string;
+  score: number;
+  created_at: string;
+};
+type EducationStudentTransfer = {
+  id: string;
+  org_id: string;
+  student_id: string;
+  source_branch_id: string;
+  destination_branch_id: string;
+  effective_on: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | "completed" | "cancelled";
+  requested_by: string | null;
+  approved_by: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+type AttendanceManagementTable<Row, RequiredInsert extends keyof Row> = {
+  Row: Row;
+  Insert: Pick<Row, RequiredInsert> & Partial<Omit<Row, RequiredInsert>>;
+  Update: Partial<Row>;
+  Relationships: [];
+};
+
+type AttendanceManagementSettings = {
+  org_id: string;
+  work_start_time: string;
+  work_end_time: string;
+  grace_period_minutes: number;
+  late_threshold_minutes: number;
+  standard_daily_hours: number;
+  overtime_threshold_minutes: number;
+  overtime_rate_multiplier: number;
+  geofencing_enabled: boolean;
+  gps_verification_required: boolean;
+  notify_late_arrival: boolean;
+  notify_absence: boolean;
+  updated_by: string | null;
+  updated_at: string;
+};
+
+type AttendanceShift = {
+  id: string;
+  org_id: string;
+  name: string;
+  starts_at: string;
+  ends_at: string;
+  working_days: number[];
+  department: string | null;
+  location_id: string | null;
+  status: "active" | "inactive";
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type AttendanceShiftRotation = {
+  id: string;
+  org_id: string;
+  name: string;
+  location_id: string | null;
+  shift_ids: string[];
+  employee_ids: string[];
+  start_date: string;
+  weeks: number;
+  created_by: string | null;
+  created_at: string;
+};
+
+type AttendanceShiftAssignment = {
+  id: string;
+  org_id: string;
+  shift_id: string;
+  employee_id: string;
+  location_id: string | null;
+  assignment_date: string;
+  assigned_by: string | null;
+  created_at: string;
+};
+
+type AttendanceCorrectionRequest = {
+  id: string;
+  org_id: string;
+  attendance_record_id: string | null;
+  employee_id: string;
+  location_id: string | null;
+  work_date: string;
+  original_check_in: string | null;
+  requested_check_in: string | null;
+  original_check_out: string | null;
+  requested_check_out: string | null;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requested_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+};
+
+type AttendanceBreakPolicy = {
+  id: string;
+  org_id: string;
+  name: string;
+  duration_minutes: number;
+  is_paid: boolean;
+  applies_after_hours: number;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type AttendanceBreakSession = {
+  id: string;
+  org_id: string;
+  employee_id: string;
+  attendance_record_id: string | null;
+  policy_id: string | null;
+  location_id: string | null;
+  started_at: string;
+  ended_at: string | null;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+type AttendanceOvertimeRequest = {
+  id: string;
+  org_id: string;
+  attendance_record_id: string;
+  employee_id: string;
+  location_id: string | null;
+  requested_hours: number;
+  approved_hours: number | null;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requested_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+};
+
 export interface Database {
   public: {
     Tables: {
@@ -36,6 +1428,7 @@ export interface Database {
           full_name: string | null;
           avatar_url: string | null;
           location_id: string | null;
+          ui_preferences: Json;
           created_at: string;
         };
         Insert: Partial<Database["public"]["Tables"]["profiles"]["Row"]> & { id: string };
@@ -68,6 +1461,22 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["organizations"]["Row"]>;
         Relationships: [];
       };
+      education_assignments: EducationDatabaseTable<
+        EducationAssignment,
+        "org_id" | "class_id" | "title" | "due_on" | "created_by"
+      >;
+      education_assignment_targets: EducationDatabaseTable<
+        EducationAssignmentTarget,
+        "org_id" | "assignment_id" | "student_id"
+      >;
+      education_assignment_submissions: EducationDatabaseTable<
+        EducationAssignmentSubmission,
+        "org_id" | "assignment_id" | "student_id" | "submission_text"
+      >;
+      education_assignment_attachments: EducationDatabaseTable<
+        EducationAssignmentAttachment,
+        "org_id" | "assignment_id" | "kind" | "file_name" | "content_type" | "file_size" | "storage_path"
+      >;
 
      organization_members: {
         Row: {
@@ -616,6 +2025,8 @@ export interface Database {
           payment_option: "pay_at_fulfillment" | "paystack";
           subtotal: number;
           total: number;
+          loyalty_discount: number;
+          loyalty_points_redeemed: number;
           created_by: string | null;
           created_at: string;
           updated_at: string;
@@ -649,6 +2060,8 @@ export interface Database {
           payment_option?: "pay_at_fulfillment" | "paystack";
           subtotal: number;
           total: number;
+          loyalty_discount?: number;
+          loyalty_points_redeemed?: number;
           created_by?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -750,6 +2163,32 @@ export interface Database {
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["restaurant_order_payments"]["Row"]>;
+        Relationships: [];
+      };
+      restaurant_loyalty_transactions: {
+        Row: {
+          id: string;
+          org_id: string;
+          customer_id: string;
+          order_id: string;
+          source_payment_id: string | null;
+          source_key: string;
+          transaction_type: "earn" | "redeem" | "refund_adjustment" | "cancel_adjustment";
+          points_delta: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          customer_id: string;
+          order_id: string;
+          source_payment_id?: string | null;
+          source_key: string;
+          transaction_type: "earn" | "redeem" | "refund_adjustment" | "cancel_adjustment";
+          points_delta: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["restaurant_loyalty_transactions"]["Row"]>;
         Relationships: [];
       };
       restaurant_online_settings: {
@@ -1354,6 +2793,321 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["restaurant_account_mappings"]["Row"]>;
         Relationships: [];
       };
+      education_member_branch_scopes: EducationDatabaseTable<
+        EducationBranchScope,
+        "org_id" | "user_id" | "scope_type"
+      >;
+      education_procurement_requests: EducationDatabaseTable<
+        EducationProcurementRequest,
+        "org_id" | "branch_id" | "supplier_id" | "title" | "justification"
+      >;
+      education_procurement_request_items: EducationDatabaseTable<
+        EducationProcurementRequestItem,
+        "org_id" | "request_id" | "product_id" | "description" | "quantity" | "unit" | "estimated_unit_price"
+      >;
+      education_procurement_goods_receipts: EducationDatabaseTable<
+        EducationProcurementGoodsReceipt,
+        "org_id" | "branch_id" | "purchase_id" | "received_by"
+      >;
+      education_procurement_goods_receipt_items: EducationDatabaseTable<
+        EducationProcurementGoodsReceiptItem,
+        "org_id" | "receipt_id" | "purchase_item_id" | "product_id" | "quantity_received"
+      >;
+      education_procurement_supplier_invoices: EducationDatabaseTable<
+        EducationProcurementSupplierInvoice,
+        "org_id" | "branch_id" | "purchase_id" | "supplier_id" | "invoice_number" | "invoice_date" | "total" | "recorded_by"
+      >;
+      education_procurement_supplier_invoice_items: EducationDatabaseTable<
+        EducationProcurementSupplierInvoiceItem,
+        "org_id" | "invoice_id" | "purchase_item_id" | "product_id" | "quantity" | "unit_price" | "line_total"
+      >;
+      education_procurement_supplier_invoice_payments: EducationDatabaseTable<
+        EducationProcurementSupplierInvoicePayment,
+        "org_id" | "invoice_id" | "purchase_id" | "request_key" | "amount" | "bank_account_id" | "bank_transaction_id" | "recorded_by"
+      >;
+      education_institution_settings: EducationDatabaseTable<
+        EducationInstitutionSettings,
+        "org_id" | "institution_name" | "institution_code" | "institution_type"
+      >;
+      education_portal_links: EducationDatabaseTable<
+        EducationPortalLink,
+        "org_id" | "portal_type" | "portal_path"
+      >;
+      education_campuses: EducationDatabaseTable<EducationCampus, "org_id" | "branch_id">;
+      education_google_classroom_connections: EducationDatabaseTable<
+        EducationGoogleClassroomConnection,
+        "org_id" | "refresh_token_ciphertext" | "granted_scopes"
+      >;
+      education_google_classroom_oauth_states: EducationDatabaseTable<
+        EducationGoogleClassroomOAuthState,
+        "state_hash" | "org_id" | "user_id" | "expires_at"
+      >;
+      education_google_classroom_mappings: EducationDatabaseTable<
+        EducationGoogleClassroomMapping,
+        "org_id" | "google_course_id" | "class_id" | "branch_id" | "academic_year_id"
+      >;
+      education_google_classroom_audit_events: EducationDatabaseTable<
+        EducationGoogleClassroomAuditEvent,
+        "org_id" | "action"
+      >;
+      education_academic_years: EducationDatabaseTable<
+        EducationAcademicYear,
+        "org_id" | "name" | "starts_on" | "ends_on"
+      >;
+      education_subjects: EducationDatabaseTable<EducationSubject, "org_id" | "name">;
+      education_class_subjects: EducationDatabaseTable<
+        EducationClassSubject,
+        "org_id" | "branch_id" | "class_id" | "subject_id"
+      >;
+      education_grade_bands: EducationDatabaseTable<
+        EducationGradeBand,
+        "org_id" | "label" | "minimum_percentage"
+      >;
+      education_academic_terms: EducationDatabaseTable<
+        EducationAcademicTerm,
+        "org_id" | "academic_year_id" | "name" | "starts_on" | "ends_on" | "sequence_number"
+      >;
+      education_departments: EducationDatabaseTable<EducationDepartment, "org_id" | "name">;
+      education_students: EducationDatabaseTable<
+        EducationStudent,
+        "org_id" | "branch_id" | "first_name" | "last_name"
+      >;
+      education_guardians: EducationDatabaseTable<
+        EducationGuardian,
+        "org_id" | "first_name" | "last_name"
+      >;
+      education_student_guardians: EducationDatabaseTable<
+        EducationStudentGuardian,
+        "org_id" | "branch_id" | "student_id" | "guardian_id" | "relationship"
+      >;
+      education_student_consent_events: EducationDatabaseTable<
+        EducationStudentConsentEvent,
+        "org_id" | "branch_id" | "student_id" | "consent_type" | "disclosure_version" | "decision" | "signer_name" | "signer_relationship"
+      >;
+      education_expenses: EducationDatabaseTable<
+        EducationExpense,
+        "org_id" | "branch_id" | "category" | "description" | "amount" | "expense_date"
+      >;
+      education_library_books: EducationDatabaseTable<
+        EducationLibraryBook,
+        "org_id" | "branch_id" | "title" | "author" | "category"
+      >;
+      education_library_copies: EducationDatabaseTable<
+        EducationLibraryCopy,
+        "org_id" | "branch_id" | "book_id" | "copy_number"
+      >;
+      education_library_loans: EducationDatabaseTable<
+        EducationLibraryLoan,
+        "org_id" | "branch_id" | "copy_id" | "student_id" | "due_on"
+      >;
+      education_transport_vehicles: EducationDatabaseTable<
+        EducationTransportVehicle,
+        "org_id" | "branch_id" | "registration_number" | "make_model" | "capacity"
+      >;
+      education_transport_routes: EducationDatabaseTable<
+        EducationTransportRoute,
+        "org_id" | "branch_id" | "vehicle_id" | "name" | "driver_name" | "stops"
+      >;
+      education_transport_assignments: EducationDatabaseTable<
+        EducationTransportAssignment,
+        "org_id" | "branch_id" | "route_id" | "student_id" | "pickup_stop" | "dropoff_stop"
+      >;
+      education_inventory_items: EducationDatabaseTable<
+        EducationInventoryItem,
+        "org_id" | "branch_id" | "sku" | "name" | "category" | "unit"
+      >;
+      education_inventory_movements: EducationDatabaseTable<
+        EducationInventoryMovement,
+        "org_id" | "branch_id" | "item_id" | "movement_type" | "quantity_change" | "quantity_after" | "reason"
+      >;
+      education_assets: EducationDatabaseTable<
+        EducationAsset,
+        "org_id" | "branch_id" | "asset_tag" | "name" | "category"
+      >;
+      education_asset_assignments: EducationDatabaseTable<
+        EducationAssetAssignment,
+        "org_id" | "branch_id" | "asset_id"
+      >;
+      education_communications: EducationDatabaseTable<
+        EducationCommunication,
+        "org_id" | "branch_id" | "title" | "body" | "audience"
+      >;
+      education_documents: EducationDatabaseTable<
+        EducationDocument,
+        "org_id" | "branch_id" | "title" | "category" | "file_name" | "content_type" | "file_size" | "storage_path"
+      >;
+      education_notifications: EducationDatabaseTable<
+        EducationNotification,
+        "org_id" | "branch_id" | "user_id" | "notification_type" | "title" | "message"
+      >;
+      education_notification_preferences: EducationDatabaseTable<
+        EducationNotificationPreference,
+        "org_id" | "user_id" | "notification_type"
+      >;
+      education_announcement_deliveries: EducationDatabaseTable<
+        EducationAnnouncementDelivery,
+        "org_id" | "branch_id" | "announcement_id" | "recipient_user_id" | "channel"
+      >;
+      education_staff: EducationDatabaseTable<
+        EducationStaff,
+        "org_id" | "branch_id" | "first_name" | "last_name" | "staff_category"
+      >;
+      education_staff_employment_records: EducationDatabaseTable<
+        EducationStaffEmploymentRecord,
+        "org_id" | "branch_id" | "staff_id" | "employment_type" | "job_title" | "effective_on" | "reason" | "created_by"
+      >;
+      education_staff_qualifications: EducationDatabaseTable<
+        EducationStaffQualification,
+        "org_id" | "branch_id" | "staff_id" | "qualification"
+      >;
+      education_staff_contracts: EducationDatabaseTable<
+        EducationStaffContract,
+        "org_id" | "branch_id" | "staff_id" | "contract_type" | "position_title" | "start_on" | "status"
+      >;
+      education_staff_leave_requests: EducationDatabaseTable<
+        EducationStaffLeaveRequest,
+        "org_id" | "branch_id" | "staff_id" | "leave_type" | "starts_on" | "ends_on" | "reason" | "requested_by"
+      >;
+      education_staff_transfers: EducationDatabaseTable<
+        EducationStaffTransfer,
+        "org_id" | "staff_id" | "source_branch_id" | "destination_branch_id" | "effective_on" | "reason" | "requested_by"
+      >;
+      education_classes: EducationDatabaseTable<
+        EducationClass,
+        "org_id" | "branch_id" | "academic_year_id" | "name"
+      >;
+      education_student_enrollments: EducationDatabaseTable<
+        EducationStudentEnrollment,
+        "org_id" | "branch_id" | "student_id" | "class_id" | "academic_year_id"
+      >;
+      education_fee_charges: EducationDatabaseTable<
+        EducationFeeCharge,
+        "org_id" | "branch_id" | "student_id" | "academic_year_id" | "description" | "amount"
+      >;
+      education_fee_categories: EducationDatabaseTable<
+        EducationFeeCategory,
+        "org_id" | "code" | "name"
+      >;
+      education_fee_structures: EducationDatabaseTable<
+        EducationFeeStructure,
+        "org_id" | "branch_id" | "class_id" | "academic_year_id" | "name" | "currency_code" | "effective_start"
+      >;
+      education_fee_structure_items: EducationDatabaseTable<
+        EducationFeeStructureItem,
+        "org_id" | "structure_id" | "item_number" | "fee_category_id" | "category_code_snapshot" | "category_name_snapshot" | "description" | "amount" | "billing_frequency" | "fee_type"
+      >;
+      education_fee_service_selections: EducationDatabaseTable<
+        EducationFeeServiceSelection,
+        "org_id" | "student_id" | "structure_item_id"
+      >;
+      education_fee_concessions: EducationDatabaseTable<
+        EducationFeeConcession,
+        "org_id" | "branch_id" | "student_id" | "discount_type" | "discount_value" | "effective_start" | "reason"
+      >;
+      education_fee_billing_batches: EducationDatabaseTable<
+        EducationFeeBillingBatch,
+        "org_id" | "request_key" | "branch_id" | "class_id" | "academic_year_id" | "structure_id" | "billing_frequency" | "billing_period_key" | "period_starts_on" | "period_ends_on"
+      >;
+      education_fee_enrollment_billing_requests: EducationDatabaseTable<
+        EducationFeeEnrollmentBillingRequest,
+        "org_id" | "enrollment_id" | "branch_id" | "student_id" | "class_id" | "academic_year_id" | "structure_id"
+      >;
+      education_fee_billing_batch_items: EducationDatabaseTable<
+        EducationFeeBillingBatchItem,
+        "org_id" | "batch_id" | "student_id" | "structure_item_id" | "original_amount" | "proration_factor" | "gross_amount" | "discount_amount" | "net_amount"
+      >;
+      education_fee_payment_plans: EducationDatabaseTable<
+        EducationFeePaymentPlan,
+        "org_id" | "branch_id" | "charge_id" | "student_id" | "planned_amount" | "installment_count" | "interval_months" | "first_due_on"
+      >;
+      education_fee_payment_plan_installments: EducationDatabaseTable<
+        EducationFeePaymentPlanInstallment,
+        "org_id" | "plan_id" | "installment_number" | "due_on" | "amount"
+      >;
+      education_fee_schedules: EducationDatabaseTable<
+        EducationFeeSchedule,
+        "org_id" | "branch_id" | "class_id" | "academic_year_id" | "description" | "amount"
+      >;
+      education_fee_payments: EducationDatabaseTable<
+        EducationFeePayment,
+        "org_id" | "charge_id" | "amount" | "payment_method"
+      >;
+      education_guardian_fee_payment_attempts: EducationDatabaseTable<
+        EducationGuardianFeePaymentAttempt,
+        "reference" | "org_id" | "charge_id" | "student_id" | "guardian_id" | "user_id" | "amount" | "currency" | "payer_email"
+      >;
+      education_accounting_accounts: EducationDatabaseTable<
+        EducationAccountingAccount,
+        "org_id" | "code" | "name" | "account_type" | "normal_balance"
+      >;
+      education_accounting_fiscal_years: EducationDatabaseTable<
+        EducationAccountingFiscalYear,
+        "org_id" | "name" | "starts_on" | "ends_on"
+      >;
+      education_accounting_periods: EducationDatabaseTable<
+        EducationAccountingPeriod,
+        "org_id" | "fiscal_year_id" | "name" | "sequence_number" | "starts_on" | "ends_on"
+      >;
+      education_accounting_journals: EducationDatabaseTable<
+        EducationAccountingJournal,
+        "org_id" | "journal_number" | "fiscal_year_id" | "period_id" | "entry_date" | "description"
+      >;
+      education_accounting_journal_lines: EducationDatabaseTable<
+        EducationAccountingJournalLine,
+        "org_id" | "journal_id" | "line_number" | "account_id"
+      >;
+      education_accounting_source_mappings: EducationDatabaseTable<
+        EducationAccountingSourceMapping,
+        "org_id" | "branch_id" | "source_type" | "account_id"
+      >;
+      education_accounting_bank_statements: EducationDatabaseTable<
+        EducationAccountingBankStatement,
+        "org_id" | "branch_id" | "account_id" | "period_starts_on" | "period_ends_on"
+      >;
+      education_accounting_bank_statement_lines: EducationDatabaseTable<
+        EducationAccountingBankStatementLine,
+        "org_id" | "statement_id" | "transaction_date" | "description" | "amount"
+      >;
+      education_timetable_entries: EducationDatabaseTable<
+        EducationTimetableEntry,
+        "org_id" | "branch_id" | "class_id" | "academic_year_id" | "subject_name" | "weekday" | "starts_at" | "ends_at"
+      >;
+      education_admissions: EducationDatabaseTable<
+        EducationAdmission,
+        "org_id" | "branch_id" | "applicant_first_name" | "applicant_last_name"
+      >;
+      education_admission_offers: EducationDatabaseTable<
+        EducationAdmissionOffer,
+        "org_id" | "branch_id" | "admission_id" | "offer_number" | "expires_on" | "issued_by"
+      >;
+      education_attendance: EducationDatabaseTable<
+        EducationAttendance,
+        "org_id" | "branch_id" | "student_id" | "staff_id" | "attendance_date" | "status"
+      >;
+      education_lesson_attendance: EducationDatabaseTable<
+        EducationLessonAttendance,
+        "org_id" | "branch_id" | "timetable_entry_id" | "student_id" | "attendance_date" | "status"
+      >;
+      education_examinations: EducationDatabaseTable<
+        EducationExamination,
+        "org_id" | "branch_id" | "academic_year_id" | "name"
+      >;
+      education_results: EducationDatabaseTable<
+        EducationResult,
+        "org_id" | "branch_id" | "examination_id" | "student_id" | "subject_name" | "score" | "maximum_score"
+      >;
+      education_assessment_components: EducationDatabaseTable<
+        EducationAssessmentComponent,
+        "org_id" | "branch_id" | "examination_id" | "subject_id" | "name" | "weight_percentage" | "maximum_score"
+      >;
+      education_result_component_scores: EducationDatabaseTable<
+        EducationResultComponentScore,
+        "org_id" | "branch_id" | "examination_id" | "subject_id" | "result_id" | "component_id" | "score"
+      >;
+      education_student_transfers: EducationDatabaseTable<
+        EducationStudentTransfer,
+        "org_id" | "student_id" | "source_branch_id" | "destination_branch_id" | "effective_on" | "reason"
+      >;
       business_locations: {
         Row: {
           id: string;
@@ -1373,6 +3127,10 @@ export interface Database {
           customer_portal_enabled: boolean;
           customer_portal_slug: string;
           customer_portal_requires_approval: boolean | null;
+          latitude: number | null;
+          longitude: number | null;
+          geofence_radius_meters: number;
+          gps_verification_required: boolean;
           created_by: string;
           created_at: string;
         };
@@ -1394,6 +3152,10 @@ export interface Database {
           customer_portal_enabled?: boolean;
           customer_portal_slug?: string | null;
           customer_portal_requires_approval?: boolean | null;
+          latitude?: number | null;
+          longitude?: number | null;
+          geofence_radius_meters?: number;
+          gps_verification_required?: boolean;
           created_by: string;
           created_at?: string;
         };
@@ -3036,6 +4798,8 @@ export interface Database {
           paid_at: string | null;
           source_catering_event_id: string | null;
           source_catering_quote_id: string | null;
+          source_service_job_id: string | null;
+          source_service_quotation_id: string | null;
           created_by: string;
           created_at: string;
         };
@@ -3051,6 +4815,8 @@ export interface Database {
           paid_at?: string | null;
           source_catering_event_id?: string | null;
           source_catering_quote_id?: string | null;
+          source_service_job_id?: string | null;
+          source_service_quotation_id?: string | null;
           created_by: string;
           created_at?: string;
         };
@@ -3095,6 +4861,585 @@ export interface Database {
           updated_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["customers"]["Row"]>;
+        Relationships: [];
+      };
+      service_categories: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string | null;
+          name: string;
+          description: string | null;
+          default_duration_minutes: number;
+          is_active: boolean;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id?: string | null;
+          name: string;
+          description?: string | null;
+          default_duration_minutes?: number;
+          is_active?: boolean;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_categories"]["Row"]>;
+        Relationships: [];
+      };
+      service_assets: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          customer_id: string;
+          asset_type: string;
+          brand: string | null;
+          model: string | null;
+          serial_number: string | null;
+          condition: string | null;
+          notes: string | null;
+          warranty_provider: string | null;
+          warranty_reference: string | null;
+          warranty_start_date: string | null;
+          warranty_end_date: string | null;
+          warranty_terms: string | null;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          customer_id: string;
+          asset_type: string;
+          brand?: string | null;
+          model?: string | null;
+          serial_number?: string | null;
+          condition?: string | null;
+          notes?: string | null;
+          warranty_provider?: string | null;
+          warranty_reference?: string | null;
+          warranty_start_date?: string | null;
+          warranty_end_date?: string | null;
+          warranty_terms?: string | null;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_assets"]["Row"]>;
+        Relationships: [];
+      };
+      service_technicians: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          user_id: string;
+          skills: string[];
+          is_active: boolean;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          user_id: string;
+          skills?: string[];
+          is_active?: boolean;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_technicians"]["Row"]>;
+        Relationships: [];
+      };
+      service_jobs: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_number: string;
+          customer_id: string;
+          asset_id: string | null;
+          category_id: string | null;
+          technician_id: string | null;
+          status: ServiceJobStatus;
+          priority: ServiceJobPriority;
+          reported_problem: string;
+          condition_on_arrival: string;
+          accessories: string[];
+          intake_confirmed_by: string;
+          intake_confirmed_as: "customer" | "authorized_representative";
+          intake_confirmed_at: string;
+          customer_update_channels: ("WhatsApp" | "SMS" | "Email")[];
+          customer_update_consent_recorded_at: string | null;
+          customer_update_consent_recorded_by: string | null;
+          diagnosis: string | null;
+          recommended_work: string | null;
+          internal_notes: string | null;
+          customer_notes: string | null;
+          expected_completion_at: string | null;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_number: string;
+          customer_id: string;
+          asset_id?: string | null;
+          category_id?: string | null;
+          technician_id?: string | null;
+          status?: ServiceJobStatus;
+          priority?: ServiceJobPriority;
+          reported_problem: string;
+          condition_on_arrival: string;
+          accessories?: string[];
+          intake_confirmed_by: string;
+          intake_confirmed_as: "customer" | "authorized_representative";
+          intake_confirmed_at?: string;
+          customer_update_channels?: ("WhatsApp" | "SMS" | "Email")[];
+          customer_update_consent_recorded_at?: string | null;
+          customer_update_consent_recorded_by?: string | null;
+          diagnosis?: string | null;
+          recommended_work?: string | null;
+          internal_notes?: string | null;
+          customer_notes?: string | null;
+          expected_completion_at?: string | null;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_jobs"]["Row"]>;
+        Relationships: [];
+      };
+      service_job_status_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          previous_status: string | null;
+          new_status: string;
+          note: string | null;
+          actor_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          previous_status?: string | null;
+          new_status: string;
+          note?: string | null;
+          actor_id?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_job_status_history"]["Row"]>;
+        Relationships: [];
+      };
+      service_job_customer_contacts: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          direction: "incoming" | "outgoing";
+          method: "phone" | "email" | "sms" | "whatsapp" | "in_person" | "other";
+          outcome: "completed" | "no_answer" | "left_message" | "follow_up_needed" | "other";
+          details: string;
+          actor_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          direction: "incoming" | "outgoing";
+          method: "phone" | "email" | "sms" | "whatsapp" | "in_person" | "other";
+          outcome: "completed" | "no_answer" | "left_message" | "follow_up_needed" | "other";
+          details: string;
+          actor_id: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_job_customer_contacts"]["Row"]>;
+        Relationships: [];
+      };
+      service_job_handovers: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          recipient_name: string;
+          recipient_type: "customer" | "authorized_representative";
+          condition_on_handover: string;
+          accessories_returned: string | null;
+          customer_acknowledged: boolean;
+          collected_at: string;
+          recorded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          recipient_name: string;
+          recipient_type: "customer" | "authorized_representative";
+          condition_on_handover: string;
+          accessories_returned?: string | null;
+          customer_acknowledged: boolean;
+          collected_at?: string;
+          recorded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_job_handovers"]["Row"]>;
+        Relationships: [];
+      };
+      service_job_warranty_claims: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          original_job_id: string;
+          follow_up_job_id: string;
+          customer_id: string;
+          asset_id: string;
+          status: ServiceWarrantyClaimStatus;
+          decision_note: string | null;
+          decided_by: string | null;
+          decided_at: string | null;
+          recorded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          original_job_id: string;
+          follow_up_job_id: string;
+          customer_id: string;
+          asset_id: string;
+          status?: ServiceWarrantyClaimStatus;
+          decision_note?: string | null;
+          decided_by?: string | null;
+          decided_at?: string | null;
+          recorded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_job_warranty_claims"]["Row"]>;
+        Relationships: [];
+      };
+      service_status_notification_settings: {
+        Row: {
+          org_id: string;
+          enabled: boolean;
+          updated_by: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          enabled?: boolean;
+          updated_by?: string | null;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_status_notification_settings"]["Row"]>;
+        Relationships: [];
+      };
+      service_job_status_notification_outbox: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          status: ServiceJobStatus;
+          delivery_status: "pending" | "processing" | "sent" | "failed" | "skipped";
+          attempt_count: number;
+          provider: string | null;
+          result_message: string | null;
+          created_at: string;
+          processed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          status: ServiceJobStatus;
+          delivery_status?: "pending" | "processing" | "sent" | "failed" | "skipped";
+          attempt_count?: number;
+          provider?: string | null;
+          result_message?: string | null;
+          created_at?: string;
+          processed_at?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_job_status_notification_outbox"]["Row"]>;
+        Relationships: [];
+      };
+      service_appointments: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          customer_id: string;
+          asset_id: string | null;
+          technician_id: string | null;
+          job_id: string | null;
+          title: string;
+          notes: string | null;
+          starts_at: string;
+          ends_at: string;
+          status: ServiceAppointmentStatus;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          customer_id: string;
+          asset_id?: string | null;
+          technician_id?: string | null;
+          job_id?: string | null;
+          title: string;
+          notes?: string | null;
+          starts_at: string;
+          ends_at: string;
+          status?: ServiceAppointmentStatus;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_appointments"]["Row"]>;
+        Relationships: [];
+      };
+      service_appointment_status_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          appointment_id: string;
+          previous_status: ServiceAppointmentStatus | null;
+          new_status: ServiceAppointmentStatus;
+          actor_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          appointment_id: string;
+          previous_status?: ServiceAppointmentStatus | null;
+          new_status: ServiceAppointmentStatus;
+          actor_id?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_appointment_status_history"]["Row"]>;
+        Relationships: [];
+      };
+      service_quotations: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          version: number;
+          status: ServiceQuotationStatus;
+          notes: string | null;
+          subtotal: number;
+          tax_rate: number;
+          tax_amount: number;
+          total: number;
+          created_by: string;
+          created_at: string;
+          sent_at: string | null;
+          sent_note: string | null;
+          decided_at: string | null;
+          decision_note: string | null;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          version: number;
+          status?: ServiceQuotationStatus;
+          notes?: string | null;
+          subtotal: number;
+          tax_rate?: number;
+          tax_amount: number;
+          total: number;
+          created_by: string;
+          created_at?: string;
+          sent_at?: string | null;
+          sent_note?: string | null;
+          decided_at?: string | null;
+          decision_note?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_quotations"]["Row"]>;
+        Relationships: [];
+      };
+      service_quotation_portal_links: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          quotation_id: string;
+          token_hash: string;
+          expires_at: string;
+          created_by: string;
+          created_at: string;
+          revoked_at: string | null;
+          responded_at: string | null;
+          decision: "approved" | "rejected" | null;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          quotation_id: string;
+          token_hash: string;
+          expires_at?: string;
+          created_by: string;
+          created_at?: string;
+          revoked_at?: string | null;
+          responded_at?: string | null;
+          decision?: "approved" | "rejected" | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_quotation_portal_links"]["Row"]>;
+        Relationships: [];
+      };
+      service_quotation_items: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          quotation_id: string;
+          description: string;
+          quantity: number;
+          unit_price: number;
+          line_total: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          quotation_id: string;
+          description: string;
+          quantity: number;
+          unit_price: number;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_quotation_items"]["Row"]>;
+        Relationships: [];
+      };
+      service_quotation_status_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          quotation_id: string;
+          previous_status: ServiceQuotationStatus | null;
+          new_status: ServiceQuotationStatus;
+          note: string | null;
+          actor_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          quotation_id: string;
+          previous_status?: ServiceQuotationStatus | null;
+          new_status: ServiceQuotationStatus;
+          note?: string | null;
+          actor_id?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_quotation_status_history"]["Row"]>;
+        Relationships: [];
+      };
+      service_job_part_movements: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          product_id: string;
+          movement_type: "issued" | "returned";
+          related_issue_id: string | null;
+          quantity: number;
+          returned_quantity: number;
+          unit_cost: number;
+          note: string | null;
+          actor_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          product_id: string;
+          movement_type: "issued" | "returned";
+          related_issue_id?: string | null;
+          quantity: number;
+          returned_quantity?: number;
+          unit_cost?: number;
+          note?: string | null;
+          actor_id: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_job_part_movements"]["Row"]>;
+        Relationships: [];
+      };
+      service_invoice_payments: {
+        Row: {
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          invoice_id: string;
+          amount: number;
+          payment_method: "Cash" | "Card" | "Bank Transfer" | "Mobile Money" | "Other";
+          payment_date: string;
+          balance_after: number;
+          notes: string | null;
+          recorded_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          invoice_id: string;
+          amount: number;
+          payment_method: "Cash" | "Card" | "Bank Transfer" | "Mobile Money" | "Other";
+          payment_date: string;
+          balance_after: number;
+          notes?: string | null;
+          recorded_by: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["service_invoice_payments"]["Row"]>;
         Relationships: [];
       };
 
@@ -3416,6 +5761,38 @@ export interface Database {
           }
         ];
       };
+      attendance_management_settings: AttendanceManagementTable<
+        AttendanceManagementSettings,
+        "org_id"
+      >;
+      attendance_shifts: AttendanceManagementTable<
+        AttendanceShift,
+        "org_id" | "name" | "starts_at" | "ends_at"
+      >;
+      attendance_shift_rotations: AttendanceManagementTable<
+        AttendanceShiftRotation,
+        "org_id" | "name" | "shift_ids" | "employee_ids" | "start_date"
+      >;
+      attendance_shift_assignments: AttendanceManagementTable<
+        AttendanceShiftAssignment,
+        "org_id" | "shift_id" | "employee_id" | "assignment_date"
+      >;
+      attendance_correction_requests: AttendanceManagementTable<
+        AttendanceCorrectionRequest,
+        "org_id" | "employee_id" | "work_date" | "reason" | "requested_by"
+      >;
+      attendance_break_policies: AttendanceManagementTable<
+        AttendanceBreakPolicy,
+        "org_id" | "name" | "duration_minutes"
+      >;
+      attendance_break_sessions: AttendanceManagementTable<
+        AttendanceBreakSession,
+        "org_id" | "employee_id"
+      >;
+      attendance_overtime_requests: AttendanceManagementTable<
+        AttendanceOvertimeRequest,
+        "org_id" | "attendance_record_id" | "employee_id" | "requested_hours" | "reason" | "requested_by"
+      >;
       leave_types: {
         Row: {
           id: string;
@@ -4271,6 +6648,46 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["communication_channels"]["Row"]>;
         Relationships: [];
       };
+      communication_message_history: {
+        Row: {
+          id: string;
+          org_id: string;
+          template_id: string | null;
+          customer_id: string | null;
+          event: string | null;
+          channel: string;
+          recipient: string | null;
+          rendered_subject: string | null;
+          rendered_content: string;
+          status: "Pending" | "Sent" | "Delivered" | "Read" | "Failed" | "Cancelled";
+          sent_by: string | null;
+          branch_scope: string | null;
+          created_at: string;
+          delivery_provider: string | null;
+          delivery_recipient: string | null;
+          failure_reason: string | null;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          template_id?: string | null;
+          customer_id?: string | null;
+          event?: string | null;
+          channel: string;
+          recipient?: string | null;
+          rendered_subject?: string | null;
+          rendered_content: string;
+          status?: "Pending" | "Sent" | "Delivered" | "Read" | "Failed" | "Cancelled";
+          sent_by?: string | null;
+          branch_scope?: string | null;
+          created_at?: string;
+          delivery_provider?: string | null;
+          delivery_recipient?: string | null;
+          failure_reason?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["communication_message_history"]["Row"]>;
+        Relationships: [];
+      };
       communication_messages: {
         Row: {
           id: string;
@@ -4311,6 +6728,32 @@ export interface Database {
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["communication_channel_members"]["Row"]>;
+        Relationships: [];
+      };
+      customer_message_preferences: {
+        Row: {
+          id: string;
+          org_id: string;
+          customer_id: string;
+          whatsapp: boolean;
+          sms: boolean;
+          email: boolean;
+          portal_notification: boolean;
+          preferred_channel: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          customer_id: string;
+          whatsapp?: boolean;
+          sms?: boolean;
+          email?: boolean;
+          portal_notification?: boolean;
+          preferred_channel?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["customer_message_preferences"]["Row"]>;
         Relationships: [];
       };
       product_duplicate_settings: {
@@ -4422,6 +6865,116 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["organization_product_entitlements"]["Row"]>;
         Relationships: [];
       };
+      organization_product_access_assignments: {
+        Row: {
+          org_id: string;
+          user_id: string;
+          product_slug: string;
+          is_active: boolean;
+          created_by: string | null;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          user_id: string;
+          product_slug: string;
+          is_active?: boolean;
+          created_by?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_product_access_assignments"]["Row"]>;
+        Relationships: [];
+      };
+      organization_product_role_templates: {
+        Row: {
+          org_id: string;
+          product_slug: string;
+          role_key: string;
+          name: string | null;
+          permissions: Json;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        Insert: {
+          org_id: string;
+          product_slug: string;
+          role_key: string;
+          name?: string | null;
+          permissions?: Json;
+          updated_at?: string;
+          updated_by?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_product_role_templates"]["Row"]>;
+        Relationships: [];
+      };
+      organization_role_templates: {
+        Row: {
+          org_id: string;
+          role_key: string;
+          name: string | null;
+          permissions: Json;
+          updated_at: string;
+        };
+        Insert: {
+          org_id: string;
+          role_key: string;
+          name?: string | null;
+          permissions?: Json;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_role_templates"]["Row"]>;
+        Relationships: [];
+      };
+      organization_member_product_permissions: {
+        Row: {
+          org_id: string;
+          user_id: string;
+          product_slug: string;
+          role_key: string;
+          permissions_mode: "inherit" | "custom";
+          permissions: Json;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        Insert: {
+          org_id: string;
+          user_id: string;
+          product_slug: string;
+          role_key: string;
+          permissions_mode?: "inherit" | "custom";
+          permissions?: Json;
+          updated_at?: string;
+          updated_by?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_member_product_permissions"]["Row"]>;
+        Relationships: [];
+      };
+      organization_product_access_audit: {
+        Row: {
+          id: string;
+          org_id: string;
+          user_id: string;
+          product_slug: string;
+          action: "assigned" | "revoked";
+          actor_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          org_id: string;
+          user_id: string;
+          product_slug: string;
+          action: "assigned" | "revoked";
+          actor_id?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["organization_product_access_audit"]["Row"]>;
+        Relationships: [];
+      };
     };
     Views: {
       public_product_catalog: {
@@ -4440,6 +6993,288 @@ export interface Database {
       };
     };
     Functions: {
+      education_fee_category_save: {
+        Args: {
+          p_org_id: string;
+          p_category_id: string | null;
+          p_branch_id: string | null;
+          p_code: string;
+          p_name: string;
+          p_description: string | null;
+          p_classification: string;
+          p_default_amount: number | null;
+          p_currency_code: string;
+          p_billing_frequency: EducationFeeCategory["billing_frequency"];
+          p_fee_type: EducationFeeCategory["fee_type"];
+          p_refundable: boolean;
+          p_tax_treatment: EducationFeeCategory["tax_treatment"];
+          p_tax_rate: number | null;
+          p_income_account_id: string | null;
+          p_default_due_days: number | null;
+          p_proration_method: EducationFeeCategory["proration_method"];
+          p_is_active: boolean;
+        };
+        Returns: string;
+      };
+      education_fee_structure_save: {
+        Args: {
+          p_org_id: string;
+          p_structure_id: string | null;
+          p_branch_id: string;
+          p_class_id: string;
+          p_academic_year_id: string;
+          p_term_id: string | null;
+          p_name: string;
+          p_currency_code: string;
+          p_effective_start: string;
+          p_effective_end: string | null;
+          p_supersedes_structure_id: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_fee_structure_submit: {
+        Args: { p_org_id: string; p_structure_id: string };
+        Returns: boolean;
+      };
+      education_fee_structure_review: {
+        Args: {
+          p_org_id: string;
+          p_structure_id: string;
+          p_decision: "approved" | "rejected";
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_fee_structure_publish: {
+        Args: { p_org_id: string; p_structure_id: string };
+        Returns: boolean;
+      };
+      education_fee_structure_archive: {
+        Args: { p_org_id: string; p_structure_id: string; p_reason: string };
+        Returns: boolean;
+      };
+      education_fee_service_selection_save: {
+        Args: {
+          p_org_id: string;
+          p_structure_item_id: string;
+          p_student_id: string;
+          p_is_selected: boolean;
+        };
+        Returns: boolean;
+      };
+      education_fee_concession_save: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_fee_category_id: string | null;
+          p_structure_item_id: string | null;
+          p_discount_type: "fixed" | "percentage";
+          p_discount_value: number;
+          p_effective_start: string;
+          p_effective_end: string | null;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_fee_concession_review: {
+        Args: {
+          p_org_id: string;
+          p_concession_id: string;
+          p_decision: "approved" | "rejected";
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_fee_billing_preview: {
+        Args: {
+          p_org_id: string;
+          p_structure_id: string;
+          p_billing_frequency: EducationFeeStructureItem["billing_frequency"];
+          p_billing_period_key: string;
+          p_period_starts_on: string;
+          p_period_ends_on: string;
+          p_request_key: string;
+          p_student_id?: string | null;
+          p_enrollment_request_id?: string | null;
+        };
+        Returns: string;
+      };
+      education_fee_billing_batch_review: {
+        Args: {
+          p_org_id: string;
+          p_batch_id: string;
+          p_decision: "approved" | "rejected";
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_fee_billing_batch_post: {
+        Args: { p_org_id: string; p_batch_id: string };
+        Returns: number;
+      };
+      education_fee_payment_plan_create: {
+        Args: {
+          p_org_id: string;
+          p_charge_id: string;
+          p_installment_count: number;
+          p_first_due_on: string;
+          p_interval_months: number;
+        };
+        Returns: string;
+      };
+      education_fee_payment_plan_cancel: {
+        Args: { p_org_id: string; p_plan_id: string; p_reason: string };
+        Returns: boolean;
+      };
+      create_attendance_shift_rotation: {
+        Args: {
+          p_org_id: string;
+          p_name: string;
+          p_shift_ids: string[];
+          p_employee_ids: string[];
+          p_start_date: string;
+          p_weeks?: number;
+        };
+        Returns: string;
+      };
+      get_restaurant_loyalty_balance: {
+        Args: { p_org_id: string; p_customer_id: string };
+        Returns: number;
+      };
+      create_restaurant_order_with_loyalty: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_order_type: "dine_in" | "takeaway" | "pickup" | "delivery";
+          p_table_id: string | null;
+          p_customer_name: string | null;
+          p_customer_phone: string | null;
+          p_delivery_address: string | null;
+          p_notes: string | null;
+          p_items: Json;
+          p_created_by: string;
+          p_customer_id: string | null;
+          p_request_key: string;
+          p_payments: Json;
+          p_tip_amount: number;
+          p_points_to_redeem: number;
+          p_expected_total: number;
+        };
+        Returns: Array<{
+          order_id: string;
+          order_number: number;
+          bill_id: string;
+          payment_status: "unpaid" | "partial" | "paid";
+          points_earned: number;
+          points_redeemed: number;
+          loyalty_discount: number;
+        }>;
+      };
+      transition_service_appointment: {
+        Args: { p_appointment_id: string; p_new_status: ServiceAppointmentStatus };
+        Returns: undefined;
+      };
+      transition_service_job: {
+        Args: { p_job_id: string; p_new_status: ServiceJobStatus; p_note?: string | null };
+        Returns: undefined;
+      };
+      create_service_quotation: {
+        Args: { p_job_id: string; p_items: Json; p_notes?: string | null; p_tax_rate?: number };
+        Returns: string;
+      };
+      transition_service_quotation: {
+        Args: { p_quotation_id: string; p_new_status: string; p_note?: string | null };
+        Returns: undefined;
+      };
+      get_service_repair_portal_view: {
+        Args: { p_token_hash: string };
+        Returns: Json;
+      };
+      respond_to_service_repair_portal: {
+        Args: { p_token_hash: string; p_decision: string; p_note?: string | null };
+        Returns: undefined;
+      };
+      issue_service_job_parts: {
+        Args: { p_job_id: string; p_items: Json; p_note?: string | null };
+        Returns: undefined;
+      };
+      return_service_job_part: {
+        Args: { p_issue_id: string; p_quantity: number; p_note: string };
+        Returns: undefined;
+      };
+      create_service_job_invoice: {
+        Args: { p_job_id: string; p_due_date: string };
+        Returns: Array<{ invoice_id: string; invoice_number: number }>;
+      };
+      record_service_invoice_payment: {
+        Args: {
+          p_org_id: string;
+          p_invoice_id: string;
+          p_amount: number;
+          p_payment_method: "Cash" | "Card" | "Bank Transfer" | "Mobile Money" | "Other";
+          p_payment_date: string;
+          p_notes?: string | null;
+        };
+        Returns: string;
+      };
+      record_service_job_handover: {
+        Args: {
+          p_job_id: string;
+          p_recipient_name: string;
+          p_recipient_type: "customer" | "authorized_representative";
+          p_condition_on_handover: string;
+          p_accessories_returned: string | null;
+          p_customer_acknowledged: boolean;
+        };
+        Returns: string;
+      };
+      record_covered_service_job_handover: {
+        Args: {
+          p_job_id: string;
+          p_recipient_name: string;
+          p_recipient_type: "customer" | "authorized_representative";
+          p_condition_on_handover: string;
+          p_accessories_returned: string | null;
+          p_customer_acknowledged: boolean;
+        };
+        Returns: string;
+      };
+      create_service_job_warranty_claim: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_customer_id: string;
+          p_asset_id: string;
+          p_original_job_id: string;
+          p_job_number: string;
+          p_priority: ServiceJobPriority;
+          p_reported_problem: string;
+          p_technician_id: string | null;
+          p_condition_on_arrival: string;
+          p_accessories: string[];
+          p_intake_confirmed_by: string;
+          p_intake_confirmed_as: "customer" | "authorized_representative";
+          p_customer_update_channels: ("WhatsApp" | "SMS" | "Email")[];
+          p_customer_update_consent_acknowledged: boolean;
+        };
+        Returns: string;
+      };
+      claim_service_job_status_notifications: {
+        Args: { p_batch_limit: number };
+        Returns: Array<{
+          id: string;
+          org_id: string;
+          location_id: string;
+          job_id: string;
+          status: ServiceJobStatus;
+        }>;
+      };
+      decide_service_job_warranty_claim: {
+        Args: { p_claim_id: string; p_decision: "covered" | "not_covered"; p_note: string };
+        Returns: undefined;
+      };
       get_platform_usage_snapshot: {
         Args: { p_since: string };
         Returns: {
@@ -4475,6 +7310,34 @@ export interface Database {
           branch_name: string | null;
           total: number;
         }[];
+      };
+      review_attendance_correction: {
+        Args: {
+          p_request_id: string;
+          p_decision: string;
+          p_decision_note?: string | null;
+        };
+        Returns: undefined;
+      };
+      update_attendance_location_geofence: {
+        Args: {
+          p_org_id: string;
+          p_location_id: string;
+          p_latitude: number | null;
+          p_longitude: number | null;
+          p_radius_meters: number;
+          p_gps_verification_required: boolean;
+        };
+        Returns: undefined;
+      };
+      review_attendance_overtime_request: {
+        Args: {
+          p_request_id: string;
+          p_decision: string;
+          p_approved_hours?: number | null;
+          p_decision_note?: string | null;
+        };
+        Returns: undefined;
       };
       place_customer_portal_order_for_branch: {
         Args: {
@@ -4545,6 +7408,70 @@ export interface Database {
           p_actor_id: string;
         };
         Returns: number;
+      };
+      education_procurement_create_request: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_supplier_id: string;
+          p_title: string;
+          p_justification: string;
+          p_needed_by: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_procurement_submit_request: {
+        Args: { p_org_id: string; p_request_id: string };
+        Returns: string;
+      };
+      education_procurement_review_request: {
+        Args: { p_org_id: string; p_request_id: string; p_decision: string; p_note?: string | null };
+        Returns: string;
+      };
+      education_procurement_receive_goods: {
+        Args: {
+          p_org_id: string;
+          p_purchase_id: string;
+          p_delivery_reference: string | null;
+          p_notes: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_procurement_record_supplier_invoice: {
+        Args: {
+          p_org_id: string;
+          p_purchase_id: string;
+          p_invoice_number: string;
+          p_invoice_date: string;
+          p_due_date: string | null;
+          p_tax_amount: number;
+          p_discount_amount: number;
+          p_shipping_amount: number;
+          p_total: number;
+          p_notes: string | null;
+          p_items: Json;
+        };
+        Returns: string;
+      };
+      education_procurement_review_supplier_invoice: {
+        Args: { p_org_id: string; p_invoice_id: string; p_decision: string; p_note?: string | null };
+        Returns: string;
+      };
+      education_procurement_void_disputed_invoice: {
+        Args: { p_org_id: string; p_invoice_id: string; p_note: string };
+        Returns: string;
+      };
+      education_procurement_record_supplier_payment: {
+        Args: {
+          p_org_id: string;
+          p_invoice_id: string;
+          p_bank_account_id: string;
+          p_amount: number;
+          p_request_key: string;
+        };
+        Returns: string;
       };
       transfer_bank_funds: {
         Args: {
@@ -5071,6 +7998,81 @@ export interface Database {
           account_type: BankAccountType;
         }>;
       };
+      education_get_transport_dashboard_summary: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_route_ids: string[];
+        };
+        Returns: Array<{
+          route_id: string | null;
+          active_assignment_count: number;
+          active_route_count: number;
+          assigned_students: number;
+          total_capacity: number;
+          highest_route_name: string | null;
+          highest_utilization: number | null;
+        }>;
+      };
+      education_get_fee_aging_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_academic_year_id: string | null;
+          p_as_of_date: string;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          student_id: string | null;
+          branch_id: string | null;
+          outstanding_charges: number | null;
+          balance: number | null;
+          not_due: number | null;
+          days_1_to_30: number | null;
+          days_31_to_60: number | null;
+          days_61_to_90: number | null;
+          over_90: number | null;
+          total_count: number;
+          total_balance: number;
+          total_not_due: number;
+          total_days_1_to_30: number;
+          total_days_31_to_60: number;
+          total_days_61_to_90: number;
+          total_over_90: number;
+        }>;
+      };
+      education_get_fee_collections_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_from: string;
+          p_to_exclusive: string;
+          p_payment_method: string | null;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          payment_id: string | null;
+          charge_id: string | null;
+          amount: number | null;
+          payment_method: string | null;
+          reference: string | null;
+          created_at: string | null;
+          branch_id: string | null;
+          student_id: string | null;
+          academic_year_id: string | null;
+          description: string | null;
+          charge_amount: number | null;
+          charge_status: string | null;
+          student_number: string | null;
+          first_name: string | null;
+          last_name: string | null;
+          total_count: number;
+          total_collected: number;
+          totals_by_method: Json;
+        }>;
+      };
       refund_restaurant_payment: {
         Args: {
           p_org_id: string;
@@ -5301,6 +8303,1742 @@ export interface Database {
           p_require_write?: boolean;
         };
         Returns: boolean;
+      };
+      education_create_campus: {
+        Args: {
+          p_org_id: string;
+          p_name: string;
+          p_code: string;
+          p_address?: string | null;
+          p_city?: string | null;
+          p_region?: string | null;
+          p_country?: string | null;
+          p_phone?: string | null;
+          p_email?: string | null;
+        };
+        Returns: string;
+      };
+      education_update_campus: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_name: string;
+          p_code: string;
+          p_address: string | null;
+          p_city: string | null;
+          p_region: string | null;
+          p_country: string | null;
+          p_phone: string | null;
+          p_email: string | null;
+          p_administrator_user_id: string | null;
+          p_status: string;
+        };
+        Returns: boolean;
+      };
+      education_create_accounting_fiscal_year: {
+        Args: {
+          p_org_id: string;
+          p_name: string;
+          p_starts_on: string;
+          p_ends_on: string;
+        };
+        Returns: string;
+      };
+      education_department_save: {
+        Args: {
+          p_org_id: string;
+          p_department_id: string | null;
+          p_branch_id: string | null;
+          p_name: string;
+          p_department_type: string;
+          p_is_active: boolean;
+        };
+        Returns: string;
+      };
+      education_staff_qualification_save: {
+        Args: {
+          p_org_id: string;
+          p_staff_id: string;
+          p_qualification_id: string | null;
+          p_qualification: string;
+          p_institution: string | null;
+          p_field_of_study: string | null;
+          p_awarded_on: string | null;
+          p_expires_on: string | null;
+        };
+        Returns: string;
+      };
+      education_staff_contract_save: {
+        Args: {
+          p_org_id: string;
+          p_staff_id: string;
+          p_contract_id: string | null;
+          p_contract_type: string;
+          p_reference_number: string | null;
+          p_position_title: string;
+          p_start_on: string;
+          p_end_on: string | null;
+          p_status: string;
+          p_notes: string | null;
+        };
+        Returns: string;
+      };
+      education_save_accounting_journal: {
+        Args: {
+          p_org_id: string;
+          p_journal_id: string | null;
+          p_branch_id: string | null;
+          p_fiscal_year_id: string;
+          p_period_id: string;
+          p_entry_date: string;
+          p_reference: string | null;
+          p_description: string;
+          p_lines: Json;
+        };
+        Returns: string;
+      };
+      education_delete_accounting_account: {
+        Args: { p_org_id: string; p_account_id: string };
+        Returns: boolean;
+      };
+      education_get_cash_account_balances: {
+        Args: { p_org_id: string; p_account_ids: string[] };
+        Returns: Array<{ account_id: string; balance: number }>;
+      };
+      education_get_dashboard_finance_summary: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_from: string;
+          p_to_exclusive: string;
+          p_include_fees: boolean;
+          p_include_expenses: boolean;
+        };
+        Returns: Array<{
+          branch_id: string;
+          paid_in_range: number;
+          billed_in_range: number;
+          paid_against_range_charges: number;
+          outstanding: number;
+          expenses: number;
+        }>;
+      };
+      education_get_dashboard_attendance_trend: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_from: string;
+          p_to: string;
+        };
+        Returns: Array<{
+          attendance_date: string;
+          total_count: number;
+          present_count: number;
+        }>;
+      };
+      education_get_dashboard_student_distribution: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+        };
+        Returns: Array<{ branch_id: string; student_count: number }>;
+      };
+      education_get_student_class_position: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+        };
+        Returns: Array<{
+          student_position: number;
+          cohort_size: number;
+          examination_name: string;
+        }>;
+      };
+      education_get_student_outstanding_balances: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_student_ids: string[];
+        };
+        Returns: Array<{ student_id: string; outstanding: number }>;
+      };
+      education_get_open_fee_charge_balances: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_limit: number;
+        };
+        Returns: Array<{
+          id: string;
+          branch_id: string;
+          student_id: string;
+          description: string;
+          amount: number;
+          status: string;
+          created_at: string;
+          paid: number;
+          balance: number;
+        }>;
+      };
+      education_get_examination_results_page: {
+        Args: {
+          p_org_id: string;
+          p_examination_id: string;
+          p_branch_ids: string[];
+          p_status: string | null;
+          p_search: string;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          id: string;
+          student_id: string;
+          subject_id: string | null;
+          subject_name: string;
+          score: number;
+          maximum_score: number;
+          grade: string | null;
+          grade_override: string | null;
+          status: string;
+          student_number: string | null;
+          first_name: string | null;
+          last_name: string | null;
+          total_count: number;
+          draft_count: number;
+          submitted_count: number;
+          approved_count: number;
+          published_count: number;
+          locked_subject_ids: string[];
+        }>;
+      };
+      education_get_examinations_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_branch_id: string | null;
+          p_academic_year_id: string | null;
+          p_status: string | null;
+          p_search: string;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          id: string;
+          branch_id: string;
+          academic_year_id: string;
+          term_id: string | null;
+          name: string;
+          examination_type: string;
+          starts_at: string | null;
+          ends_at: string | null;
+          status: string;
+          academic_year_name: string | null;
+          term_name: string | null;
+          campus_name: string | null;
+          total_count: number;
+          scheduled_count: number;
+          in_progress_count: number;
+          results_pending_count: number;
+        }>;
+      };
+      education_post_accounting_journal: {
+        Args: { p_org_id: string; p_journal_id: string };
+        Returns: boolean;
+      };
+      education_save_accounting_source_mapping: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_source_type: string;
+          p_source_key: string;
+          p_account_id: string | null;
+        };
+        Returns: boolean;
+      };
+      education_backfill_accounting_source_journals: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_starts_on: string;
+          p_ends_on: string;
+        };
+        Returns: number;
+      };
+      education_set_accounting_period_status: {
+        Args: {
+          p_org_id: string;
+          p_period_id: string;
+          p_status: string;
+          p_reason: string;
+        };
+        Returns: boolean;
+      };
+      education_create_accounting_bank_statement: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_account_id: string;
+          p_period_starts_on: string;
+          p_period_ends_on: string;
+          p_opening_balance: number;
+          p_closing_balance: number;
+          p_lines: Json;
+        };
+        Returns: string;
+      };
+      education_match_accounting_bank_line: {
+        Args: {
+          p_org_id: string;
+          p_statement_line_id: string;
+          p_journal_line_id: string;
+        };
+        Returns: boolean;
+      };
+      education_reconcile_accounting_bank_statement: {
+        Args: { p_org_id: string; p_statement_id: string; p_reason: string };
+        Returns: boolean;
+      };
+      education_transition_student_transfer: {
+        Args: {
+          p_transfer_id: string;
+          p_status: string;
+        };
+        Returns: string;
+      };
+      education_create_timetable_entry: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_class_id: string;
+          p_staff_id: string | null;
+          p_academic_year_id: string;
+          p_subject_name: string;
+          p_weekday: number;
+          p_starts_at: string;
+          p_ends_at: string;
+          p_room?: string | null;
+        };
+        Returns: string;
+      };
+      education_set_class_subject: {
+        Args: {
+          p_org_id: string;
+          p_class_id: string;
+          p_subject_id: string;
+          p_lead_staff_id: string | null;
+          p_status: string;
+        };
+        Returns: string;
+      };
+      education_update_timetable_entry: {
+        Args: {
+          p_org_id: string;
+          p_entry_id: string;
+          p_expected_updated_at: string;
+          p_class_id: string;
+          p_staff_id: string | null;
+          p_weekday: number;
+          p_starts_at: string;
+          p_ends_at: string;
+          p_room: string | null;
+        };
+        Returns: boolean;
+      };
+      education_record_lesson_attendance: {
+        Args: {
+          p_org_id: string;
+          p_timetable_entry_id: string;
+          p_student_id: string;
+          p_attendance_date: string;
+          p_status: string;
+          p_note: string | null;
+        };
+        Returns: string;
+      };
+      education_save_lesson_plan: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_timetable_entry_id: string;
+          p_planned_date: string;
+          p_topic: string;
+          p_objectives: string;
+          p_teaching_materials: string | null;
+        };
+        Returns: string;
+      };
+      education_submit_lesson_log: {
+        Args: {
+          p_org_id: string;
+          p_lesson_plan_id: string;
+          p_topic_covered: string;
+          p_syllabus_section: string | null;
+          p_teacher_remarks: string | null;
+        };
+        Returns: string;
+      };
+      education_review_lesson_log: {
+        Args: {
+          p_org_id: string;
+          p_log_id: string;
+          p_supervisor_remarks: string | null;
+        };
+        Returns: boolean;
+      };
+      education_get_lesson_planning_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_from: string;
+          p_to: string;
+        };
+        Returns: Array<{
+          plan_id: string;
+          branch_id: string;
+          timetable_entry_id: string;
+          class_id: string;
+          subject_name: string;
+          planned_date: string;
+          topic: string;
+          objectives: string;
+          teaching_materials: string | null;
+          plan_status: "planned" | "completed" | "cancelled";
+          log_id: string | null;
+          topic_covered: string | null;
+          syllabus_section: string | null;
+          teacher_remarks: string | null;
+          log_status: "submitted" | "reviewed" | null;
+          delivered_on: string | null;
+          reviewed_at: string | null;
+          supervisor_remarks: string | null;
+        }>;
+      };
+      education_schedule_ptm: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_staff_id: string;
+          p_student_id: string;
+          p_guardian_id: string | null;
+          p_starts_at: string;
+          p_ends_at: string;
+          p_purpose: string | null;
+        };
+        Returns: string;
+      };
+      education_guardian_book_ptm: {
+        Args: {
+          p_org_id: string;
+          p_meeting_id: string;
+          p_purpose: string | null;
+        };
+        Returns: boolean;
+      };
+      education_cancel_ptm: {
+        Args: {
+          p_org_id: string;
+          p_meeting_id: string;
+          p_reason: string | null;
+        };
+        Returns: boolean;
+      };
+      education_create_discipline_incident: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_class_id: string | null;
+          p_staff_id: string | null;
+          p_incident_date: string;
+          p_category: string;
+          p_severity: string;
+          p_title: string;
+          p_description: string;
+          p_action_taken: string | null;
+        };
+        Returns: string;
+      };
+      education_review_discipline_incident: {
+        Args: {
+          p_org_id: string;
+          p_incident_id: string;
+          p_status: string;
+          p_resolution_note: string | null;
+          p_parent_notified: boolean;
+        };
+        Returns: boolean;
+      };
+      education_get_discipline_incidents: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_search: string | null;
+          p_status: string | null;
+          p_severity: string | null;
+        };
+        Returns: Array<{
+          incident_id: string;
+          branch_id: string;
+          student_id: string;
+          class_id: string | null;
+          staff_id: string | null;
+          incident_date: string;
+          category: string;
+          severity: string;
+          title: string;
+          description: string;
+          action_taken: string | null;
+          status: "open" | "under_review" | "resolved" | "closed";
+          parent_notified: boolean;
+          parent_notified_at: string | null;
+          resolution_note: string | null;
+          created_at: string;
+        }>;
+      };
+      education_create_support_request: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_request_kind: "helpdesk" | "complaint";
+          p_category: string;
+          p_priority: "low" | "normal" | "high" | "urgent";
+          p_subject: string;
+          p_description: string;
+          p_requester_name: string;
+          p_student_id?: string | null;
+        };
+        Returns: string;
+      };
+      education_update_support_request: {
+        Args: {
+          p_org_id: string;
+          p_request_id: string;
+          p_status: "open" | "in_progress" | "waiting" | "resolved" | "closed";
+          p_assigned_staff_id: string | null;
+          p_resolution_note: string | null;
+        };
+        Returns: boolean;
+      };
+      education_add_support_response: {
+        Args: {
+          p_org_id: string;
+          p_request_id: string;
+          p_message: string;
+          p_is_internal: boolean;
+        };
+        Returns: string;
+      };
+      education_get_support_requests: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_request_kind: "helpdesk" | "complaint" | null;
+          p_status: "open" | "in_progress" | "waiting" | "resolved" | "closed" | null;
+          p_search: string | null;
+        };
+        Returns: Array<{
+          request_id: string;
+          branch_id: string;
+          student_id: string | null;
+          requester_name: string;
+          request_kind: "helpdesk" | "complaint";
+          category: string;
+          priority: "low" | "normal" | "high" | "urgent";
+          subject: string;
+          description: string;
+          status: "open" | "in_progress" | "waiting" | "resolved" | "closed";
+          assigned_staff_id: string | null;
+          resolution_note: string | null;
+          resolved_at: string | null;
+          created_at: string;
+        }>;
+      };
+      education_get_support_responses: {
+        Args: {
+          p_org_id: string;
+          p_request_id: string;
+        };
+        Returns: Array<{
+          response_id: string;
+          message: string;
+          author_user_id: string | null;
+          is_internal: boolean;
+          created_at: string;
+        }>;
+      };
+      education_reverse_fee_payment: {
+        Args: {
+          p_org_id: string;
+          p_payment_id: string;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_get_ptm_list: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_from: string;
+          p_to: string;
+        };
+        Returns: Array<{
+          meeting_id: string;
+          branch_id: string;
+          staff_id: string;
+          student_id: string;
+          guardian_id: string | null;
+          starts_at: string;
+          ends_at: string;
+          status: "scheduled" | "completed" | "cancelled";
+          purpose: string | null;
+          meeting_note: string | null;
+          cancelled_reason: string | null;
+        }>;
+      };
+      education_cancel_timetable_entry: {
+        Args: {
+          p_org_id: string;
+          p_entry_id: string;
+          p_expected_updated_at: string;
+        };
+        Returns: boolean;
+      };
+      education_save_assessment_components: {
+        Args: {
+          p_org_id: string;
+          p_examination_id: string;
+          p_subject_id: string;
+          p_components: Json;
+        };
+        Returns: boolean;
+      };
+      education_create_result: {
+        Args: {
+          p_org_id: string;
+          p_examination_id: string;
+          p_student_id: string;
+          p_subject_id: string;
+          p_score: number | null;
+          p_maximum_score: number | null;
+          p_grade_override: string | null;
+          p_component_scores: Json;
+        };
+        Returns: string;
+      };
+      education_update_draft_result_score: {
+        Args: {
+          p_org_id: string;
+          p_result_id: string;
+          p_score: number;
+          p_maximum_score: number;
+          p_grade_override: string | null;
+        };
+        Returns: boolean;
+      };
+      education_update_draft_result_components: {
+        Args: {
+          p_org_id: string;
+          p_result_id: string;
+          p_grade_override: string | null;
+          p_component_scores: Json;
+        };
+        Returns: boolean;
+      };
+      education_promote_student: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+          p_source_enrollment_id: string;
+          p_destination_class_id: string | null;
+          p_action: string;
+        };
+        Returns: string;
+      };
+      education_enroll_student_in_class: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+          p_class_id: string;
+        };
+        Returns: string;
+      };
+      education_archive_class: {
+        Args: {
+          p_org_id: string;
+          p_class_id: string;
+        };
+        Returns: string;
+      };
+      education_get_class_enrollment_counts: {
+        Args: {
+          p_org_id: string;
+          p_class_ids: string[];
+        };
+        Returns: Array<{
+          class_id: string;
+          active_count: number;
+        }>;
+      };
+      education_student_directory_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_search: string;
+          p_gender: string;
+          p_class_id: string | null;
+          p_status: string;
+          p_page_size: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          student_rows: Json;
+          status_counts: Json;
+          total_count: number;
+        }>;
+      };
+      education_get_attendance_report_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_from: string;
+          p_to: string;
+          p_search: string;
+          p_class_id: string | null;
+          p_status: string;
+          p_page_size: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          attendance_rows: Json;
+          status_counts: Json;
+          total_count: number;
+        }>;
+      };
+      education_get_report_cards: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_term_id: string;
+        };
+        Returns: Array<{
+          report_card_id: string;
+          student_id: string;
+          branch_id: string;
+          status: "draft" | "published";
+          teacher_comment: string | null;
+          principal_comment: string | null;
+          published_at: string | null;
+        }>;
+      };
+      education_acknowledge_report_card: {
+        Args: {
+          p_org_id: string;
+          p_report_card_id: string;
+          p_comment?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_get_report_card_acknowledgements: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_term_id: string;
+        };
+        Returns: Array<{
+          report_card_id: string;
+          student_id: string;
+          guardian_id: string;
+          guardian_name: string;
+          comment: string | null;
+          acknowledged_at: string;
+        }>;
+      };
+      education_get_published_student_report_cards: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+        };
+        Returns: Array<{
+          term_id: string;
+          term_name: string;
+          starts_on: string;
+          ends_on: string;
+          teacher_comment: string | null;
+          principal_comment: string | null;
+          published_at: string | null;
+        }>;
+      };
+      education_get_published_guardian_report_cards: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+        };
+        Returns: Array<{
+          report_card_id: string;
+          term_id: string;
+          term_name: string;
+          starts_on: string;
+          ends_on: string;
+          teacher_comment: string | null;
+          principal_comment: string | null;
+          published_at: string | null;
+          acknowledged_at: string | null;
+          acknowledgement_comment: string | null;
+        }>;
+      };
+      education_save_report_card: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_term_id: string;
+          p_student_id: string;
+          p_teacher_comment: string | null;
+          p_principal_comment: string | null;
+        };
+        Returns: string;
+      };
+      education_publish_report_card: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_term_id: string;
+          p_student_id: string;
+        };
+        Returns: string;
+      };
+      education_set_academic_year_status: {
+        Args: {
+          p_org_id: string;
+          p_academic_year_id: string;
+          p_status: string;
+        };
+        Returns: string;
+      };
+      education_create_academic_term: {
+        Args: {
+          p_org_id: string;
+          p_academic_year_id: string;
+          p_name: string;
+          p_starts_on: string;
+          p_ends_on: string;
+          p_sequence_number: number;
+        };
+        Returns: string;
+      };
+      education_transition_academic_term: {
+        Args: {
+          p_org_id: string;
+          p_term_id: string;
+          p_status: string;
+        };
+        Returns: boolean;
+      };
+      education_process_admission: {
+        Args: {
+          p_org_id: string;
+          p_admission_id: string;
+          p_status: string;
+          p_decision_note?: string | null;
+          p_student_number?: string | null;
+          p_class_id?: string | null;
+        };
+        Returns: string;
+      };
+      education_issue_admission_offer: {
+        Args: {
+          p_org_id: string;
+          p_admission_id: string;
+          p_expires_on: string;
+          p_terms?: string | null;
+        };
+        Returns: string;
+      };
+      education_record_student_consent: {
+       Args: {
+         p_org_id: string;
+         p_student_id: string;
+         p_consent_type: string;
+         p_disclosure_version: string;
+         p_decision: string;
+         p_signer_name: string;
+         p_signer_relationship: string;
+         p_evidence_note?: string | null;
+       };
+       Returns: string;
+      };
+      education_record_fee_payment: {
+        Args: {
+          p_org_id: string;
+          p_charge_id: string;
+          p_amount: number;
+          p_payment_method: string;
+          p_reference?: string | null;
+        };
+        Returns: string;
+      };
+      education_get_fee_charges_page: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_academic_year_id: string | null;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          id: string;
+          branch_id: string;
+          student_id: string;
+          academic_year_id: string;
+          description: string;
+          amount: number;
+          due_on: string | null;
+          status: string;
+          created_at: string;
+          student_number: string | null;
+          first_name: string | null;
+          last_name: string | null;
+          paid: number;
+          payment_count: number;
+          total_count: number;
+        }>;
+      };
+      education_void_unpaid_fee_charge: {
+        Args: {
+          p_org_id: string;
+          p_charge_id: string;
+          p_reason: string;
+        };
+        Returns: boolean;
+      };
+      education_apply_fee_schedule: {
+        Args: {
+          p_org_id: string;
+          p_schedule_id: string;
+        };
+        Returns: number;
+      };
+      education_archive_fee_schedule: {
+        Args: {
+          p_org_id: string;
+          p_schedule_id: string;
+          p_reason: string;
+        };
+        Returns: boolean;
+      };
+      education_create_guardian_link: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_first_name: string;
+          p_last_name: string;
+          p_email: string | null;
+          p_phone: string | null;
+          p_relationship: string;
+          p_is_primary?: boolean;
+        };
+        Returns: string;
+      };
+      education_link_existing_guardian: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_guardian_id: string;
+          p_relationship: string;
+        };
+        Returns: string;
+      };
+      education_update_guardian_relationship: {
+        Args: {
+          p_org_id: string;
+          p_relationship_id: string;
+          p_first_name: string;
+          p_last_name: string;
+          p_email: string | null;
+          p_phone: string | null;
+          p_relationship: string;
+          p_is_primary: boolean;
+        };
+        Returns: boolean;
+      };
+      education_delete_guardian_relationship: {
+        Args: {
+          p_org_id: string;
+          p_relationship_id: string;
+        };
+        Returns: boolean;
+      };
+      education_delete_guardian_profile: {
+        Args: {
+          p_org_id: string;
+          p_guardian_id: string;
+        };
+        Returns: boolean;
+      };
+      education_verify_guardian_link: {
+        Args: {
+          p_org_id: string;
+          p_relationship_id: string;
+        };
+        Returns: boolean;
+      };
+      education_create_expense: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_category: string;
+          p_vendor: string | null;
+          p_description: string;
+          p_amount: number;
+          p_expense_date: string;
+          p_reference: string | null;
+          p_request_id: string;
+        };
+        Returns: string;
+      };
+      education_update_expense: {
+        Args: {
+          p_org_id: string;
+          p_expense_id: string;
+          p_category: string;
+          p_vendor: string | null;
+          p_description: string;
+          p_amount: number;
+          p_expense_date: string;
+          p_reference: string | null;
+        };
+        Returns: boolean;
+      };
+      education_delete_expense: {
+        Args: {
+          p_org_id: string;
+          p_expense_id: string;
+        };
+        Returns: boolean;
+      };
+      education_review_expense: {
+        Args: {
+          p_org_id: string;
+          p_expense_id: string;
+          p_decision: string;
+          p_reason?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_mark_expense_paid: {
+        Args: {
+          p_org_id: string;
+          p_expense_id: string;
+          p_payment_method: string;
+          p_paid_on: string;
+        };
+        Returns: boolean;
+      };
+      education_library_create_book: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_isbn: string | null;
+          p_title: string;
+          p_author: string;
+          p_publisher: string | null;
+          p_category: string;
+          p_publication_year: number | null;
+          p_copy_count: number;
+        };
+        Returns: string;
+      };
+      education_library_issue_copy: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_copy_id: string;
+          p_student_id: string;
+        };
+        Returns: string;
+      };
+      education_library_renew_loan: {
+        Args: { p_org_id: string; p_loan_id: string };
+        Returns: boolean;
+      };
+      education_library_return_loan: {
+        Args: { p_org_id: string; p_loan_id: string };
+        Returns: boolean;
+      };
+      education_transport_create_vehicle: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_registration_number: string;
+          p_make_model: string;
+          p_capacity: number;
+        };
+        Returns: string;
+      };
+      education_transport_create_route: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_vehicle_id: string;
+          p_name: string;
+          p_driver_name: string;
+          p_driver_phone: string | null;
+          p_stops: string[];
+        };
+        Returns: string;
+      };
+      education_transport_assign_student: {
+        Args: {
+          p_org_id: string;
+          p_route_id: string;
+          p_student_number: string;
+          p_pickup_stop: string;
+          p_dropoff_stop: string;
+        };
+        Returns: string;
+      };
+      education_transport_end_assignment: {
+        Args: { p_org_id: string; p_assignment_id: string };
+        Returns: boolean;
+      };
+      education_transport_set_vehicle_status: {
+        Args: { p_org_id: string; p_vehicle_id: string; p_status: string };
+        Returns: boolean;
+      };
+      education_transport_set_route_status: {
+        Args: { p_org_id: string; p_route_id: string; p_status: string };
+        Returns: boolean;
+      };
+      education_inventory_create_item: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_sku: string;
+          p_name: string;
+          p_category: string;
+          p_unit: string;
+          p_initial_quantity: number;
+          p_reorder_level: number;
+        };
+        Returns: string;
+      };
+      education_inventory_adjust_stock: {
+        Args: {
+          p_org_id: string;
+          p_item_id: string;
+          p_movement_type: string;
+          p_quantity: number;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_assets_create_asset: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_asset_tag: string;
+          p_name: string;
+          p_category: string;
+          p_serial_number: string | null;
+          p_purchase_date: string | null;
+          p_condition: string;
+        };
+        Returns: string;
+      };
+      education_assets_assign_asset: {
+        Args: {
+          p_org_id: string;
+          p_asset_id: string;
+          p_assignee_type: string;
+          p_assignee_id: string;
+        };
+        Returns: string;
+      };
+      education_assets_return_asset: {
+        Args: { p_org_id: string; p_assignment_id: string };
+        Returns: boolean;
+      };
+      education_assets_set_status: {
+        Args: {
+          p_org_id: string;
+          p_asset_id: string;
+          p_status: string;
+          p_condition: string;
+        };
+        Returns: boolean;
+      };
+      education_communication_create_draft: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_title: string;
+          p_body: string;
+          p_audience: string;
+        };
+        Returns: string;
+      };
+      education_communication_create_event_draft: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_title: string;
+          p_body: string;
+          p_audience: string;
+          p_event_starts_at: string;
+          p_event_ends_at: string;
+        };
+        Returns: string;
+      };
+      education_communication_update_draft: {
+        Args: {
+          p_org_id: string;
+          p_communication_id: string;
+          p_title: string;
+          p_body: string;
+          p_audience: string;
+        };
+        Returns: boolean;
+      };
+      education_communication_publish: {
+        Args: { p_org_id: string; p_communication_id: string };
+        Returns: boolean;
+      };
+      education_notification_set_delivery_preference: {
+        Args: {
+          p_org_id: string;
+          p_channel: string;
+          p_enabled: boolean;
+        };
+        Returns: boolean;
+      };
+      education_announcement_get_delivery_preferences: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          org_id: string;
+          organization_name: string;
+          email_enabled: boolean;
+          sms_enabled: boolean;
+        }[];
+      };
+      education_announcement_delivery_summary: {
+        Args: {
+          p_org_id: string;
+          p_announcement_ids: string[];
+        };
+        Returns: {
+          announcement_id: string;
+          channel: string;
+          status: string;
+          delivery_count: number;
+        }[];
+      };
+      education_announcement_claim_delivery_jobs: {
+        Args: {
+          p_actor_id: string;
+          p_announcement_id: string;
+          p_retry_failed?: boolean;
+        };
+        Returns: {
+          delivery_id: string;
+          channel: string;
+          recipient: string;
+          subject: string;
+          campus_name: string;
+          content: string;
+        }[];
+      };
+      education_announcement_complete_delivery_job: {
+        Args: {
+          p_actor_id: string;
+          p_delivery_id: string;
+          p_status: string;
+          p_provider: string;
+          p_error?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_communication_archive: {
+        Args: { p_org_id: string; p_communication_id: string };
+        Returns: boolean;
+      };
+      education_get_guardian_communications: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      education_get_guardian_schedule: {
+        Args: { p_student_ids: string[] };
+        Returns: Array<{
+          org_id: string;
+          student_id: string;
+          item_type: string;
+          item_id: string;
+          title: string;
+          starts_at: string;
+          ends_at: string | null;
+          detail: string;
+          campus_name: string;
+          status: string;
+        }>;
+      };
+      education_get_guardian_contact_profiles: {
+        Args: Record<PropertyKey, never>;
+        Returns: Array<{
+          org_id: string;
+          first_name: string;
+          last_name: string;
+          email: string | null;
+          phone: string | null;
+        }>;
+      };
+      education_guardian_update_own_contact: {
+        Args: {
+          p_org_id: string;
+          p_first_name: string;
+          p_last_name: string;
+          p_email: string | null;
+          p_phone: string | null;
+        };
+        Returns: boolean;
+      };
+      education_get_student_communications: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      education_document_register: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string | null;
+          p_title: string;
+          p_category: string;
+          p_file_name: string;
+          p_content_type: string;
+          p_file_size: number;
+          p_storage_path: string;
+          p_retention_until: string | null;
+          p_admission_id?: string | null;
+          p_staff_id?: string | null;
+        };
+        Returns: string;
+      };
+      education_admission_document_review: {
+        Args: {
+          p_org_id: string;
+          p_document_id: string;
+          p_verification_status: string;
+          p_note?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_document_archive: {
+        Args: { p_org_id: string; p_document_id: string };
+        Returns: boolean;
+      };
+      education_document_prepare_download: {
+        Args: { p_org_id: string; p_document_id: string };
+        Returns: Json;
+      };
+      education_document_prepare_purge: {
+        Args: { p_org_id: string; p_document_id: string };
+        Returns: string | null;
+      };
+      education_document_complete_purge: {
+        Args: { p_org_id: string; p_document_id: string };
+        Returns: boolean;
+      };
+      education_notification_mark_read: {
+        Args: { p_notification_id: string };
+        Returns: boolean;
+      };
+      education_notification_set_preference: {
+        Args: { p_notification_type: string; p_in_app_enabled: boolean };
+        Returns: boolean;
+      };
+      education_record_staff_attendance: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_staff_id: string;
+          p_attendance_date: string;
+          p_status: string;
+          p_note: string | null;
+        };
+        Returns: string;
+      };
+      education_staff_leave_request: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_staff_id: string;
+          p_leave_type: string;
+          p_starts_on: string;
+          p_ends_on: string;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_staff_leave_decide: {
+        Args: {
+          p_org_id: string;
+          p_request_id: string;
+          p_decision: string;
+          p_decision_note: string | null;
+        };
+        Returns: boolean;
+      };
+      education_staff_transfer_request: {
+        Args: {
+          p_org_id: string;
+          p_staff_id: string;
+          p_source_branch_id: string;
+          p_destination_branch_id: string;
+          p_effective_on: string;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_transition_staff_transfer: {
+        Args: { p_transfer_id: string; p_status: string; p_review_note: string | null };
+        Returns: boolean;
+      };
+      education_staff_update_profile: {
+        Args: {
+          p_org_id: string;
+          p_staff_id: string;
+          p_first_name: string;
+          p_last_name: string;
+          p_other_names: string | null;
+          p_email: string | null;
+          p_phone: string | null;
+          p_date_of_birth: string | null;
+          p_address: string | null;
+          p_emergency_contact_name: string | null;
+          p_emergency_contact_phone: string | null;
+        };
+        Returns: boolean;
+      };
+      education_staff_link_hrm_employee: {
+        Args: {
+          p_org_id: string;
+          p_staff_id: string;
+          p_employee_id: string | null;
+        };
+        Returns: boolean;
+      };
+      education_staff_record_employment: {
+        Args: {
+          p_org_id: string;
+          p_staff_id: string;
+          p_employment_type: string;
+          p_job_title: string;
+          p_department_id: string | null;
+          p_effective_on: string;
+          p_reason: string;
+        };
+        Returns: string;
+      };
+      education_get_audit_activity: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string | null;
+          p_search: string | null;
+          p_from: string | null;
+          p_to: string | null;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          id: string;
+          actor_id: string | null;
+          action: string;
+          entity_type: string;
+          entity_id: string | null;
+          metadata: Json;
+          created_at: string;
+          total_count: number;
+        }>;
+      };
+      education_google_classroom_create_oauth_state: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_state_hash: string;
+          p_expires_at: string;
+        };
+        Returns: boolean;
+      };
+      education_google_classroom_audit: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_action: string;
+          p_metadata?: Json;
+        };
+        Returns: undefined;
+      };
+      education_google_classroom_consume_oauth_state: {
+        Args: { p_org_id: string; p_actor_id: string; p_state_hash: string };
+        Returns: boolean;
+      };
+      education_google_classroom_store_connection: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_refresh_token_ciphertext: string;
+          p_granted_scopes: string[];
+        };
+        Returns: boolean;
+      };
+      education_google_classroom_get_connection: {
+        Args: { p_org_id: string; p_actor_id: string };
+        Returns: Array<{ refresh_token_ciphertext: string; granted_scopes: string[] }>;
+      };
+      education_google_classroom_disconnect: {
+        Args: { p_org_id: string; p_actor_id: string };
+        Returns: boolean;
+      };
+      education_google_classroom_map_course: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_google_course_id: string;
+          p_class_id: string;
+        };
+        Returns: Json;
+      };
+      education_google_classroom_import_roster: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_google_course_id: string;
+          p_student_emails: string[];
+        };
+        Returns: Json;
+      };
+      education_google_classroom_audit_preview: {
+        Args: {
+          p_org_id: string;
+          p_actor_id: string;
+          p_google_course_id: string;
+          p_roster_size: number;
+        };
+        Returns: undefined;
+      };
+      education_user_can_view_audit: {
+        Args: { target_org_id: string };
+        Returns: boolean;
+      };
+      education_find_auth_user_id_by_email: {
+        Args: { p_email: string };
+        Returns: string | null;
+      };
+      education_claim_guardian_account: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      education_get_guardian_portal: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      education_get_guardian_attendance_history: {
+        Args: {
+          p_student_ids: string[];
+          p_limit_per_student?: number;
+        };
+        Returns: Array<{
+          record_id: string;
+          student_id: string;
+          attendance_date: string;
+          status: string;
+          record_type: string;
+          detail: string;
+        }>;
+      };
+      education_get_guardian_fee_payment_receipts: {
+        Args: {
+          p_student_ids?: string[] | null;
+          p_payment_id?: string | null;
+          p_limit_per_student?: number;
+        };
+        Returns: Array<{
+          payment_id: string;
+          org_id: string;
+          student_id: string;
+          student_name: string;
+          school_name: string;
+          currency_code: string;
+          fee_description: string;
+          amount: number;
+          payment_method: string;
+          reference: string | null;
+          paid_at: string;
+        }>;
+      };
+      education_get_guardian_currency_configs: {
+        Args: Record<PropertyKey, never>;
+        Returns: Array<{
+          organization_id: string;
+          currency_code: string;
+          currency_symbol: string;
+          currency_name: string;
+          decimal_places: number;
+          thousand_separator: string;
+          decimal_separator: string;
+          currency_position: string;
+        }>;
+      };
+      education_guardian_paystack_create_attempt: {
+        Args: { p_user_id: string; p_charge_id: string };
+        Returns: Json;
+      };
+      education_guardian_paystack_claim_initialization: {
+        Args: { p_reference: string };
+        Returns: Json;
+      };
+      education_guardian_paystack_release_initialization: {
+        Args: { p_reference: string };
+        Returns: boolean;
+      };
+      education_guardian_paystack_save_checkout: {
+        Args: { p_reference: string; p_authorization_url: string };
+        Returns: boolean;
+      };
+      education_guardian_paystack_get_attempt: {
+        Args: { p_reference: string };
+        Returns: Json;
+      };
+      education_guardian_paystack_mark_failed: {
+        Args: { p_reference: string };
+        Returns: boolean;
+      };
+      education_guardian_paystack_record_payment: {
+        Args: { p_reference: string; p_amount_minor: number; p_currency: string };
+        Returns: string;
+      };
+      education_guardian_paystack_portal_fees: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      education_claim_student_account: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      education_get_student_portal: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      education_claim_teacher_account: {
+       Args: Record<PropertyKey, never>;
+       Returns: number;
+      };
+      education_get_teacher_portal: {
+       Args: Record<PropertyKey, never>;
+       Returns: Json;
+      };
+      education_teacher_create_assignment: {
+        Args: {
+          p_org_id: string;
+          p_class_id: string;
+          p_title: string;
+          p_description: string;
+          p_due_on: string;
+          p_max_score: number;
+          p_student_ids: string[];
+        };
+        Returns: string;
+      };
+      education_student_submit_assignment: {
+        Args: { p_assignment_id: string; p_student_id: string; p_submission_text: string };
+        Returns: string;
+      };
+      education_teacher_request_assignment_revision: {
+        Args: { p_submission_id: string; p_note: string };
+        Returns: string;
+      };
+      education_get_assignment_submission_versions: {
+        Args: { p_submission_ids: string[] };
+        Returns: Array<{
+          org_id: string;
+          submission_id: string;
+          version_number: number;
+          submission_text: string;
+          submitted_at: string;
+          score: number | null;
+          feedback: string | null;
+          graded_at: string | null;
+          revision_requested_at: string | null;
+          revision_request_note: string | null;
+          recorded_at: string;
+        }>;
+      };
+      education_teacher_grade_assignment_submission: {
+        Args: { p_submission_id: string; p_score: number; p_feedback: string };
+        Returns: string;
+      };
+      education_assignment_attachment_register: {
+        Args: {
+          p_org_id: string;
+          p_assignment_id: string;
+          p_submission_id: string | null;
+          p_student_id: string | null;
+          p_kind: string;
+          p_file_name: string;
+          p_content_type: string;
+          p_file_size: number;
+          p_storage_path: string;
+        };
+        Returns: string;
+      };
+      education_assignment_attachment_prepare_download: {
+        Args: { p_attachment_id: string };
+        Returns: Json;
+      };
+      education_reserve_student_ai_request: {
+        Args: { p_org_id: string; p_user_id: string; p_student_id: string };
+        Returns: boolean;
+      };
+      education_reserve_teacher_ai_request: {
+        Args: { p_org_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      education_teacher_record_student_attendance: {
+       Args: {
+         p_org_id: string;
+         p_class_id: string;
+         p_student_id: string;
+         p_attendance_date: string;
+         p_status: string;
+         p_note?: string | null;
+       };
+       Returns: string;
+      };
+      set_organization_product_assignments: {
+        Args: {
+          p_org_id: string;
+          p_user_id: string;
+          p_product_slugs: string[];
+        };
+        Returns: undefined;
+      };
+      set_organization_product_role_permissions: {
+        Args: {
+          p_org_id: string;
+          p_product_slug: string;
+          p_role_key: string;
+          p_name: string;
+          p_permissions: Json;
+        };
+        Returns: undefined;
+      };
+      set_organization_member_product_role: {
+        Args: {
+          p_org_id: string;
+          p_user_id: string;
+          p_product_slug: string;
+          p_role_key: string;
+        };
+        Returns: undefined;
       };
     };
     Enums: {

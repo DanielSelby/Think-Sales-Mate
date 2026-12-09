@@ -9,14 +9,16 @@ import {
   resolveProductEntitlement,
   type ProductEntitlementInput,
 } from "@/lib/product-entitlements";
-import type { PlatformProductSlug } from "@/types/platform-database";
+import {
+  isPlatformProductSlug,
+  PLATFORM_PRODUCT_LABELS,
+  PLATFORM_PRODUCT_SLUGS,
+  type PlatformProductSlug,
+} from "@/types/platform-database";
 import { parsePlatformWatermark } from "@/lib/platform-watermark";
+import { DEFAULT_PLATFORM_THEME_KEY, isPlatformThemeKey, type PlatformThemeKey } from "@/lib/platform-theme";
 
-const PRODUCT_SLUGS: PlatformProductSlug[] = ["thinksales-erp", "restaurant"];
-
-function isPlatformProductSlug(value: string): value is PlatformProductSlug {
-  return PRODUCT_SLUGS.some((slug) => slug === value);
-}
+const PRODUCT_SLUGS: readonly PlatformProductSlug[] = PLATFORM_PRODUCT_SLUGS;
 
 export function createPlatformAdminClient() {
   const key = process.env.PLATFORM_SUPABASE_SERVICE_ROLE_KEY;
@@ -47,9 +49,13 @@ export async function getPlatformSystemName() {
     .maybeSingle();
   if (error) throw new Error(`Could not load platform system name: ${error.message}`);
   const value = data?.value;
-  return value && typeof value === "object" && "name" in value && typeof value.name === "string" && value.name.trim()
+  const configuredName = value && typeof value === "object" && "name" in value && typeof value.name === "string"
     ? value.name.trim()
-    : "ThinkSales ERP Pro";
+    : "";
+  if (!configuredName || /^(?:thinksales(?:\s+erp)?(?:\s+pro)?|salesmate\s+erp|think-salesmate\s+erp)$/i.test(configuredName)) {
+    return "Think Digital Solutions";
+  }
+  return configuredName;
 }
 
 export async function getPlatformWatermarkConfiguration() {
@@ -80,6 +86,102 @@ export async function getPlatformWatermarkConfiguration() {
     return { ...configuration, imageUrl: null, enabled: false };
   }
   return configuration;
+}
+
+export interface ProductHubBranding {
+  heroArtworkUrl: string | null;
+  aboutImageUrl: string | null;
+  growthCardImageUrl: string | null;
+  productImageUrls: Partial<Record<PlatformProductSlug, string>>;
+  productCardBackgroundImageUrls: Partial<Record<PlatformProductSlug, string>>;
+  productCardBackgroundEnabled: Partial<Record<PlatformProductSlug, boolean>>;
+  productNames: Record<PlatformProductSlug, string>;
+  themeKey: PlatformThemeKey;
+  darkThemeEnabled: boolean;
+  darkSurfaceStyle: "opaque" | "transparent";
+}
+
+export type PlatformHubAnnouncement = PlatformDatabase["public"]["Tables"]["platform_hub_announcements"]["Row"];
+
+export async function getPublishedProductHubAnnouncements(): Promise<PlatformHubAnnouncement[]> {
+  const platform = createPlatformAdminClient();
+  const now = new Date().toISOString();
+  const { data, error } = await platform
+    .from("platform_hub_announcements")
+    .select("id, title, summary, link_url, product_slugs, status, published_at, expires_at, created_by, updated_by, created_at, updated_at")
+    .eq("status", "published")
+    .lte("published_at", now)
+    .order("published_at", { ascending: false })
+    .limit(100);
+  if (error) throw new Error(`Could not load Product Hub announcements: ${error.message}`);
+  return (data ?? []).filter((announcement) =>
+    !announcement.expires_at || announcement.expires_at > now
+  ).slice(0, 20);
+}
+
+function getManagedAssetUrl(platform: ReturnType<typeof createPlatformAdminClient>, value: unknown): string | null {
+  if (typeof value !== "string" || !/^product-hub\/[a-z0-9/-]+\.(?:jpg|png|svg|webp)$/.test(value)) return null;
+  return platform.storage.from("platform-assets").getPublicUrl(value).data.publicUrl;
+}
+
+export async function getProductHubBranding(): Promise<ProductHubBranding> {
+  const platform = createPlatformAdminClient();
+  const [{ data, error }, { data: products, error: productsError }] = await Promise.all([
+    platform
+      .from("platform_settings")
+      .select("value")
+      .eq("key", "product_hub_branding")
+      .maybeSingle(),
+    platform.from("platform_products").select("slug, name"),
+  ]);
+  if (error) throw new Error(`Could not load Product Hub appearance settings: ${error.message}`);
+  if (productsError) throw new Error(`Could not load product display names: ${productsError.message}`);
+
+  const value = data?.value ?? {};
+  const productPaths = value.product_image_paths && typeof value.product_image_paths === "object" && !Array.isArray(value.product_image_paths)
+    ? value.product_image_paths as Record<string, unknown>
+    : {};
+  const productCardBackgroundPaths = value.product_card_background_paths
+    && typeof value.product_card_background_paths === "object"
+    && !Array.isArray(value.product_card_background_paths)
+    ? value.product_card_background_paths as Record<string, unknown>
+    : {};
+  const productCardBackgroundEnabledValues = value.product_card_background_enabled
+    && typeof value.product_card_background_enabled === "object"
+    && !Array.isArray(value.product_card_background_enabled)
+    ? value.product_card_background_enabled as Record<string, unknown>
+    : {};
+  const productImageUrls: Partial<Record<PlatformProductSlug, string>> = {};
+  const productCardBackgroundImageUrls: Partial<Record<PlatformProductSlug, string>> = {};
+  const productCardBackgroundEnabled: Partial<Record<PlatformProductSlug, boolean>> = {};
+  const productNames = { ...PLATFORM_PRODUCT_LABELS };
+  for (const product of products ?? []) {
+    if (isPlatformProductSlug(product.slug) && product.name.trim()) {
+      productNames[product.slug] = product.name.trim();
+    }
+  }
+  for (const slug of PRODUCT_SLUGS) {
+    const url = getManagedAssetUrl(platform, productPaths[slug]);
+    if (url) productImageUrls[slug] = url;
+    const backgroundUrl = getManagedAssetUrl(platform, productCardBackgroundPaths[slug]);
+    if (backgroundUrl) productCardBackgroundImageUrls[slug] = backgroundUrl;
+    productCardBackgroundEnabled[slug] = productCardBackgroundEnabledValues[slug] === false
+      ? false
+      : Boolean(backgroundUrl);
+  }
+
+  return {
+    heroArtworkUrl: getManagedAssetUrl(platform, value.hero_storage_path),
+    aboutImageUrl: getManagedAssetUrl(platform, value.about_storage_path),
+    growthCardImageUrl: getManagedAssetUrl(platform, value.growth_card_storage_path),
+    productImageUrls,
+    productCardBackgroundImageUrls,
+    productCardBackgroundEnabled,
+    productNames,
+    themeKey: isPlatformThemeKey(value.theme_key) ? value.theme_key : DEFAULT_PLATFORM_THEME_KEY,
+    darkThemeEnabled: value.dark_theme_enabled === true,
+    darkSurfaceStyle: value.dark_surface_style === "transparent" ? "transparent" : "opaque",
+  };
 }
 
 export async function getPublishedPlatformProducts() {

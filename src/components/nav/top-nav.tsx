@@ -3,15 +3,22 @@
 import { useState, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Search, Bell, Sun, Moon, ChevronDown, Check, LogOut, Settings, Package, CheckCircle2, MapPin, MessageSquare, Building2, Coins, ShoppingCart, PanelLeftClose, PanelLeftOpen, Menu, Gauge, Users, CalendarDays } from "lucide-react";
+import { Search, Bell, Sun, Moon, ChevronDown, Check, LogOut, Settings, Package, CheckCircle2, MapPin, MessageSquare, Building2, Coins, ShoppingCart, PanelLeftClose, PanelLeftOpen, Menu, Gauge, Users, CalendarDays, Contrast } from "lucide-react";
 import { CommandBar } from "./command-bar";
 import { RefreshButton } from "@/components/refresh-button";
-import { useAppStore, THEMES, type ThemeKey } from "@/store/useAppStore";
+import { useAppStore, THEMES, type DarkStyleKey, type ThemeKey } from "@/store/useAppStore";
 import { useAccountingStore } from "@/lib/accounting/accounting-store";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/sales/format";
 import { formatOrganizationExpiryDate } from "@/lib/organization-access-expiry";
 import type { OrganizationUsageSummary } from "@/lib/organizations/usage-summary";
+import {
+  getProductNavigationItems,
+  getProductNavigationScope,
+  getProductScopedHref,
+  getVisibleNavigationChildren,
+} from "@/lib/product-navigation";
+import { NAV_ITEMS } from "./sidebar";
 
 const THEME_OPTIONS: { key: ThemeKey; label: string }[] = [
   { key: "fintech", label: "Fintech Blue" },
@@ -38,14 +45,20 @@ interface NotificationItem {
   location_id: string | null;
 }
 
-export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: initialUserName, userEmail: initialUserEmail, avatarUrl: initialAvatarUrl, userRole, allowedLocationIds = [], canViewAllBranches = false, canChangeTheme = false, organizationUsage, organizationAccessExpiresAt, onOpenMobileSidebar }: { userId: string; orgId: string; currency: string; orgName: string; logoUrl?: string | null; userName?: string | null; userEmail: string; avatarUrl?: string | null; userRole?: string | null; allowedLocationIds?: string[]; canViewAllBranches?: boolean; canChangeTheme?: boolean; organizationUsage: OrganizationUsageSummary | null; organizationAccessExpiresAt: string | null; onOpenMobileSidebar: () => void }) {
-  const { activeTheme, setTheme, darkMode, setDarkMode, commandBarOpen, setCommandBarOpen, sidebarCollapsed, toggleSidebar } = useAppStore();
+export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: initialUserName, userEmail: initialUserEmail, avatarUrl: initialAvatarUrl, darkStyle: initialDarkStyle = "think-sales", userRole, allowedLocationIds = [], canViewAllBranches = false, canChangeTheme = false, workspaceHubAppearanceLocked = false, organizationUsage: initialOrganizationUsage, organizationAccessExpiresAt, enabledModules, educationCampuses = [], onOpenMobileSidebar }: { userId: string; orgId: string; currency: string; orgName: string; logoUrl?: string | null; userName?: string | null; userEmail: string; avatarUrl?: string | null; darkStyle?: DarkStyleKey; userRole?: string | null; allowedLocationIds?: string[]; canViewAllBranches?: boolean; canChangeTheme?: boolean; workspaceHubAppearanceLocked?: boolean; organizationUsage: OrganizationUsageSummary | null; organizationAccessExpiresAt: string | null; enabledModules?: string[]; educationCampuses?: Array<{ id: string; name: string }>; onOpenMobileSidebar: () => void }) {
+  const { activeTheme, setTheme, darkMode, setDarkMode, darkStyle, setDarkStyle, commandBarOpen, setCommandBarOpen, sidebarCollapsed, toggleSidebar } = useAppStore();
   const theme   = THEMES[activeTheme];
   const sidebar = theme.sidebar;
   const topbar  = theme.topbar;
   const router  = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const productScope = getProductNavigationScope(pathname);
 
   const [showThemes,        setShowThemes]        = useState(false);
+  const [showDarkStyles,    setShowDarkStyles]    = useState(false);
+  const [darkStyleError,    setDarkStyleError]    = useState("");
+  const [savingDarkStyle,   setSavingDarkStyle]   = useState(false);
   const [showUser,          setShowUser]          = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showOrganizationInfo, setShowOrganizationInfo] = useState(false);
@@ -57,6 +70,7 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
   const [unreadCount,       setUnreadCount]       = useState(0);
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const [branchOptions,     setBranchOptions]     = useState<Array<{ id: string; name: string }>>([]);
+  const [organizationUsage, setOrganizationUsage] = useState<OrganizationUsageSummary | null>(initialOrganizationUsage);
   const [currencyOptions,   setCurrencyOptions]   = useState<Array<{ code: string; label: string }>>([]);
   const [popupNotification, setPopupNotification] = useState<NotificationItem | null>(null);
   const previousNotificationIds = useRef<Set<string>>(new Set());
@@ -72,6 +86,39 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
     document.documentElement.classList.toggle("dark", darkMode);
     document.documentElement.style.colorScheme = darkMode ? "dark" : "light";
   }, [darkMode]);
+
+  useEffect(() => {
+    document.documentElement.dataset.darkStyle = darkStyle;
+  }, [darkStyle]);
+
+  useEffect(() => {
+    setDarkStyle(initialDarkStyle);
+  }, [initialDarkStyle, setDarkStyle]);
+
+  const chooseDarkStyle = async (style: DarkStyleKey) => {
+    if (savingDarkStyle || style === darkStyle) {
+      setShowDarkStyles(false);
+      return;
+    }
+    const previousStyle = darkStyle;
+    setDarkStyle(style);
+    setSavingDarkStyle(true);
+    setDarkStyleError("");
+    try {
+      const { error } = await createClient()
+        .from("profiles")
+        .update({ ui_preferences: { dark_style: style } })
+        .eq("id", userId);
+      if (error) throw error;
+      setShowDarkStyles(false);
+    } catch (error) {
+      setDarkStyle(previousStyle);
+      console.error("Dark-mode style preference could not be saved:", error);
+      setDarkStyleError("Could not save this preference. Please try again.");
+    } finally {
+      setSavingDarkStyle(false);
+    }
+  };
 
   useEffect(() => {
     const supabase = createClient();
@@ -122,61 +169,86 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
         if (!cancelled) console.error("Notifications could not be refreshed:", error);
       }
     };
-    const loadInitialData = async () => {
+    const loadShellContext = async () => {
       try {
-        let notificationQuery = supabase
-          .from("notifications")
-          .select("id, title, message, type, is_read, entity_id, created_at, location_id")
-          .eq("org_id", orgId)
-          .order("created_at", { ascending: false })
-          .limit(20);
-        if (!canViewAllBranches) {
-          const visibleLocations = allowedLocationIds.length
-            ? `,location_id.in.(${allowedLocationIds.join(",")})`
-            : "";
-          notificationQuery = notificationQuery.or(`user_id.eq.${userId}${visibleLocations}`);
-        }
-        const [locationResult, notificationResult] = await Promise.all([
-          supabase.from("business_locations").select("id, name").eq("org_id", orgId).eq("is_active", true).order("name"),
-          notificationQuery,
+        const [contextResponse, notificationResponse] = await Promise.all([
+          fetch(`/api/dashboard/shell-context?product=${encodeURIComponent(productScope)}`, {
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+          }),
+          (() => {
+            let query = supabase
+              .from("notifications")
+              .select("id, title, message, type, is_read, entity_id, created_at, location_id")
+              .eq("org_id", orgId)
+              .order("created_at", { ascending: false })
+              .limit(20);
+            if (!canViewAllBranches) {
+              const visibleLocations = allowedLocationIds.length
+                ? `,location_id.in.(${allowedLocationIds.join(",")})`
+                : "";
+              query = query.or(`user_id.eq.${userId}${visibleLocations}`);
+            }
+            return query;
+          })(),
         ]);
-        if (locationResult.error) throw locationResult.error;
-        if (notificationResult.error) throw notificationResult.error;
+        if (!contextResponse.ok) throw new Error(`Shell context could not be loaded (${contextResponse.status}).`);
+        if (notificationResponse.error) throw notificationResponse.error;
         if (cancelled) return;
         setUserName(initialUserName ?? "");
         setAvatarUrl(initialAvatarUrl ?? null);
+        const contextData = await contextResponse.json() as {
+          usage: OrganizationUsageSummary | null;
+          campuses: Array<{ id: string; name: string }>;
+          locations: Array<{ id: string; name: string }>;
+        };
+        setOrganizationUsage(contextData.usage);
+        const availableLocations = productScope === "think-education"
+          ? contextData.campuses
+          : contextData.locations;
         const options = canViewAllBranches
-          ? (locationResult.data ?? [])
-          : (locationResult.data ?? []).filter((location) => allowedLocationIds.includes(location.id));
+          ? availableLocations
+          : availableLocations.filter((location) => allowedLocationIds.includes(location.id));
         setBranchOptions(options);
-        const selectedBranch = useAccountingStore.getState().currentBranch;
-        const masterLocationId = document.cookie.split("; ").find((item) => item.startsWith("master_location_id="))?.split("=")[1];
+        const productCookie = `master_location_id_${productScope}=`;
+        const productCookieValue = document.cookie.split("; ").find((item) => item.startsWith(productCookie))?.slice(productCookie.length);
+        const legacyCookieValue = productScope === "thinksales-erp"
+          ? document.cookie.split("; ").find((item) => item.startsWith("master_location_id="))?.split("=")[1]
+          : undefined;
+        const masterLocationId = productCookieValue ?? legacyCookieValue;
         const masterLocation = options.find((location) => location.id === decodeURIComponent(masterLocationId ?? ""));
         if (masterLocation) {
           useAccountingStore.getState().setBranch(masterLocation.name);
-        } else if (!canViewAllBranches && selectedBranch === "all" && options.length > 0) {
+        } else if (productCookieValue !== undefined) {
+          useAccountingStore.getState().setBranch("all");
+        } else if (!canViewAllBranches && productScope === "thinksales-erp" && options.length === 1) {
           useAccountingStore.getState().setBranch(options[0].name);
-        } else if (selectedBranch !== "all" && options.length > 0 && !options.some((location) => location.name === selectedBranch)) {
-          useAccountingStore.getState().setBranch(options[0].name);
+        } else {
+          useAccountingStore.getState().setBranch("all");
         }
         if (currency) {
           setCurrencyOptions([{ code: currency, label: currency }]);
           useAccountingStore.getState().setCurrency(currency);
         }
-        applyNotifications((notificationResult.data ?? []) as NotificationItem[]);
+        applyNotifications((notificationResponse.data ?? []) as NotificationItem[]);
       } catch (error) {
         if (!cancelled) console.error("Navigation user data could not be loaded:", error);
       }
     };
-    void loadInitialData();
-    const refreshTimer = window.setInterval(() => {
+    void loadShellContext();
+    const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") void loadNotifications();
-    }, 15000);
+    };
+    const refreshTimer = window.setInterval(() => {
+      refreshWhenVisible();
+    }, 30000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       cancelled = true;
       window.clearInterval(refreshTimer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [initialUserName, initialAvatarUrl, userId, orgId, currency, allowedLocationKey, allowedLocationIds, canViewAllBranches]);
+  }, [initialUserName, initialAvatarUrl, userId, orgId, currency, allowedLocationKey, canViewAllBranches, productScope]);
 
   const initials = userName
     ? userName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)
@@ -197,25 +269,76 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
   };
 
   const { currentBranch, setBranch, currentCurrency, setCurrency } = useAccountingStore();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const productItems = getProductNavigationItems(NAV_ITEMS, productScope);
+  const visibleProductItems = productItems.filter((item) =>
+    item.alwaysVisible || !enabledModules || enabledModules.includes(item.label)
+  );
+  const thinkSalesPosEnabled = productScope === "thinksales-erp" && visibleProductItems.some((item) => item.label === "POS");
+  const restaurantNavigation = productScope === "restaurant"
+    ? visibleProductItems.find((item) => item.label === "Restaurant")
+    : undefined;
+  const restaurantPosEnabled = restaurantNavigation
+    ? getVisibleNavigationChildren(restaurantNavigation.children, restaurantNavigation.label, enabledModules)
+      .some((child) => child.label === "Restaurant POS")
+    : false;
+  const posHref = thinkSalesPosEnabled
+    ? getProductScopedHref(pathname, "/pos")
+    : restaurantPosEnabled
+      ? getProductScopedHref(pathname, "/restaurant/pos")
+      : null;
+  const canSelectBranches = branchOptions.length > 1 || (canViewAllBranches && branchOptions.length > 0);
+  const canSelectAllProductBranches = branchOptions.length > 1 || canViewAllBranches;
+  const branchAllLabel = productScope === "think-education"
+    ? "All Campuses"
+    : productScope === "restaurant"
+      ? "All Locations"
+      : productScope === "think-service-repairs"
+        ? "All Service Locations"
+        : "All Branches";
+  const canUseCommandBar = visibleProductItems.some((item) =>
+    Boolean(getProductScopedHref(pathname, item.href))
+    || getVisibleNavigationChildren(item.children, item.label, enabledModules)
+      .some((child) => Boolean(getProductScopedHref(pathname, child.href)))
+  );
+  const communicationHref = visibleProductItems.flatMap((item) => {
+    const children = getVisibleNavigationChildren(item.children, item.label, enabledModules);
+    return [
+      ...(item.label.toLowerCase().includes("communication") ? [item.href] : []),
+      ...children
+        .filter((child) => child.label.toLowerCase().includes("communication"))
+        .map((child) => child.href),
+    ];
+  }).map((href) => getProductScopedHref(pathname, href)).find((href) => Boolean(href)) ?? null;
+  const isPosActive = Boolean(posHref && pathname === posHref);
   const [showBranches, setShowBranches] = useState(false);
   const [showCurrencies, setShowCurrencies] = useState(false);
   const organizationInfoOpen = showOrganizationInfo || hoverOrganizationInfo;
 
   const selectBranch = (branch: { id: string; name: string } | null) => {
     setBranch(branch?.name ?? "all");
-    if (branch) document.cookie = `master_location_id=${encodeURIComponent(branch.id)}; path=/; max-age=31536000; samesite=lax`;
-    else document.cookie = "master_location_id=; path=/; max-age=0; samesite=lax";
+    if (branch) {
+      document.cookie = `master_location_id_${productScope}=${encodeURIComponent(branch.id)}; path=/; max-age=31536000; samesite=lax`;
+      if (productScope === "thinksales-erp") {
+        document.cookie = `master_location_id=${encodeURIComponent(branch.id)}; path=/; max-age=31536000; samesite=lax`;
+      }
+    } else {
+      document.cookie = `master_location_id_${productScope}=; path=/; max-age=0; samesite=lax`;
+      if (productScope === "thinksales-erp") {
+        document.cookie = "master_location_id=; path=/; max-age=0; samesite=lax";
+      }
+    }
     const params = new URLSearchParams(searchParams.toString());
-    if (branch) params.set("location", branch.id);
-    else params.delete("location");
+    const filterKey = productScope === "think-education" ? "branch" : "location";
+    params.delete(filterKey === "branch" ? "location" : "branch");
+    if (branch) params.set(filterKey, branch.id);
+    else params.delete(filterKey);
     router.replace(`${pathname}${params.toString() ? `?${params.toString()}` : ""}`);
     setShowBranches(false);
   };
 
   // Global Ctrl+K / Ctrl+/ shortcut
   useEffect(() => {
+    if (!canUseCommandBar) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K" || e.key === "/")) {
         e.preventDefault();
@@ -224,11 +347,19 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setCommandBarOpen]);
+  }, [canUseCommandBar, setCommandBarOpen]);
+
+  const commandBarSearchLabel = productScope === "think-education"
+    ? "Search education pages, students, and staff"
+    : productScope === "restaurant"
+      ? "Search restaurant pages, menu, and orders"
+      : productScope === "think-service-repairs"
+        ? "Search service pages and jobs"
+        : "Search pages, customers, products, and transactions";
 
   return (
     <>
-    <CommandBar open={commandBarOpen} onClose={() => setCommandBarOpen(false)} />
+    {canUseCommandBar && <CommandBar open={commandBarOpen} onClose={() => setCommandBarOpen(false)} enabledModules={enabledModules} />}
     <header
       className="relative z-30 flex h-14 shrink-0 items-center gap-1 px-2 sm:gap-3 sm:px-5"
       style={{ background: topbar.background, borderBottom: `1px solid ${sidebar.borderColor}` }}
@@ -252,19 +383,20 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
         <Menu className="h-5 w-5" />
       </button>
       {/* Global search — anchored to the far left */}
-      <button
+      {canUseCommandBar && <button
         onClick={() => setCommandBarOpen(true)}
+        aria-label={commandBarSearchLabel}
         className="relative flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-xl border px-2 text-xs transition-all sm:w-[clamp(10rem,30vw,28rem)] sm:flex-none sm:px-3"
         style={{ borderColor: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.5)" }}
         onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = sidebar.hoverBackground; (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.8)"; }}
         onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "transparent"; (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.5)"; }}
       >
         <Search className="h-3.5 w-3.5 shrink-0 text-white/40" />
-        <span className="flex-1 text-left hidden sm:block truncate">Search anything... (accounts, transactions, reports...)</span>
+        <span className="flex-1 text-left hidden sm:block truncate">{commandBarSearchLabel}</span>
         <kbd className="hidden sm:flex items-center text-[10px] border rounded px-1.5 py-0.5 shrink-0 bg-white/5 border-white/20 text-white/50 font-mono">
           Ctrl + K
         </kbd>
-      </button>
+      </button>}
 
       {/* Organization branding — centered between search and actions */}
       <div className="hidden min-w-0 flex-1 md:block" />
@@ -275,17 +407,17 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
       <div className="hidden min-w-0 flex-1 md:block" />
 
       <RefreshButton className="hidden shrink-0 text-white/70 hover:bg-white/10 sm:flex" />
-      <Link
-        href="/pos"
+      {posHref && <Link
+        href={posHref}
         aria-label="Open POS"
         title="Open POS"
         className={`flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-all ${
-          pathname === "/pos" ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10"
+          isPosActive ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10"
         }`}
       >
         <ShoppingCart className="h-4 w-4" />
-        <span className="hidden sm:inline">POS</span>
-      </Link>
+        <span className="hidden sm:inline">{productScope === "restaurant" ? "Restaurant POS" : "POS"}</span>
+      </Link>}
       <div
         className="relative shrink-0"
         onMouseEnter={() => setHoverOrganizationInfo(true)}
@@ -297,7 +429,7 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
           aria-expanded={organizationInfoOpen}
           aria-controls="organization-capacity-popover"
           title="Organization capacity and expiry"
-          onClick={() => setShowOrganizationInfo((open) => !open)}
+          onClick={() => { setShowOrganizationInfo((open) => !open); setShowDarkStyles(false); }}
           className="flex h-8 w-8 items-center justify-center rounded-xl text-white/80 transition-colors hover:bg-white/10"
         >
           <Gauge className="h-4 w-4" />
@@ -347,14 +479,14 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
         )}
       </div>
       {/* Branch Selector */}
-      <div className="relative">
+      {canSelectBranches && <div className="relative">
         <button
           disabled={branchOptions.length === 0}
-          onClick={() => { setShowBranches(v => !v); setShowCurrencies(false); setShowThemes(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          onClick={() => { setShowBranches(v => !v); setShowCurrencies(false); setShowThemes(false); setShowDarkStyles(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
           className="flex shrink-0 items-center gap-1.5 h-8 px-1.5 sm:px-2.5 rounded-xl text-xs font-medium transition-all text-white/80 hover:bg-white/10"
         >
           <Building2 className="h-3.5 w-3.5 text-white/60" />
-          <span className="hidden sm:block">{branchOptions.length > 0 ? (currentBranch === "all" ? "All Branches" : currentBranch) : "No locations"}</span>
+          <span className="hidden sm:block">{currentBranch === "all" ? branchAllLabel : currentBranch}</span>
           <ChevronDown className="w-3 h-3 opacity-60" />
         </button>
         {showBranches && (
@@ -362,15 +494,15 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
             <div className="fixed inset-0 z-40" onClick={() => setShowBranches(false)} />
             <div className="absolute right-0 top-10 z-50 w-48 rounded-xl border bg-white shadow-2xl overflow-hidden dark:bg-slate-900 border-slate-200 dark:border-slate-800">
               <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Select Branch</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Select {productScope === "think-education" ? "Campus" : "Branch"}</p>
               </div>
               {branchOptions.length > 0 ? (
                 <>
-                {canViewAllBranches && <button
+                {canSelectAllProductBranches && <button
                   onClick={() => selectBranch(null)}
                   className="flex w-full items-center justify-between px-3 py-2 text-xs text-left hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
                 >
-                  <span>All Branches</span>
+                  <span>{branchAllLabel}</span>
                   {currentBranch === "all" && <Check className="h-3.5 w-3.5 text-blue-600" />}
                 </button>}
                 {branchOptions.map((branch) => (
@@ -390,12 +522,12 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
             </div>
           </>
         )}
-      </div>
+      </div>}
 
       {/* Currency Selector */}
       <div className="relative">
         <button
-          onClick={() => { setShowCurrencies(v => !v); setShowBranches(false); setShowThemes(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          onClick={() => { setShowCurrencies(v => !v); setShowBranches(false); setShowThemes(false); setShowDarkStyles(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
           className="flex shrink-0 items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all text-white/80 hover:bg-white/10"
         >
           <Coins className="h-3.5 w-3.5 text-white/60" />
@@ -426,10 +558,9 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
         )}
       </div>
 
-      {/* Theme picker */}
-      <div className="relative">
+      {!workspaceHubAppearanceLocked && <div className="relative">
         <button
-          onClick={() => { if (!canChangeTheme) return; setShowThemes(v => !v); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          onClick={() => { if (!canChangeTheme) return; setShowThemes(v => !v); setShowDarkStyles(false); setShowUser(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
           className="flex items-center gap-2 h-8 px-1.5 sm:px-3 rounded-xl text-xs font-semibold transition-all"
           style={{ color: "rgba(255,255,255,0.7)" }}
           onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = sidebar.hoverBackground }}
@@ -473,10 +604,9 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
             </div>
           </>
         )}
-      </div>
+      </div>}
 
-      {/* Dark mode */}
-      <button
+      {!workspaceHubAppearanceLocked && <button
         onClick={() => setDarkMode(!darkMode)}
         aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
         title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
@@ -486,12 +616,79 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
         onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "transparent" }}
       >
         {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-      </button>
+      </button>}
+
+      {!workspaceHubAppearanceLocked && <div className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            setShowDarkStyles((visible) => !visible);
+            setShowThemes(false);
+            setShowBranches(false);
+            setShowCurrencies(false);
+            setShowUser(false);
+            setShowNotifications(false);
+            setShowOrganizationInfo(false);
+            setDarkStyleError("");
+          }}
+          aria-label="Choose dark mode style"
+          aria-expanded={showDarkStyles}
+          title="Choose dark mode style"
+          className="flex h-8 items-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-all"
+          style={{ color: "rgba(255,255,255,0.7)" }}
+          onMouseEnter={(event) => { (event.currentTarget as HTMLElement).style.background = sidebar.hoverBackground }}
+          onMouseLeave={(event) => { (event.currentTarget as HTMLElement).style.background = "transparent" }}
+        >
+          <Contrast className="h-4 w-4" />
+          <span className="hidden lg:block">{darkStyle === "think-service" ? "Dark-Transparent" : "Dark-Opaque"}</span>
+          <ChevronDown className="hidden h-3 w-3 opacity-60 lg:block" />
+        </button>
+        {showDarkStyles && (
+          <>
+            <button
+              type="button"
+              aria-label="Close dark mode style menu"
+              className="fixed inset-0 z-40 cursor-default"
+              onClick={() => setShowDarkStyles(false)}
+            />
+            <div className="absolute right-0 top-10 z-50 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="border-b border-slate-100 px-3 py-2.5 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Dark mode style</p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Choose the look used across your account.</p>
+              </div>
+              {([
+                { key: "think-sales", label: "Dark-Opaque", description: "Solid dark surfaces with minimal borders" },
+                { key: "think-service", label: "Dark-Transparent", description: "Transparent dark surfaces with visible borders" },
+              ] as const).map((option) => {
+                const isActive = darkStyle === option.key;
+                return (
+                  <button
+                    key={option.key}
+                    type="button"
+                    disabled={savingDarkStyle}
+                    onClick={() => void chooseDarkStyle(option.key)}
+                    className="flex w-full items-center justify-between px-3 py-2.5 text-left transition-colors hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60 dark:hover:bg-slate-800"
+                    aria-pressed={isActive}
+                  >
+                    <span>
+                      <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">{option.label}</span>
+                      <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-slate-400">{option.description}</span>
+                    </span>
+                    {isActive && <Check className="ml-3 h-4 w-4 shrink-0 text-blue-600" />}
+                  </button>
+                );
+              })}
+              {savingDarkStyle && <p className="px-3 pb-2 text-[11px] text-slate-500 dark:text-slate-400">Saving preference...</p>}
+              {darkStyleError && <p role="alert" className="px-3 pb-3 text-xs text-rose-600 dark:text-rose-400">{darkStyleError}</p>}
+            </div>
+          </>
+        )}
+      </div>}
 
       {/* Notifications Popover */}
       <div className="relative">
         <button
-          onClick={() => { setShowNotifications(v => !v); setShowUser(false); setShowThemes(false); setShowOrganizationInfo(false); }}
+          onClick={() => { setShowNotifications(v => !v); setShowUser(false); setShowThemes(false); setShowDarkStyles(false); setShowOrganizationInfo(false); }}
           className="relative flex h-8 w-8 items-center justify-center rounded-xl transition-all text-white/70 hover:bg-white/10"
         >
           <Bell className="h-4 w-4" />
@@ -523,9 +720,9 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
       </div>
 
       {/* Messages Icon */}
-      <div className="relative">
+      {communicationHref && <div className="relative">
         <button
-          onClick={() => router.push("/communication")}
+          onClick={() => router.push(communicationHref)}
           className="relative hidden h-8 w-8 items-center justify-center rounded-xl transition-all text-white/70 hover:bg-white/10 sm:flex"
         >
           <MessageSquare className="h-4 w-4" />
@@ -535,12 +732,12 @@ export function TopNav({ userId, orgId, currency, orgName, logoUrl, userName: in
             </span>
           )}
         </button>
-      </div>
+      </div>}
 
       {/* User profile menu */}
       <div className="relative">
         <button
-          onClick={() => { setShowUser(v => !v); setShowThemes(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
+          onClick={() => { setShowUser(v => !v); setShowThemes(false); setShowDarkStyles(false); setShowNotifications(false); setShowOrganizationInfo(false); }}
           className="flex items-center gap-1 sm:gap-2.5 h-9 px-1 sm:px-2 rounded-xl transition-all hover:bg-white/10"
         >
           {avatarUrl ? (

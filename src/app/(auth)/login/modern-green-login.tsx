@@ -34,12 +34,12 @@ export function LoginArtwork({ url, className, poster = "/login/modern-green-art
   }, []);
 
   if (!isVideo) {
-    return <img src={url} alt="ThinkSales Pro login artwork" className={className} style={style} />;
+    return <img src={url} alt="Think Digital Solutions login artwork" className={className} style={style} />;
   }
 
   return (
     <video
-      aria-label="ThinkSales Pro login artwork"
+      aria-label="Think Digital Solutions login artwork"
       className={className}
       style={style}
       autoPlay={!reducedMotion}
@@ -85,7 +85,7 @@ function ModernGreenForm({ organizationName, preview, systemLogoUrl, loginFormTr
         submissionInProgress.current = false;
         return;
       }
-      router.replace(searchParams.get("next") ?? "/dashboard");
+      router.replace(searchParams.get("next") ?? "/product-hub");
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to sign in. Please try again.");
@@ -103,7 +103,7 @@ function ModernGreenForm({ organizationName, preview, systemLogoUrl, loginFormTr
       const supabase = createClient();
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider,
-        options: { redirectTo: `${window.location.origin}/auth/callback?next=${searchParams.get("next") ?? "/dashboard"}` },
+        options: { redirectTo: `${window.location.origin}/auth/callback?next=${searchParams.get("next") ?? "/product-hub"}` },
       });
       if (oauthError) throw oauthError;
     } catch (cause) {
@@ -114,12 +114,12 @@ function ModernGreenForm({ organizationName, preview, systemLogoUrl, loginFormTr
   }
 
   return (
-    <div className="modern-login-form-shell flex min-h-[inherit] items-center justify-center px-3 py-3 sm:px-6 lg:px-8">
+    <div className="modern-login-form-shell flex min-h-0 w-full items-center justify-center px-3 py-3 sm:px-6 lg:px-8">
       <div className={`modern-login-card login-card-enter login-neumorphic-card w-full max-w-[540px] rounded-[28px] px-7 py-9 sm:px-11 sm:py-12 ${loginFormTransparent ? "login-neumorphic-card-transparent" : ""}`}>
         <div className="flex flex-col items-center text-center">
           <div className="modern-login-logo login-logo-enter login-neumorphic-logo flex h-[76px] w-[76px] items-center justify-center rounded-[24px] p-2">
             {systemLogoUrl ? (
-              <img src={systemLogoUrl} alt="ThinkSales system logo" className="h-full w-full rounded-xl object-contain" />
+              <img src={systemLogoUrl} alt="Think Digital Solutions system logo" className="h-full w-full rounded-xl object-contain" />
             ) : (
               <svg viewBox="0 0 42 42" className="h-8 w-8 text-emerald-700" fill="none" aria-hidden="true">
                 <rect x="7" y="19" width="7" height="15" rx="1.5" fill="currentColor" />
@@ -130,7 +130,7 @@ function ModernGreenForm({ organizationName, preview, systemLogoUrl, loginFormTr
           </div>
           <h1 className="modern-login-title mt-4 text-3xl font-bold tracking-tight text-slate-900">Welcome back!</h1>
           <p className="modern-login-subtitle mt-2 text-sm text-slate-500">
-            Sign in to your {organizationName ? `${organizationName} ` : ""}ThinkSales Pro account.
+            Sign in to your {organizationName ? `${organizationName} ` : ""}Think Digital Solutions account.
           </p>
         </div>
 
@@ -244,6 +244,7 @@ export function ModernGreenLogin({
   backgroundArtworkUrl = null,
   backgroundArtworkVisibility = 100,
   loginFormTransparent = false,
+  loginFormBackgroundMode = "light",
 }: {
   organizationName?: string | null;
   preview?: boolean;
@@ -252,9 +253,10 @@ export function ModernGreenLogin({
   backgroundArtworkUrl?: string | null;
   backgroundArtworkVisibility?: number;
   loginFormTransparent?: boolean;
+  loginFormBackgroundMode?: "light" | "dark";
 }) {
   const [systemLogoUrl, setSystemLogoUrl] = useState<string | null>(null);
-  const pageHeight = preview ? "min-h-[680px]" : "min-h-[100dvh]";
+  const pageHeight = preview ? "min-h-[680px] modern-login-preview" : "modern-login-viewport";
   const previewWidth = preview ? device === "mobile" ? "mx-auto max-w-[390px]" : device === "tablet" ? "mx-auto max-w-[900px]" : "w-full" : "w-full";
   const splitLayout = !preview || device !== "mobile";
 
@@ -288,21 +290,23 @@ export function ModernGreenLogin({
             />
           </div>
         </section>
-        <section className="login-neumorphic-panel modern-login-form-panel relative flex min-h-[inherit] min-w-0 flex-col overflow-hidden">
-          {backgroundArtworkUrl && (
-            <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
-              <LoginArtwork
-                url={backgroundArtworkUrl}
-                showControlsWhenReducedMotion={false}
-                className="absolute inset-0 h-full w-full object-cover"
-                style={{ opacity: backgroundArtworkVisibility / 100 }}
-              />
-              <div
-                className="absolute inset-0 bg-white dark:bg-slate-950"
-                style={{ opacity: ((100 - backgroundArtworkVisibility) / 100) * 0.45 }}
-              />
-            </div>
-          )}
+        <section className={`login-neumorphic-panel modern-login-form-panel login-background-mode-${loginFormBackgroundMode} relative flex min-h-0 min-w-0 flex-col overflow-hidden`}>
+          <div className="pointer-events-none absolute inset-3 z-0 overflow-hidden rounded-2xl border border-white/90 shadow-[0_8px_32px_rgba(15,23,42,0.08)] sm:inset-4 lg:inset-5" aria-hidden="true">
+            {backgroundArtworkUrl && (
+              <>
+                <LoginArtwork
+                  url={backgroundArtworkUrl}
+                  showControlsWhenReducedMotion={false}
+                  className="absolute inset-0 h-full w-full object-cover"
+                  style={{ opacity: backgroundArtworkVisibility / 100 }}
+                />
+                <div
+                  className={`absolute inset-0 ${loginFormBackgroundMode === "dark" ? "bg-slate-950" : "bg-white"}`}
+                  style={{ opacity: ((100 - backgroundArtworkVisibility) / 100) * 0.45 }}
+                />
+              </>
+            )}
+          </div>
           <div className="modern-login-bubbles" aria-hidden="true">
             <span className="modern-login-bubble modern-login-bubble-one" />
             <span className="modern-login-bubble modern-login-bubble-two" />
@@ -323,7 +327,7 @@ export function ModernGreenLogin({
               />
             </Suspense>
           </div>
-          <p className="modern-login-copyright relative z-10 pb-4 text-center text-[11px] text-slate-400">© {new Date().getFullYear()} ThinkSales Pro. All rights reserved.</p>
+          <p className="modern-login-copyright relative z-10 pb-4 text-center text-[11px] text-slate-400">© {new Date().getFullYear()} Think Digital Solutions. All rights reserved.</p>
         </section>
       </div>
     </main>

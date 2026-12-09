@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { BarcodeGraphic } from "@/components/inventory/barcode-graphic";
 import { assignBarcodeToProduct } from "@/app/(dashboard)/inventory/actions";
 import { formatMoney } from "@/lib/currency";
+import { findExactProductMatch } from "@/lib/inventory/barcode-search";
 
 export interface BarcodeLabelProduct {
   id: string;
@@ -113,6 +114,7 @@ export function BarcodeLabelsPage({
   canGenerateBarcodes: boolean;
 }) {
   const router = useRouter();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [brand, setBrand] = useState("all");
@@ -151,6 +153,12 @@ export function BarcodeLabelsPage({
     showPrice: true,
     showBarcodeValue: true,
   });
+
+  useEffect(() => {
+    if (searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+  }, []);
 
   const categories = useMemo(() => [...new Set(products.map((product) => product.category).filter((value): value is string => Boolean(value)))].sort(), [products]);
   const brands = useMemo(() => [...new Set(products.map((product) => product.brand).filter((value): value is string => Boolean(value)))].sort(), [products]);
@@ -195,6 +203,28 @@ export function BarcodeLabelsPage({
       else next.add(id);
       return next;
     });
+  }
+
+  function applyFiltersFromInputs(nextSearch = search, nextCategory = category, nextBrand = brand, nextLocation = location, nextStockStatus = stockStatusFilter, nextBarcodeStatus = barcodeStatus, nextProductStatus = productStatus) {
+    const normalized = nextSearch.trim();
+    const nextFilters = {
+      search: normalized,
+      category: nextCategory,
+      brand: nextBrand,
+      location: nextLocation,
+      stockStatus: nextStockStatus,
+      barcodeStatus: nextBarcodeStatus,
+      productStatus: nextProductStatus,
+    };
+    setAppliedFilters(nextFilters);
+    setPage(1);
+
+    if (!normalized) return;
+    const exactMatch = findExactProductMatch(products, normalized);
+    if (exactMatch) {
+      setSelected(new Set([exactMatch.id]));
+      setPreviewId(exactMatch.id);
+    }
   }
 
   function toggleAllFiltered() {
@@ -248,6 +278,7 @@ export function BarcodeLabelsPage({
       productStatus: "all",
     });
     setPage(1);
+    setSelected(new Set());
   }
 
   function printLabels(targetProducts = labelsToPrint) {
@@ -321,16 +352,44 @@ export function BarcodeLabelsPage({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(180px,1.6fr)_repeat(5,minmax(110px,1fr))_auto_auto]">
           <label className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search by product name, SKU or barcode..." className={`${inputClass} w-full pl-9`} />
+            <input ref={searchInputRef} value={search} onChange={(event) => {
+              const nextSearch = event.target.value;
+              setSearch(nextSearch);
+              applyFiltersFromInputs(nextSearch, category, brand, location, stockStatusFilter, barcodeStatus, productStatus);
+            }} placeholder="Search by product name, SKU or barcode..." className={`${inputClass} w-full pl-9`} />
           </label>
-          <select value={category} onChange={(event) => { setCategory(event.target.value); setPage(1); }} className={optionClass}><option value="all">All Categories</option>{categories.map((value) => <option key={value}>{value}</option>)}</select>
-          <select value={brand} onChange={(event) => { setBrand(event.target.value); setPage(1); }} className={optionClass}><option value="all">All Brands</option>{brands.map((value) => <option key={value}>{value}</option>)}</select>
-          <select value={location} onChange={(event) => { setLocation(event.target.value); setPage(1); }} className={optionClass}><option value="all">All Branches</option>{locations.map((value) => <option key={value.id} value={value.id}>{value.name}</option>)}</select>
-          <select value={stockStatusFilter} onChange={(event) => { setStockStatusFilter(event.target.value); setPage(1); }} className={optionClass}><option value="all">All Stock Status</option><option>In Stock</option><option>Low Stock</option><option>Out of Stock</option></select>
-          <select value={barcodeStatus} onChange={(event) => { setBarcodeStatus(event.target.value); setPage(1); }} className={optionClass}><option value="all">All Barcodes</option><option value="has">Barcode Saved</option><option value="missing">Missing Barcode</option></select>
-          <select value={productStatus} onChange={(event) => { setProductStatus(event.target.value); setPage(1); }} className={optionClass}><option value="all">All Product Status</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          <select value={category} onChange={(event) => {
+            const nextCategory = event.target.value;
+            setCategory(nextCategory);
+            applyFiltersFromInputs(search, nextCategory, brand, location, stockStatusFilter, barcodeStatus, productStatus);
+          }} className={optionClass}><option value="all">All Categories</option>{categories.map((value) => <option key={value}>{value}</option>)}</select>
+          <select value={brand} onChange={(event) => {
+            const nextBrand = event.target.value;
+            setBrand(nextBrand);
+            applyFiltersFromInputs(search, category, nextBrand, location, stockStatusFilter, barcodeStatus, productStatus);
+          }} className={optionClass}><option value="all">All Brands</option>{brands.map((value) => <option key={value}>{value}</option>)}</select>
+          <select value={location} onChange={(event) => {
+            const nextLocation = event.target.value;
+            setLocation(nextLocation);
+            applyFiltersFromInputs(search, category, brand, nextLocation, stockStatusFilter, barcodeStatus, productStatus);
+          }} className={optionClass}><option value="all">All Branches</option>{locations.map((value) => <option key={value.id} value={value.id}>{value.name}</option>)}</select>
+          <select value={stockStatusFilter} onChange={(event) => {
+            const nextStockStatus = event.target.value;
+            setStockStatusFilter(nextStockStatus);
+            applyFiltersFromInputs(search, category, brand, location, nextStockStatus, barcodeStatus, productStatus);
+          }} className={optionClass}><option value="all">All Stock Status</option><option>In Stock</option><option>Low Stock</option><option>Out of Stock</option></select>
+          <select value={barcodeStatus} onChange={(event) => {
+            const nextBarcodeStatus = event.target.value;
+            setBarcodeStatus(nextBarcodeStatus);
+            applyFiltersFromInputs(search, category, brand, location, stockStatusFilter, nextBarcodeStatus, productStatus);
+          }} className={optionClass}><option value="all">All Barcodes</option><option value="has">Barcode Saved</option><option value="missing">Missing Barcode</option></select>
+          <select value={productStatus} onChange={(event) => {
+            const nextProductStatus = event.target.value;
+            setProductStatus(nextProductStatus);
+            applyFiltersFromInputs(search, category, brand, location, stockStatusFilter, barcodeStatus, nextProductStatus);
+          }} className={optionClass}><option value="all">All Product Status</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
           <Button type="button" variant="outline" size="sm" onClick={resetFilters} className="h-9 gap-1.5"><RotateCcw className="h-3.5 w-3.5" />Reset</Button>
-          <Button type="button" size="sm" onClick={() => { setAppliedFilters({ search, category, brand, location, stockStatus: stockStatusFilter, barcodeStatus, productStatus }); setPage(1); }} className="h-9 gap-1.5 bg-blue-600 text-white hover:bg-blue-700"><Filter className="h-3.5 w-3.5" />Apply Filters</Button>
+          <Button type="button" size="sm" onClick={() => applyFiltersFromInputs(search, category, brand, location, stockStatusFilter, barcodeStatus, productStatus)} className="h-9 gap-1.5 bg-blue-600 text-white hover:bg-blue-700"><Filter className="h-3.5 w-3.5" />Apply Filters</Button>
         </div>
       </section>
 

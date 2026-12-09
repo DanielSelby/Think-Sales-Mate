@@ -1,6 +1,6 @@
-# SalesMate ERP
+# Think Digital Solutions
 
-SalesMate ERP is a multi-tenant business application built with Next.js 16,
+Think Digital Solutions is a multi-tenant business application built with Next.js 16,
 React, TypeScript, Tailwind CSS, and Supabase. Organizations can manage sales,
 inventory, point of sale, purchasing, expenses, accounting, staff, and related
 business workflows from one application.
@@ -179,10 +179,27 @@ Before deploying the code that uses product subscriptions, apply
 `supabase/platform-migrations/0014_product_entitlements.sql` to the separate
 Platform Admin database, then apply
 `supabase/migrations/20261102100000_product_entitlement_projection.sql` to the
-application database. The Platform Admin migration backfills products and
-subscriptions from existing feature grants. Verify that pending projection
-events have synchronized before setting `PRODUCT_ENTITLEMENTS_ENFORCED=true`.
-Keep it `false` until both migrations and the backfill are verified.
+application database. Also apply
+`supabase/migrations/20261107100000_organization_product_access_assignments.sql`
+before deploying the Organization Product Hub. The Platform Admin migration
+backfills products and subscriptions from existing feature grants. Verify that
+pending projection events have synchronized before deploying: middleware
+product-route checks and employee product assignments are enforced regardless
+of `PRODUCT_ENTITLEMENTS_ENFORCED`. That setting controls additional
+module-permission checks and should be enabled after the projection is verified.
+
+For Think Service & Repairs, apply
+`supabase/platform-migrations/0018_think_service_repairs_product.sql` and then
+`supabase/platform-migrations/0019_publish_think_service_repairs.sql` to the
+Platform Admin database. The latter publishes the catalog entry; Platform
+Admins can then activate its organization subscription in the organization's
+Product Subscriptions panel. It can be activated manually without a product
+plan.
+
+Organization owners and super administrators automatically see entitled,
+published products. Other active members start with no product assignments;
+assign their products in Settings → Organization → Product Access before they
+open existing product routes.
 
 New organization registrations can request one or more published products.
 The request is saved with the pending application and shown to Platform Admin
@@ -260,6 +277,12 @@ account-options RPC, enforces organization-matched payment accounts, and makes
 local refunds use the original tender and bank account. Split-payment account
 validation also covers the first tender when it receives a tip, even if its
 payment amount is zero.
+
+For Think Service & Repairs, configure `SERVICE_STATUS_NOTIFICATION_SECRET`
+and schedule `GET /api/cron/service-status-notifications` with the header
+`Authorization: Bearer <secret>`. This requires the Service Center migrations,
+a provider configuration, and the organization-level setting enabled. No cron
+scheduler is configured by this repository.
 
 ## Validation
 

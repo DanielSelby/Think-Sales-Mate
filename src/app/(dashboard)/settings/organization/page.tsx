@@ -1,5 +1,6 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { User as AuthUser } from "@supabase/supabase-js";
+import { Users2 } from "lucide-react";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -10,9 +11,21 @@ import { DEFAULT_ROLES } from "@/components/dashboard/user-management/constants"
 import { normalizePermissionMatrix } from "@/lib/rbac/permissions";
 import { isOrganizationSuperAdminMember } from "@/lib/organizations/member-access";
 import { getEnabledOrganizationModules } from "@/lib/supabase/platform-admin";
+import { getOrganizationAccessibleProductOptions } from "@/lib/supabase/organization-product-access";
 import { hasRestaurantModuleAccess, isRestaurantOnlyOrganizationModuleSet, isRestaurantRoleKey, RESTAURANT_ROLE_PRESETS } from "@/lib/rbac/restaurant-roles";
+import { isPlatformProductSlug, type PlatformProductSlug } from "@/types/platform-database";
+import type { Json } from "@/types/database";
 
-export default async function OrganizationSettingsPage() {
+function isPermissionMatrix(value: Json): value is { [key: string]: Json | undefined } {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export default async function OrganizationSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
   const activeOrgId = (await cookies()).get("active_org_id")?.value;
   const context = await getCurrentOrgContext(activeOrgId);
   if (!context) return null;
@@ -21,12 +34,12 @@ export default async function OrganizationSettingsPage() {
   const [membersResult, locationsResult, companyProfileResult, employeesResult, roleTemplatesResult, auditsResult] = await Promise.all([
     supabase
       .from("organization_members")
-      .select("id, user_id, invited_email, contact_email, username, employee_id, phone, department, branch_scope, secondary_location_ids, access_permissions, can_view_other_users_transactions, can_check_cross_branch_stock, role, status, location_id, created_at, organizations(created_by)")
+      .select("id, user_id, invited_email, contact_email, username, employee_id, phone, department, branch_scope, secondary_location_ids, access_permissions, can_view_other_users_transactions, can_check_cross_branch_stock, role, status, location_id, created_at, organizations!organization_members_org_id_fkey(created_by)")
       .eq("org_id", context.orgId),
     supabase.from("business_locations").select("id, name").eq("org_id", context.orgId).eq("is_active", true).order("name"),
     supabase.from("company_profile").select("website").eq("org_id", context.orgId).maybeSingle(),
     supabase.from("employees").select("full_name").eq("org_id", context.orgId).order("full_name")
-    , (supabase as any).from("organization_role_templates").select("role_key, name, permissions").eq("org_id", context.orgId)
+    , supabase.from("organization_role_templates").select("role_key, name, permissions").eq("org_id", context.orgId)
     , supabase.from("audit_logs").select("id, actor_id, action, entity_type, entity_id, metadata, created_at").eq("org_id", context.orgId).order("created_at", { ascending: false }).limit(500)
   ]);
   for (const result of [membersResult, locationsResult, companyProfileResult, employeesResult, roleTemplatesResult, auditsResult]) {
@@ -258,8 +271,94 @@ export default async function OrganizationSettingsPage() {
       };
     });
   const canManageUsers = await canPermission("user_management", "edit", context.orgId);
+  const canManageProductAccess = isOrganizationSuperAdminMember({
+    role: context.role,
+    userId: context.userId,
+    accessPermissions: context.accessPermissions,
+  });
+  let productCatalog: Awaited<ReturnType<typeof getOrganizationAccessibleProductOptions>> = [];
+  let productAssignmentRows: Array<{ user_id: string; product_slug: string }> = [];
+  let productRoleTemplates: Array<{
+    product_slug: PlatformProductSlug;
+    role_key: string;
+    name: string | null;
+    permissions: Record<string, unknown> | null;
+  }> = [];
+  let productMemberRoles: Array<{ user_id: string; product_slug: PlatformProductSlug; role_key: string }> = [];
+  if (canManageProductAccess) {
+    productCatalog = await getOrganizationAccessibleProductOptions(context.orgId);
+    if (productCatalog.length) {
+      const productSlugs = productCatalog.map((product) => product.slug);
+      const [assignmentsResult, templatesResult, memberRolesResult] = await Promise.all([
+        supabase.from("organization_product_access_assignments")
+          .select("user_id, product_slug")
+          .eq("org_id", context.orgId)
+          .eq("is_active", true)
+          .in("product_slug", productSlugs),
+        supabase.from("organization_product_role_templates")
+          .select("product_slug, role_key, name, permissions")
+          .eq("org_id", context.orgId)
+          .in("product_slug", productSlugs),
+        supabase.from("organization_member_product_permissions")
+          .select("user_id, product_slug, role_key")
+          .eq("org_id", context.orgId)
+          .in("product_slug", productSlugs),
+      ]);
+      if (assignmentsResult.error) {
+        throw new Error(`Could not load product assignments: ${assignmentsResult.error.message}`);
+      }
+      if (templatesResult.error) {
+        throw new Error(`Could not load product role templates: ${templatesResult.error.message}`);
+      }
+      if (memberRolesResult.error) {
+        throw new Error(`Could not load product member roles: ${memberRolesResult.error.message}`);
+      }
+      productAssignmentRows = assignmentsResult.data ?? [];
+      productRoleTemplates = (templatesResult.data ?? []).flatMap((item) =>
+        isPlatformProductSlug(item.product_slug)
+          ? [{
+              ...item,
+              product_slug: item.product_slug,
+              permissions: isPermissionMatrix(item.permissions) ? item.permissions : null,
+            }]
+          : [],
+      );
+      productMemberRoles = (memberRolesResult.data ?? []).filter(
+        (item): item is typeof item & { product_slug: PlatformProductSlug } =>
+          isPlatformProductSlug(item.product_slug),
+      );
+    }
+  }
+  const assignableProductSlugs = new Set<string>(productCatalog.map((product) => product.slug));
+  const productAssignments: Record<string, string[]> = {};
+  for (const assignment of productAssignmentRows) {
+    if (!assignableProductSlugs.has(assignment.product_slug)) continue;
+    productAssignments[assignment.user_id] ??= [];
+    productAssignments[assignment.user_id].push(assignment.product_slug);
+  }
+  const activeProductHeader = (await headers()).get("x-active-product-slug");
+  const requestedEducationProduct = params.educationProduct;
+  const activeProductSlug = requestedEducationProduct === "think-education" && productCatalog.some((product) => product.slug === "think-education")
+    ? "think-education"
+    : activeProductHeader && isPlatformProductSlug(activeProductHeader)
+    ? activeProductHeader
+    : null;
+  const initialActiveTab = params.educationTab === "product_permissions" && canManageProductAccess
+    ? "product_permissions"
+    : undefined;
   return (
-    <div className="mx-auto max-w-[1680px] space-y-6">
+    <div id="users" className="workspace-organization-page mx-auto max-w-[1680px] space-y-6">
+      <header className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Organization workspace</p>
+          <h1 className="mt-1 text-2xl font-semibold text-slate-950">{context.orgName}</h1>
+          <p className="mt-1 text-sm text-slate-500">Manage people, roles, organization access, and product permissions.</p>
+        </div>
+        <div className="inline-flex items-center gap-2 self-start rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 sm:self-center">
+          <Users2 className="h-4 w-4" />
+          Organization administration
+        </div>
+      </header>
       <UserManagement
         users={users}
         branches={branches}
@@ -274,6 +373,13 @@ export default async function OrganizationSettingsPage() {
         canManageThemes={canManageUsers}
         restaurantOnlyOrganization={restaurantOnlyOrganization}
         enabledModules={enabledModules}
+        productCatalog={productCatalog}
+        productAssignments={productAssignments}
+        productRoleTemplates={productRoleTemplates}
+        productMemberRoles={productMemberRoles}
+        activeProductSlug={activeProductSlug}
+        canManageProductAccess={canManageProductAccess}
+        initialActiveTab={initialActiveTab}
       />
     </div>
   );

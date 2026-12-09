@@ -47,6 +47,12 @@ import { ApprovalMatrixTab } from "./user-management/tabs/approval-matrix-tab";
 import { BranchAccessTab } from "./user-management/tabs/branch-access-tab";
 import { AuditLogsTab } from "./user-management/tabs/audit-logs-tab";
 import { LoginSessionsTab } from "./user-management/tabs/login-sessions-tab";
+import { ProductAccessTab } from "./user-management/tabs/product-access-tab";
+import {
+  ProductPermissionsTab,
+  type ProductMemberRole,
+  type ProductRoleTemplate,
+} from "./user-management/tabs/product-permissions-tab";
 
 // Modals & Drawers
 import { AddUserModal } from "./user-management/modals/add-user-modal";
@@ -73,6 +79,7 @@ import type {
   PermissionAction
 } from "./user-management/types";
 import type { BranchAccessRule } from "./user-management/types";
+import { PLATFORM_PRODUCT_LABELS, type PlatformProductSlug } from "@/types/platform-database";
 
 import {
   DEFAULT_ROLES,
@@ -96,6 +103,9 @@ import {
 } from "@/app/(dashboard)/settings/organization/actions";
 import { createStaffAccount, saveRoleTheme, resetMemberPassword } from "@/app/(dashboard)/settings/organization/actions";
 import { THEMES, type ThemeKey, useAppStore } from "@/store/useAppStore";
+import { canonicalRoleKey, normalizePermissionMatrix } from "@/lib/rbac/permission-matrix";
+import { filterPermissionMatrixForProduct } from "@/lib/product-entitlement-routes";
+import { EDUCATION_ROLE_PRESETS } from "@/lib/rbac/education-roles";
 
 export type { ManagedUser, UserBranch } from "./user-management/types";
 
@@ -113,6 +123,13 @@ interface UserManagementProps {
   canManageThemes?: boolean;
   restaurantOnlyOrganization?: boolean;
   enabledModules?: string[];
+  productCatalog?: Array<{ slug: PlatformProductSlug; name: string }>;
+  productAssignments?: Record<string, string[]>;
+  productRoleTemplates?: ProductRoleTemplate[];
+  productMemberRoles?: ProductMemberRole[];
+  activeProductSlug?: PlatformProductSlug | null;
+  canManageProductAccess?: boolean;
+  initialActiveTab?: ActiveTab;
 }
 
 export function UserManagement({
@@ -128,11 +145,21 @@ export function UserManagement({
   roleThemes = {},
   canManageThemes = false,
   restaurantOnlyOrganization = false,
-  enabledModules
+  enabledModules,
+  productCatalog = [],
+  productAssignments = {},
+  productRoleTemplates = [],
+  productMemberRoles = [],
+  activeProductSlug = null,
+  canManageProductAccess = false,
+  initialActiveTab = "users",
 }: UserManagementProps) {
   const [, startTransition] = useTransition();
   const { setTheme } = useAppStore();
   const showAlert = useAppAlert();
+  const [roles, setRoles] = useState<RoleDefinition[]>(
+    initialRolesProp && initialRolesProp.length > 0 ? initialRolesProp : DEFAULT_ROLES
+  );
   const [roleThemeState, setRoleThemeState] = useState<Record<string, string>>(roleThemes);
   const permissionConfigs = useMemo(
     () => enabledModules
@@ -140,6 +167,35 @@ export function UserManagement({
       : { modules: MODULE_CONFIGS, pages: PERMISSION_PAGE_CONFIGS },
     [enabledModules]
   );
+  const activeProductName = activeProductSlug
+    ? productCatalog.find((product) => product.slug === activeProductSlug)?.name
+      ?? PLATFORM_PRODUCT_LABELS[activeProductSlug]
+    : null;
+  const productRoleOptions = useMemo(() => {
+    if (!activeProductSlug) return [];
+    const templates = productRoleTemplates.filter((template) => template.product_slug === activeProductSlug);
+    const sharedRoles = roles
+      .filter((role) => !["owner", "super_admin"].includes(canonicalRoleKey(role.key)))
+      .flatMap((role) => {
+        const template = templates.find((item) => item.role_key === role.key);
+        const permissions = normalizePermissionMatrix(
+          filterPermissionMatrixForProduct(template?.permissions ?? role.permissions, activeProductSlug),
+        );
+        const permissionCount = Object.values(permissions).reduce((count, actions) => count + actions.length, 0);
+        return permissionCount
+          ? [{ key: role.key, name: template?.name || role.name }]
+          : [];
+      });
+    if (activeProductSlug !== "think-education") return sharedRoles;
+    const educationRoleKeys = new Set(EDUCATION_ROLE_PRESETS.map((preset) => preset.key));
+    return [
+      ...sharedRoles.filter((role) => !educationRoleKeys.has(role.key)),
+      ...EDUCATION_ROLE_PRESETS.map((preset) => {
+        const template = templates.find((item) => item.role_key === preset.key);
+        return { key: preset.key, name: template?.name || preset.name };
+      }),
+    ];
+  }, [activeProductSlug, productRoleTemplates, roles]);
 
   // Primary Data State
   const [branches] = useState<UserBranch[]>(
@@ -176,15 +232,12 @@ export function UserManagement({
     return [];
   });
 
-  const [roles, setRoles] = useState<RoleDefinition[]>(
-    initialRolesProp && initialRolesProp.length > 0 ? initialRolesProp : DEFAULT_ROLES
-  );
   const auditLogs = initialAuditLogsProp ?? [];
   const [invitations, setInvitations] = useState<InvitationRecord[]>(initialInvitationsProp ?? []);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab & Filters
-  const [activeTab, setActiveTab] = useState<ActiveTab>("users");
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialActiveTab);
   const [showSummary, setShowSummary] = useState(true);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -745,7 +798,9 @@ export function UserManagement({
             User Management & Security Governance
           </h1>
           <p className="text-xs text-ledger-500 dark:text-ledger-400 mt-0.5">
-            Manage enterprise users, granular RBAC permissions, branch access, transaction approvals, and audit trails
+            {activeProductName
+              ? `Manage users and product access. New staff accounts are limited to ${activeProductName}; invitations need product access assigned after activation.`
+              : "Manage enterprise users, granular RBAC permissions, branch access, transaction approvals, and audit trails"}
           </p>
         </div>
 
@@ -1141,7 +1196,15 @@ export function UserManagement({
           { key: "branches", label: "Branch Access" },
           { key: "audit", label: "Activity Logs", count: auditLogs.length },
           { key: "sessions", label: "Login Sessions", count: 6 },
-          { key: "staff_accounts", label: "Create Staff Account" }
+          { key: "staff_accounts", label: "Create Staff Account" },
+          ...(canManageProductAccess ? [
+            { key: "product_access", label: "Product Access", count: productCatalog.length },
+            {
+              key: "product_permissions",
+              label: "Product Permissions",
+              count: roles.filter((role) => !["owner", "super_admin"].includes(canonicalRoleKey(role.key))).length,
+            },
+          ] : [])
         ].map((tab) => (
           <button
             key={tab.key}
@@ -1310,6 +1373,24 @@ export function UserManagement({
           />
         )}
 
+        {activeTab === "product_access" && canManageProductAccess && (
+          <ProductAccessTab users={users} products={productCatalog} assignments={productAssignments} />
+        )}
+
+        {activeTab === "product_permissions" && canManageProductAccess && (
+          <ProductPermissionsTab
+            users={users}
+            products={productCatalog}
+            assignments={productAssignments}
+            templates={productRoleTemplates}
+            memberRoles={productMemberRoles}
+            roles={roles}
+            moduleConfigs={permissionConfigs.modules}
+            pageConfigs={permissionConfigs.pages}
+            activeProductSlug={activeProductSlug}
+          />
+        )}
+
         {activeTab === "approvals" && (
           <ApprovalMatrixTab roles={roles} canManage={canManage} />
         )}
@@ -1375,6 +1456,9 @@ export function UserManagement({
         roles={roles}
         companyWebsite={companyWebsite}
         employeeNames={employeeNames}
+        productScopeName={activeProductName}
+        canManageProductAccess={canManageProductAccess}
+        productRoleOptions={productRoleOptions}
         onCreateStaff={handleCreateStaffAccount}
       />
 
@@ -1384,6 +1468,7 @@ export function UserManagement({
         roles={roles}
         branches={branches}
         invitations={invitations}
+        productScopeName={activeProductName}
         onSendInvite={handleSendInvite}
         onResendInvite={(id) => {
           startTransition(async () => {

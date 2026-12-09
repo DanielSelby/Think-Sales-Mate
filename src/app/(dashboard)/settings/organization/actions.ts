@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentOrgContext } from "@/lib/organizations/current";
@@ -18,7 +19,11 @@ import { deliverMessage } from "@/lib/communication/providers";
 import { canGrantSuperAdminRole, isOrganizationSuperAdminMember, isSuperAdminRole } from "@/lib/organizations/member-access";
 import { increasesOrganizationSeatUsage, withOrganizationCapacity } from "@/lib/organizations/capacity";
 import { getEnabledOrganizationModules } from "@/lib/supabase/platform-admin";
+import { getOrganizationAccessibleProductOptions } from "@/lib/supabase/organization-product-access";
 import { hasRestaurantModuleAccess, isRestaurantOnlyOrganizationModuleSet, isRestaurantRoleKey } from "@/lib/rbac/restaurant-roles";
+import { getEducationRolePreset } from "@/lib/rbac/education-roles";
+import { filterPermissionMatrixForProduct } from "@/lib/product-entitlement-routes";
+import { isPlatformProductSlug, type PlatformProductSlug } from "@/types/platform-database";
 
 function databaseRole(role: string): MemberRole {
   const key = role.trim().toLowerCase();
@@ -51,6 +56,200 @@ async function validateOrganizationRole(orgId: string, role: string): Promise<st
 function isValidAvatar(file: File): boolean {
   return ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)
     && file.size <= 5 * 1024 * 1024;
+}
+
+export async function setOrganizationProductAssignments(userId: string, requestedSlugs: string[]) {
+  const context = await getCurrentOrgContext();
+  if (!context) return { error: "An active organization membership is required." };
+  if (!isOrganizationSuperAdminMember({
+    role: context.role,
+    userId: context.userId,
+    accessPermissions: context.accessPermissions,
+  })) {
+    return { error: "Only an organization owner or super administrator may manage product access." };
+  }
+  if (!userId || !Array.isArray(requestedSlugs) || requestedSlugs.some((slug) => typeof slug !== "string")) {
+    return { error: "Select a valid member and product list." };
+  }
+
+  const supabase = await createClient();
+  const { data: member, error: memberError } = await supabase
+    .from("organization_members")
+    .select("user_id, status")
+    .eq("org_id", context.orgId)
+    .eq("user_id", userId)
+    .eq("status", "active")
+    .maybeSingle();
+  if (memberError) return { error: `Could not verify the selected member: ${memberError.message}` };
+  if (!member) return { error: "The selected user is not an active member of this organization." };
+
+  const products = await getOrganizationAccessibleProductOptions(context.orgId);
+  const availableSlugs = new Set<string>(products.map((product) => product.slug));
+  const productSlugs = [...new Set(requestedSlugs)];
+  if (productSlugs.some((slug) => !availableSlugs.has(slug))) {
+    return { error: "One or more selected products are not available to this organization." };
+  }
+
+  const { error } = await supabase.rpc("set_organization_product_assignments", {
+    p_org_id: context.orgId,
+    p_user_id: userId,
+    p_product_slugs: productSlugs,
+  });
+  if (error) return { error: `Could not update product access: ${error.message}` };
+
+  revalidatePath("/settings/organization");
+  revalidatePath("/product-hub");
+  return { success: true as const };
+}
+
+export async function saveProductRolePermissions(
+  productSlug: PlatformProductSlug,
+  roleKey: string,
+  permissions: Record<string, unknown>,
+  name?: string,
+) {
+  const context = await getCurrentOrgContext();
+  if (!context || !isOrganizationSuperAdminMember({
+    role: context.role,
+    userId: context.userId,
+    accessPermissions: context.accessPermissions,
+  })) {
+    return { error: "Only an organization owner or super administrator may manage product permissions." };
+  }
+  if (!requestedProductSlugIsValid(productSlug)) {
+    return { error: "Select a valid product." };
+  }
+  const role = roleKey.replace(/^role-/, "").trim();
+  if (!/^[a-z0-9_]+$/.test(role) || !permissions || typeof permissions !== "object" || Array.isArray(permissions)) {
+    return { error: "Select a valid product role and permission matrix." };
+  }
+  const products = await getOrganizationAccessibleProductOptions(context.orgId);
+  if (!products.some((product) => product.slug === productSlug)) {
+    return { error: "This product is not available to the organization." };
+  }
+  const productPermissions = filterPermissionMatrixForProduct(permissions, productSlug);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_organization_product_role_permissions", {
+    p_org_id: context.orgId,
+    p_product_slug: productSlug,
+    p_role_key: role,
+    p_name: name ?? role,
+    p_permissions: productPermissions,
+  });
+  if (error) return { error: `Could not save product role permissions: ${error.message}` };
+
+  const auditResult = await recordAuditEvent(supabase, {
+    orgId: context.orgId,
+    actorId: context.userId,
+    action: "product_role_permissions_updated",
+    entityType: "product_role_permission_matrix",
+    module: "product_access",
+    description: `Updated ${productSlug} permissions for ${name ?? role}.`,
+    newValues: { product_slug: productSlug, role_key: role, permissions: productPermissions },
+  });
+  if (auditResult.error) return { error: auditResult.error };
+
+  revalidatePath("/settings/organization");
+  return { success: true as const };
+}
+
+export async function setMemberProductRole(
+  userId: string,
+  productSlug: PlatformProductSlug,
+  roleKey: string,
+) {
+  const context = await getCurrentOrgContext();
+  if (!context || !isOrganizationSuperAdminMember({
+    role: context.role,
+    userId: context.userId,
+    accessPermissions: context.accessPermissions,
+  })) {
+    return { error: "Only an organization owner or super administrator may manage product permissions." };
+  }
+  const normalizedRoleKey = canonicalRoleKey(roleKey);
+  if (
+    !requestedProductSlugIsValid(productSlug)
+    || !userId
+    || !/^[a-z0-9_]+$/.test(normalizedRoleKey)
+    || ["owner", "super_admin"].includes(normalizedRoleKey)
+  ) {
+    return { error: "Select a valid member, product, and product role." };
+  }
+  const products = await getOrganizationAccessibleProductOptions(context.orgId);
+  if (!products.some((product) => product.slug === productSlug)) {
+    return { error: "This product is not available to the organization." };
+  }
+  const supabase = await createClient();
+  const { data: productTemplate, error: productTemplateError } = await supabase
+    .from("organization_product_role_templates")
+    .select("role_key")
+    .eq("org_id", context.orgId)
+    .eq("product_slug", productSlug)
+    .eq("role_key", normalizedRoleKey)
+    .maybeSingle();
+  if (productTemplateError) {
+    return { error: `Could not verify the product role: ${productTemplateError.message}` };
+  }
+  if (!productTemplate) {
+    const educationPreset = productSlug === "think-education"
+      ? getEducationRolePreset(normalizedRoleKey)
+      : undefined;
+    let roleName = educationPreset?.name ?? normalizedRoleKey;
+    let sourcePermissions = educationPreset?.permissions;
+    if (!educationPreset) {
+      const { data: organizationTemplate, error: organizationTemplateError } = await supabase
+        .from("organization_role_templates")
+        .select("name, permissions")
+        .eq("org_id", context.orgId)
+        .eq("role_key", normalizedRoleKey)
+        .maybeSingle();
+      if (organizationTemplateError) {
+        return { error: `Could not load the source role permissions: ${organizationTemplateError.message}` };
+      }
+      roleName = organizationTemplate?.name ?? normalizedRoleKey;
+      sourcePermissions = organizationTemplate?.permissions
+        ? normalizePermissionMatrix(organizationTemplate.permissions)
+        : defaultPermissionMatrixForRole(normalizedRoleKey);
+    }
+    const productPermissions = filterPermissionMatrixForProduct(sourcePermissions ?? {}, productSlug);
+    if (!Object.keys(productPermissions).length
+      && !["education_student", "education_guardian"].includes(normalizedRoleKey)) {
+      return { error: "This role has no permission template yet. Save its product permissions before assigning it." };
+    }
+    const { error: seedError } = await supabase.rpc("set_organization_product_role_permissions", {
+      p_org_id: context.orgId,
+      p_product_slug: productSlug,
+      p_role_key: normalizedRoleKey,
+      p_name: roleName,
+      p_permissions: productPermissions,
+    });
+    if (seedError) return { error: `Could not prepare the product role: ${seedError.message}` };
+  }
+  const { error } = await supabase.rpc("set_organization_member_product_role", {
+    p_org_id: context.orgId,
+    p_user_id: userId,
+    p_product_slug: productSlug,
+    p_role_key: normalizedRoleKey,
+  });
+  if (error) return { error: `Could not update product role: ${error.message}` };
+
+  const auditResult = await recordAuditEvent(supabase, {
+    orgId: context.orgId,
+    actorId: context.userId,
+    action: "member_product_role_updated",
+    entityType: "member_product_permission",
+    module: "product_access",
+    description: `Updated product role for member ${userId} in ${productSlug}.`,
+    newValues: { user_id: userId, product_slug: productSlug, role_key: normalizedRoleKey },
+  });
+  if (auditResult.error) return { error: auditResult.error };
+
+  revalidatePath("/settings/organization");
+  return { success: true as const };
+}
+
+function requestedProductSlugIsValid(value: string): value is PlatformProductSlug {
+  return isPlatformProductSlug(value);
 }
 
 function submittedApprovalPermissions(formData: FormData): Record<string, boolean | number> | null | undefined {
@@ -86,7 +285,7 @@ async function targetIsOwner(memberId: string, orgId: string): Promise<boolean> 
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("organization_members")
-    .select("role, user_id, access_permissions, organizations(created_by)")
+    .select("role, user_id, access_permissions, organizations!organization_members_org_id_fkey(created_by)")
     .eq("id", memberId)
     .eq("org_id", orgId)
     .maybeSingle();
@@ -244,6 +443,26 @@ export async function createStaffAccount(formData: FormData) {
   const department = String(formData.get("department") ?? "").trim();
   const requestedRole = String(formData.get("role") ?? "staff").trim().toLowerCase();
   const requestedSuperAdmin = isSuperAdminRole(requestedRole);
+  const canManageProductAccess = isOrganizationSuperAdminMember({
+    role: context.role,
+    userId: context.userId,
+    accessPermissions: context.accessPermissions,
+  });
+  const activeProductHeader = (await headers()).get("x-active-product-slug");
+  const activeProductSlug = activeProductHeader && isPlatformProductSlug(activeProductHeader)
+    ? activeProductHeader
+    : null;
+  let productToAssign: PlatformProductSlug | null = null;
+  if (activeProductSlug && canManageProductAccess && !requestedSuperAdmin) {
+    const accessibleProducts = await getOrganizationAccessibleProductOptions(context.orgId);
+    if (accessibleProducts.some((product) => product.slug === activeProductSlug)) {
+      productToAssign = activeProductSlug;
+    }
+  }
+  const submittedProductRole = String(formData.get("product_role") ?? "").trim();
+  if (productToAssign && !submittedProductRole) {
+    return { error: "Select a product-specific role before creating this account." };
+  }
   if (!canGrantSuperAdminRole(context.role, requestedRole)) {
     return { error: "Only an organization owner can grant Super Admin access." };
   }
@@ -257,7 +476,8 @@ export async function createStaffAccount(formData: FormData) {
     .filter(Boolean);
 
   if (!fullName) return { error: "Full name is required." };
-  const { data: companyProfile, error: companyProfileError } = await (await createClient())
+  const supabase = await createClient();
+  const { data: companyProfile, error: companyProfileError } = await supabase
     .from("company_profile")
     .select("website")
     .eq("org_id", context.orgId)
@@ -273,9 +493,9 @@ export async function createStaffAccount(formData: FormData) {
       })()
     : "";
   const usernameBase = fullName.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "") || "staff";
-  const username = domain ? `${usernameBase}@${domain}` : submittedUsername;
-  if (!username || !/^[a-z0-9][a-z0-9.]{0,63}@[a-z0-9.-]+\.[a-z]{2,}$/i.test(username)) {
-    return { error: "A company website is required to generate the staff username." };
+  const username = submittedUsername || (domain ? `${usernameBase}@${domain}` : "");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
+    return { error: "Enter a valid email-style username, or add a company website to generate one." };
   }
   if (password.length < 8) return { error: "Password must be at least 8 characters." };
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
@@ -400,6 +620,34 @@ export async function createStaffAccount(formData: FormData) {
 
   let avatarUrl: string | null = null;
   let warning: string | undefined;
+  if (activeProductSlug && !requestedSuperAdmin) {
+    if (!canManageProductAccess) {
+      warning = "Staff account created, but only an organization owner or super administrator can assign product access. Ask one to assign this member in Product Access.";
+    } else if (productToAssign) {
+      const { error: assignmentError } = await supabase.rpc("set_organization_product_assignments", {
+        p_org_id: context.orgId,
+        p_user_id: authData.user.id,
+        p_product_slugs: [productToAssign],
+      });
+      if (assignmentError) {
+        warning = `Staff account created, but access to ${productToAssign} could not be assigned: ${assignmentError.message}`;
+      } else {
+        const roleResult = await setMemberProductRole(authData.user.id, productToAssign, submittedProductRole);
+        if (roleResult.error) {
+          const { error: rollbackError } = await supabase.rpc("set_organization_product_assignments", {
+            p_org_id: context.orgId,
+            p_user_id: authData.user.id,
+            p_product_slugs: [],
+          });
+          warning = rollbackError
+            ? `Staff account created, but its ${productToAssign} role could not be assigned (${roleResult.error}) and product access could not be rolled back (${rollbackError.message}).`
+            : `Staff account created, but its ${productToAssign} role could not be assigned. Product access was not granted: ${roleResult.error}`;
+        }
+      }
+    } else {
+      warning = "Staff account created, but the currently open product is not available to this organization, so access was not assigned.";
+    }
+  }
   if (avatar instanceof File && avatar.size > 0) {
     const extensionByType: Record<string, string> = {
       "image/jpeg": "jpg",
@@ -414,17 +662,18 @@ export async function createStaffAccount(formData: FormData) {
       contentType: avatar.type
     });
     if (uploadError) {
-      warning = `Account created, but profile photo upload failed: ${uploadError.message}`;
+      warning = [warning, `Account created, but profile photo upload failed: ${uploadError.message}`].filter(Boolean).join(" ");
     } else {
       avatarUrl = admin.storage.from("profile-avatars").getPublicUrl(path).data.publicUrl;
       const { error: profileError } = await admin.from("profiles").update({ avatar_url: avatarUrl }).eq("id", authData.user.id);
       if (profileError) {
-        warning = `Account created, but profile photo details could not be fully saved: ${profileError.message}`;
+        warning = [warning, `Account created, but profile photo details could not be fully saved: ${profileError.message}`].filter(Boolean).join(" ");
       }
     }
   }
 
   revalidatePath("/settings/organization");
+  revalidatePath("/product-hub");
   return {
     success: true as const,
     memberId: member.id,
@@ -655,9 +904,9 @@ export async function resetMemberPassword(memberId: string, mode: "email" | "tem
   const delivery = await deliverMessage({
     channel: "Email",
     recipient: email,
-    subject: "Reset your ThinkSales password",
+    subject: "Reset your Think Digital Solutions password",
     content: [
-      "A password reset was requested for your ThinkSales account.",
+      "A password reset was requested for your Think Digital Solutions account.",
       "",
       "Use the secure link below to choose a new password. This link can only be used once and expires according to your authentication settings.",
       actionLink,

@@ -11,6 +11,8 @@ import { syncAllOrganizationsToPlatform } from "@/lib/supabase/platform-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
 import { ALL_PLATFORM_ADMIN_PAGES, normalizePlatformAdminPages, type PlatformAdminPage } from "@/lib/platform-admin-pages";
+import { DEFAULT_SUPPORT_CENTER_HERO_IMAGE_URL, getSupportCenterHeroStoragePath } from "@/lib/support/branding";
+import { DEFAULT_PLATFORM_THEME_KEY, isPlatformThemeKey } from "@/lib/platform-theme";
 
 export default async function PlatformAdminPage() {
   const admin = await getPlatformAdmin();
@@ -45,6 +47,7 @@ export default async function PlatformAdminPage() {
     { data: organizations, error: organizationsError },
     { data: productSubscriptions, error: productSubscriptionsError },
     { data: plans, error: plansError },
+    { data: planProducts, error: planProductsError },
     { data: features, error: featuresError },
     { data: auditLogs, error: auditLogsError },
     { data: usage, error: usageError },
@@ -62,6 +65,7 @@ export default async function PlatformAdminPage() {
     supabase.from("platform_organizations").select("id, organization_id, name, plan_id, status, expires_at, organization_access_expires_at, created_at, updated_at, industry, suspended_at, suspension_reason, owner_user_id, owner_email, registration_state, registration_notes, max_users_override, max_branches_override").order("updated_at", { ascending: false }),
     supabase.from("platform_organization_subscriptions").select("organization_id, product_slug, plan_id, status, current_period_end, trial_ends_at, grace_ends_at, cancel_at_period_end"),
     supabase.from("subscription_plans").select("id, name, max_users, max_branches, storage_limit_gb, monthly_price, annual_price, ai_access, api_access, included_modules, is_active, archived_at").eq("is_active", true).order("monthly_price"),
+    supabase.from("platform_plan_products").select("plan_id, product_slug"),
     supabase.from("platform_organization_features").select("organization_id, module, enabled, access_mode, permission_options, updated_at"),
     supabase.from("platform_audit_logs").select("id, admin_id, organization_id, action, module, metadata, ip_address, user_agent, created_at").order("created_at", { ascending: false }).limit(100),
     supabase.from("platform_usage_metrics").select("*").order("updated_at", { ascending: false }),
@@ -72,12 +76,12 @@ export default async function PlatformAdminPage() {
     supabase.from("platform_settings").select("key, value, updated_at, updated_by").order("key"),
     supabase.from("platform_complaints").select("*").order("created_at", { ascending: false }),
     supabase.from("platform_support_contacts").select("*").order("name"),
-    supabase.from("login_themes").select("id, name, description, preview_image, background_artwork, background_artwork_visibility, login_form_transparent, theme_type, is_active, created_at").order("created_at"),
+    supabase.from("login_themes").select("id, name, description, preview_image, background_artwork, background_artwork_visibility, login_form_transparent, login_form_background_mode, theme_type, is_active, created_at").order("created_at"),
     supabase.from("platform_organizations").select("organization_id, name, use_global_login_theme, login_theme_id").order("name"),
     supabase.from("platform_audit_logs").select("id, admin_id, organization_id, action, metadata, created_at").eq("module", "login_experience").order("created_at", { ascending: false }).limit(100),
   ]);
   const platformDataError = [
-    organizationsError, productSubscriptionsError, plansError, featuresError, auditLogsError, usageError, billingError,
+    organizationsError, productSubscriptionsError, plansError, planProductsError, featuresError, auditLogsError, usageError, billingError,
     flagsError, approvalsError, notificationsError, settingsError, complaintsError, contactsError,
     loginThemesError, loginThemeAssignmentsError, loginThemeAuditError,
   ].find((error) => error);
@@ -194,8 +198,19 @@ export default async function PlatformAdminPage() {
   }));
   const logoSetting = settings?.find((setting) => setting.key === "system_logo");
   const logoUrl = typeof logoSetting?.value?.url === "string" ? logoSetting.value.url : "/thinksales-logo.svg";
+  const supportCenterHeroPath = getSupportCenterHeroStoragePath(
+    settings?.find((setting) => setting.key === "support_center_branding")?.value,
+  );
+  const supportCenterHeroUrl = supportCenterHeroPath
+    ? supabase.storage.from("platform-assets").getPublicUrl(supportCenterHeroPath).data.publicUrl
+    : DEFAULT_SUPPORT_CENTER_HERO_IMAGE_URL;
+  const configuredHubTheme = settings?.find((setting) => setting.key === "product_hub_branding")?.value?.theme_key;
+  const productHubThemeKey = isPlatformThemeKey(configuredHubTheme) ? configuredHubTheme : DEFAULT_PLATFORM_THEME_KEY;
   const globalLoginThemeId = typeof settings?.find((setting) => setting.key === "global_login_theme")?.value?.theme_id === "string"
     ? String(settings.find((setting) => setting.key === "global_login_theme")?.value?.theme_id)
     : "default-thinksales-login";
-  return <><header className="platform-admin-header sticky top-0 z-40 border-b border-slate-200 bg-white px-6 py-4"><div className="mx-auto flex max-w-[1600px] items-center gap-4"><img src={logoUrl} alt="ThinkSales" className="h-10 w-10 rounded-xl object-contain" /><div><p className="text-xs font-semibold text-blue-600">ThinkSales Pro</p><h1 className="text-lg font-bold text-slate-950">System Administration Platform</h1></div><PlatformNotificationBell initialNotifications={hasPage("Overview") ? notifications ?? [] : []} />{admin.role === "platform_owner" && <Link href="/platform-admin/users" className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Platform Admin Users</Link>}{hasPage("Feature Access") && <Link href="/platform-admin/products" className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Product catalog</Link>}{hasPage("registrations") && <Link href="/platform-admin/registrations" className="ml-auto rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Registration approvals</Link>}<div className="text-right"><p className="text-sm font-semibold text-slate-900">{admin.display_name}</p><p className="text-xs text-slate-500">{admin.role.replaceAll("_", " ")}</p></div><PlatformAdminSignOutButton /></div></header><PlatformAdminConsole asOf={new Date().toISOString()} logoUrl={logoUrl} organizations={hasPage("Organizations") || hasPage("Organization Builder") || hasPage("Impersonation") || hasPage("Feature Access") ? organizations ?? [] : []} managedOrganizations={hasPage("Organizations") || hasPage("Organization Builder") || hasPage("Impersonation") ? managedOrganizations : []} productSubscriptions={hasPage("Organizations") ? productSubscriptions ?? [] : []} canManageOrganizations={admin.role === "platform_owner" || (platformRoleCan(admin.role, "manage_platform") && hasPage("Organizations"))} canManageProductSubscriptions={admin.role === "platform_owner" || (platformRoleCan(admin.role, "manage_billing") && hasPage("Organizations") && hasPage("Billing & Subscriptions"))} auditLogs={hasPage("Activity Logs") || hasPage("Audit Logs") || hasPage("Security Center") ? auditLogs ?? [] : []} plans={hasPage("Subscription Plans") ? plans ?? [] : []} features={hasPage("Feature Access") ? features ?? [] : []} usage={hasPage("Usage & Analytics") ? usage ?? [] : []} billing={hasPage("Billing & Subscriptions") ? billing ?? [] : []} flags={hasPage("Feature Flags") ? flags ?? [] : []} approvals={hasPage("Organizations") ? approvals ?? [] : []} notifications={hasPage("Overview") ? notifications ?? [] : []} settings={hasPage("System Settings") || hasPage("Login Experience") || hasPage("API & Integrations") || hasPage("Security Center") ? settings ?? [] : []} complaints={hasPage("Complaints & Support") ? complaints ?? [] : []} contacts={hasPage("Complaints & Support") ? contacts ?? [] : []} loginThemes={hasPage("Login Experience") ? loginThemes ?? [] : []} loginThemeAssignments={hasPage("Login Experience") ? resolvedLoginOrganizations : []} globalLoginThemeId={globalLoginThemeId} loginThemeAudit={hasPage("Login Experience") ? resolvedLoginThemeAudit : []} accessiblePages={accessiblePages} /></>;
+  const canManageProductSubscriptions = admin.role === "platform_owner"
+    || (platformRoleCan(admin.role, "manage_billing") && hasPage("Organizations") && hasPage("Billing & Subscriptions"));
+  const canViewPlans = hasPage("Subscription Plans") || canManageProductSubscriptions;
+  return <><header className="platform-admin-header sticky top-0 z-40 border-b border-slate-200 bg-white px-6 py-4"><div className="mx-auto flex max-w-[1600px] items-center gap-4"><img src={logoUrl} alt="Think Digital Solutions" className="h-10 w-10 rounded-xl object-contain" /><div><p className="text-xs font-semibold text-blue-600">Think Digital Solutions</p><h1 className="text-lg font-bold text-slate-950">System Administration Platform</h1></div><PlatformNotificationBell initialNotifications={hasPage("Overview") ? notifications ?? [] : []} />{admin.role === "platform_owner" && <Link href="/platform-admin/users" className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Platform Admin Users</Link>}{hasPage("Feature Access") && <Link href="/platform-admin/products" className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Product catalog</Link>}{hasPage("registrations") && <Link href="/platform-admin/registrations" className="ml-auto rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Registration approvals</Link>}<div className="text-right"><p className="text-sm font-semibold text-slate-900">{admin.display_name}</p><p className="text-xs text-slate-500">{admin.role.replaceAll("_", " ")}</p></div><PlatformAdminSignOutButton /></div></header><PlatformAdminConsole asOf={new Date().toISOString()} logoUrl={logoUrl} supportCenterHeroUrl={supportCenterHeroUrl} productHubThemeKey={productHubThemeKey} canManagePlatform={platformRoleCan(admin.role, "manage_platform")} organizations={hasPage("Organizations") || hasPage("Organization Builder") || hasPage("Impersonation") || hasPage("Feature Access") ? organizations ?? [] : []} managedOrganizations={hasPage("Organizations") || hasPage("Organization Builder") || hasPage("Impersonation") ? managedOrganizations : []} productSubscriptions={hasPage("Organizations") ? productSubscriptions ?? [] : []} planProducts={hasPage("Organizations") ? planProducts ?? [] : []} canManageOrganizations={admin.role === "platform_owner" || (platformRoleCan(admin.role, "manage_platform") && hasPage("Organizations"))} canManageProductSubscriptions={canManageProductSubscriptions} auditLogs={hasPage("Activity Logs") || hasPage("Audit Logs") || hasPage("Security Center") ? auditLogs ?? [] : []} plans={canViewPlans ? plans ?? [] : []} features={hasPage("Feature Access") ? features ?? [] : []} usage={hasPage("Usage & Analytics") ? usage ?? [] : []} billing={hasPage("Billing & Subscriptions") ? billing ?? [] : []} flags={hasPage("Feature Flags") ? flags ?? [] : []} approvals={hasPage("Organizations") ? approvals ?? [] : []} notifications={hasPage("Overview") ? notifications ?? [] : []} settings={hasPage("System Settings") || hasPage("Login Experience") || hasPage("API & Integrations") || hasPage("Security Center") ? settings ?? [] : []} complaints={hasPage("Complaints & Support") ? complaints ?? [] : []} contacts={hasPage("Complaints & Support") ? contacts ?? [] : []} loginThemes={hasPage("Login Experience") ? loginThemes ?? [] : []} loginThemeAssignments={hasPage("Login Experience") ? resolvedLoginOrganizations : []} globalLoginThemeId={globalLoginThemeId} loginThemeAudit={hasPage("Login Experience") ? resolvedLoginThemeAudit : []} accessiblePages={accessiblePages} /></>;
 }

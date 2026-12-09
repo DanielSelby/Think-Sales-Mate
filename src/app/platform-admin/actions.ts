@@ -9,12 +9,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { syncPendingProductEntitlements } from "@/lib/supabase/product-entitlements";
 import { parsePlatformWatermark, type WatermarkPosition } from "@/lib/platform-watermark";
 import { validateAndSanitizeWatermarkImage } from "@/lib/platform-watermark-upload";
+import { isPlatformThemeKey } from "@/lib/platform-theme";
 import { isValidOrganizationExpiryDate } from "@/lib/organization-access-expiry";
 import type {
   PlatformModule,
   PlatformProductSlug,
   PlatformProductSubscriptionStatus,
 } from "@/types/platform-database";
+import { isPlatformProductSlug } from "@/types/platform-database";
 
 async function requirePlatformManagement(page: PlatformAdminPage = "Organizations") {
   const admin = await requirePlatformAdminPage(page);
@@ -806,10 +808,18 @@ export async function updateLoginTheme(themeId: string, name: string, descriptio
   revalidatePath("/platform-admin");
 }
 
-export async function updateLoginThemeFormSettings(themeId: string, loginFormTransparent: boolean, backgroundArtworkVisibility: number) {
+export async function updateLoginThemeFormSettings(
+  themeId: string,
+  loginFormTransparent: boolean,
+  backgroundArtworkVisibility: number,
+  loginFormBackgroundMode: "light" | "dark",
+) {
   const { admin, supabase } = await requirePlatformManagement("Login Experience");
   if (typeof loginFormTransparent !== "boolean") {
     throw new Error("Choose whether the login form background is transparent.");
+  }
+  if (loginFormBackgroundMode !== "light" && loginFormBackgroundMode !== "dark") {
+    throw new Error("Choose a light or dark login form background.");
   }
   if (typeof backgroundArtworkVisibility !== "number" || !Number.isInteger(backgroundArtworkVisibility)
     || backgroundArtworkVisibility < 0 || backgroundArtworkVisibility > 100) {
@@ -817,7 +827,7 @@ export async function updateLoginThemeFormSettings(themeId: string, loginFormTra
   }
   const { data: theme, error: themeError } = await supabase
     .from("login_themes")
-    .select("name, login_form_transparent, background_artwork_visibility, theme_type")
+    .select("name, login_form_transparent, background_artwork_visibility, login_form_background_mode, theme_type")
     .eq("id", themeId)
     .single();
   if (themeError) throw new Error(themeError.message);
@@ -828,6 +838,7 @@ export async function updateLoginThemeFormSettings(themeId: string, loginFormTra
     .update({
       login_form_transparent: loginFormTransparent,
       background_artwork_visibility: backgroundArtworkVisibility,
+      login_form_background_mode: loginFormBackgroundMode,
       updated_at: new Date().toISOString(),
     })
     .eq("id", themeId);
@@ -841,8 +852,10 @@ export async function updateLoginThemeFormSettings(themeId: string, loginFormTra
       themeName: theme.name,
       previousTransparent: theme.login_form_transparent,
       previousBackgroundArtworkVisibility: theme.background_artwork_visibility,
+      previousLoginFormBackgroundMode: theme.login_form_background_mode,
       loginFormTransparent,
       backgroundArtworkVisibility,
+      loginFormBackgroundMode,
     },
   });
   if (auditError) throw new Error(`Form appearance was saved, but its audit record failed: ${auditError.message}`);
@@ -856,7 +869,7 @@ export async function duplicateLoginTheme(themeId: string, name: string) {
   if (!cleanName) throw new Error("Enter a name for the duplicate theme.");
   const { data: source, error: sourceError } = await supabase
     .from("login_themes")
-    .select("description, preview_image, background_artwork, background_artwork_visibility, login_form_transparent, theme_type")
+    .select("description, preview_image, background_artwork, background_artwork_visibility, login_form_transparent, login_form_background_mode, theme_type")
     .eq("id", themeId)
     .single();
   if (sourceError) throw new Error(sourceError.message);
@@ -869,6 +882,7 @@ export async function duplicateLoginTheme(themeId: string, name: string) {
     background_artwork: source.background_artwork,
     background_artwork_visibility: source.background_artwork_visibility,
     login_form_transparent: source.login_form_transparent,
+    login_form_background_mode: source.login_form_background_mode,
     theme_type: source.theme_type,
     is_active: true,
   });
@@ -970,20 +984,28 @@ export async function setOrganizationFeature(organizationId: string, module: Pla
   revalidatePath("/platform-admin");
 }
 
-export async function updatePlatformProductCatalog(formData: FormData): Promise<void> {
+export type PlatformProductCatalogActionResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string };
+
+export async function updatePlatformProductCatalog(formData: FormData): Promise<PlatformProductCatalogActionResult> {
   const { admin, supabase } = await requirePlatformManagement("Feature Access");
-  const slug = String(formData.get("slug") ?? "");
-  const name = String(formData.get("name") ?? "").trim();
-  const description = String(formData.get("description") ?? "").trim();
-  const publishedValue = String(formData.get("isPublished") ?? "");
-  if (slug !== "thinksales-erp" && slug !== "restaurant") {
-    throw new Error("Choose a supported product.");
+  const slugValue = formData.get("slug");
+  const nameValue = formData.get("name");
+  const descriptionValue = formData.get("description");
+  const publishedFormValue = formData.get("isPublished");
+  const slug = typeof slugValue === "string" ? slugValue : "";
+  const name = typeof nameValue === "string" ? nameValue.trim() : "";
+  const description = typeof descriptionValue === "string" ? descriptionValue.trim() : "";
+  const publishedValue = typeof publishedFormValue === "string" ? publishedFormValue : "";
+  if (!isPlatformProductSlug(slug)) {
+    return { ok: false, error: "Choose a supported product." };
   }
   if (!name || name.length > 120 || description.length > 1000) {
-    throw new Error("Product name is required and descriptions must be no more than 1,000 characters.");
+    return { ok: false, error: "Product name is required and descriptions must be no more than 1,000 characters." };
   }
   if (publishedValue !== "true" && publishedValue !== "false") {
-    throw new Error("Choose whether the product is published.");
+    return { ok: false, error: "Choose whether the product is published." };
   }
 
   const { data: previousProduct, error: loadError } = await supabase
@@ -991,10 +1013,10 @@ export async function updatePlatformProductCatalog(formData: FormData): Promise<
     .select("name, description, is_published")
     .eq("slug", slug)
     .single();
-  if (loadError) throw new Error(`Could not load product catalog entry: ${loadError.message}`);
+  if (loadError) return { ok: false, error: `Could not load product catalog entry: ${loadError.message}` };
 
   const isPublished = publishedValue === "true";
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("platform_products")
     .update({
       name,
@@ -1002,8 +1024,15 @@ export async function updatePlatformProductCatalog(formData: FormData): Promise<
       is_published: isPublished,
       updated_at: new Date().toISOString(),
     })
-    .eq("slug", slug);
-  if (error) throw new Error(`Could not update product catalog entry: ${error.message}`);
+    .eq("slug", slug)
+    .select("slug")
+    .maybeSingle();
+  if (error) return { ok: false, error: `Could not update product catalog entry: ${error.message}` };
+  if (!data) return { ok: false, error: "The product no longer exists in the catalog. Refresh and try again." };
+
+  revalidatePath("/platform-admin/products");
+  revalidatePath("/onboarding");
+  revalidatePath("/settings/products");
 
   const { error: auditError } = await supabase.from("platform_audit_logs").insert({
     admin_id: admin.id,
@@ -1015,11 +1044,423 @@ export async function updatePlatformProductCatalog(formData: FormData): Promise<
       updated: { name, description, is_published: isPublished },
     },
   });
-  if (auditError) throw new Error(`Product catalog was updated, but its audit record failed: ${auditError.message}`);
+  if (auditError) {
+    return { ok: false, error: `Product settings were saved, but their audit record failed: ${auditError.message}` };
+  }
+
+  return { ok: true, message: `${name} was saved. Publishing changes registration availability only; it does not activate subscriptions.` };
+}
+
+export type ProductHubAppearanceActionResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export async function uploadProductHubArtwork(formData: FormData): Promise<ProductHubAppearanceActionResult> {
+  const { admin, supabase } = await requirePlatformManagement("Feature Access");
+  const assetTypeValue = formData.get("assetType");
+  const assetType = typeof assetTypeValue === "string" ? assetTypeValue : "";
+  const slugValue = formData.get("productSlug");
+  const slug = typeof slugValue === "string" ? slugValue : "";
+  const file = formData.get("image");
+  if (assetType !== "hero" && assetType !== "about" && assetType !== "growth-card" && assetType !== "product" && assetType !== "product-background") {
+    return { ok: false, error: "Choose a valid Product Hub image type." };
+  }
+  if ((assetType === "product" || assetType === "product-background") && !isPlatformProductSlug(slug)) {
+    return { ok: false, error: "Choose a supported product for this image." };
+  }
+  if (!(file instanceof File) || file.size === 0) {
+    return { ok: false, error: "Choose an image to upload." };
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    return { ok: false, error: "Images must be no larger than 2 MB." };
+  }
+
+  let image: ReturnType<typeof validateAndSanitizeWatermarkImage>;
+  try {
+    image = validateAndSanitizeWatermarkImage(
+      file.name,
+      file.type,
+      Buffer.from(await file.arrayBuffer()),
+    );
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Choose a valid JPEG, PNG, SVG, or WebP image under 2 MB." };
+  }
+
+  const { data: current, error: currentError } = await supabase
+    .from("platform_settings")
+    .select("value, updated_at, updated_by")
+    .eq("key", "product_hub_branding")
+    .maybeSingle();
+  if (currentError) return { ok: false, error: `Could not load current Product Hub settings: ${currentError.message}` };
+
+  const currentValue = isRecord(current?.value) ? current.value : {};
+  const currentProductPaths = isRecord(currentValue.product_image_paths)
+    ? currentValue.product_image_paths
+    : {};
+  const currentProductCardBackgroundPaths = isRecord(currentValue.product_card_background_paths)
+    ? currentValue.product_card_background_paths
+    : {};
+  const previousPath = assetType === "hero"
+    ? currentValue.hero_storage_path
+    : assetType === "about"
+      ? currentValue.about_storage_path
+      : assetType === "growth-card"
+        ? currentValue.growth_card_storage_path
+      : assetType === "product"
+        ? currentProductPaths[slug]
+        : currentProductCardBackgroundPaths[slug];
+  const productAssetSlug = assetType === "product" || assetType === "product-background" ? slug : "page";
+  const uploadedPath = `product-hub/${assetType}/${productAssetSlug}/${crypto.randomUUID()}.${image.extension}`;
+  const { error: uploadError } = await supabase.storage.from("platform-assets").upload(uploadedPath, image.bytes, {
+    contentType: image.contentType,
+    cacheControl: "31536000",
+    upsert: false,
+  });
+  if (uploadError) return { ok: false, error: `Could not upload Product Hub artwork: ${uploadError.message}` };
+
+  const productImagePaths = { ...currentProductPaths };
+  if (assetType === "product") productImagePaths[slug] = uploadedPath;
+  const productCardBackgroundPaths = { ...currentProductCardBackgroundPaths };
+  if (assetType === "product-background") productCardBackgroundPaths[slug] = uploadedPath;
+  const nextValue: Record<string, unknown> = {
+    ...currentValue,
+    ...(assetType === "hero" ? { hero_storage_path: uploadedPath } : {}),
+    ...(assetType === "about" ? { about_storage_path: uploadedPath } : {}),
+    ...(assetType === "growth-card" ? { growth_card_storage_path: uploadedPath } : {}),
+    ...(assetType === "product" ? { product_image_paths: productImagePaths } : {}),
+    ...(assetType === "product-background" ? { product_card_background_paths: productCardBackgroundPaths } : {}),
+  };
+  const updatedAt = new Date().toISOString();
+  const { error: saveError } = await supabase.from("platform_settings").upsert({
+    key: "product_hub_branding",
+    value: nextValue,
+    updated_by: admin.id,
+    updated_at: updatedAt,
+  });
+  const platform = createPlatformAdminClient();
+  if (saveError) {
+    const { error: cleanupError } = await platform.storage.from("platform-assets").remove([uploadedPath]);
+    return {
+      ok: false,
+      error: cleanupError
+        ? `Could not save Product Hub settings (${saveError.message}); the uploaded image could not be removed (${cleanupError.message}).`
+        : `Could not save Product Hub settings: ${saveError.message}`,
+    };
+  }
+
+  const { error: auditError } = await supabase.from("platform_audit_logs").insert({
+    admin_id: admin.id,
+    action: "product_hub_artwork_updated",
+    module: "product_catalog",
+    metadata: {
+      asset_type: assetType,
+      product_slug: assetType === "product" || assetType === "product-background" ? slug : null,
+      storage_path: uploadedPath,
+    },
+  });
+  if (auditError) {
+    const rollback = current
+      ? await supabase.from("platform_settings").upsert({
+        key: "product_hub_branding",
+        value: current.value,
+        updated_at: current.updated_at,
+        updated_by: current.updated_by,
+      })
+      : await supabase.from("platform_settings").delete().eq("key", "product_hub_branding");
+    const { error: cleanupError } = await platform.storage.from("platform-assets").remove([uploadedPath]);
+    if (rollback.error || cleanupError) {
+      return {
+        ok: false,
+        error: `Audit logging failed (${auditError.message})${rollback.error ? `; settings rollback failed (${rollback.error.message})` : ""}${cleanupError ? `; uploaded image cleanup failed (${cleanupError.message})` : ""}.`,
+      };
+    }
+    return { ok: false, error: `Product Hub artwork was not saved because audit logging failed: ${auditError.message}` };
+  }
 
   revalidatePath("/platform-admin/products");
-  revalidatePath("/onboarding");
-  revalidatePath("/settings/products");
+  revalidatePath("/product-hub");
+  if (typeof previousPath === "string" && previousPath.startsWith("product-hub/")) {
+    const { error: removeError } = await platform.storage.from("platform-assets").remove([previousPath]);
+    if (removeError) {
+      return { ok: true, message: `Artwork was saved, but the previous image could not be removed: ${removeError.message}` };
+    }
+  }
+
+  return { ok: true, message: "Product Hub artwork was uploaded and saved." };
+}
+
+export async function uploadSupportCenterHeroImage(formData: FormData): Promise<ProductHubAppearanceActionResult> {
+  const { admin, supabase } = await requirePlatformManagement("System Settings");
+  const file = formData.get("image");
+  if (!(file instanceof File) || file.size === 0) {
+    return { ok: false, error: "Choose an image to upload." };
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    return { ok: false, error: "Support Center images must be no larger than 2 MB." };
+  }
+
+  let image: ReturnType<typeof validateAndSanitizeWatermarkImage>;
+  try {
+    image = validateAndSanitizeWatermarkImage(file.name, file.type, Buffer.from(await file.arrayBuffer()));
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Choose a valid JPEG, PNG, SVG, or WebP image under 2 MB." };
+  }
+
+  const { data: current, error: currentError } = await supabase
+    .from("platform_settings")
+    .select("value, updated_at, updated_by")
+    .eq("key", "support_center_branding")
+    .maybeSingle();
+  if (currentError) return { ok: false, error: `Could not load current Support Center settings: ${currentError.message}` };
+
+  const currentValue = isRecord(current?.value) ? current.value : {};
+  const previousPath = currentValue.hero_storage_path;
+  const uploadedPath = `support-center/hero/${crypto.randomUUID()}.${image.extension}`;
+  const { error: uploadError } = await supabase.storage.from("platform-assets").upload(uploadedPath, image.bytes, {
+    contentType: image.contentType,
+    cacheControl: "31536000",
+    upsert: false,
+  });
+  if (uploadError) return { ok: false, error: `Could not upload Support Center artwork: ${uploadError.message}` };
+
+  const updatedAt = new Date().toISOString();
+  const { error: saveError } = await supabase.from("platform_settings").upsert({
+    key: "support_center_branding",
+    value: { ...currentValue, hero_storage_path: uploadedPath },
+    updated_by: admin.id,
+    updated_at: updatedAt,
+  });
+  const platform = createPlatformAdminClient();
+  if (saveError) {
+    const { error: cleanupError } = await platform.storage.from("platform-assets").remove([uploadedPath]);
+    return {
+      ok: false,
+      error: cleanupError
+        ? `Could not save Support Center settings (${saveError.message}); the uploaded image could not be removed (${cleanupError.message}).`
+        : `Could not save Support Center settings: ${saveError.message}`,
+    };
+  }
+
+  const { error: auditError } = await supabase.from("platform_audit_logs").insert({
+    admin_id: admin.id,
+    action: "support_center_hero_updated",
+    module: "system_settings",
+    metadata: { storage_path: uploadedPath },
+  });
+  if (auditError) {
+    const rollback = current
+      ? await supabase.from("platform_settings").upsert({
+        key: "support_center_branding",
+        value: current.value,
+        updated_at: current.updated_at,
+        updated_by: current.updated_by,
+      })
+      : await supabase.from("platform_settings").delete().eq("key", "support_center_branding");
+    const { error: cleanupError } = await platform.storage.from("platform-assets").remove([uploadedPath]);
+    if (rollback.error || cleanupError) {
+      return {
+        ok: false,
+        error: `Audit logging failed (${auditError.message})${rollback.error ? `; settings rollback failed (${rollback.error.message})` : ""}${cleanupError ? `; uploaded image cleanup failed (${cleanupError.message})` : ""}.`,
+      };
+    }
+    return { ok: false, error: `Support Center artwork was not saved because audit logging failed: ${auditError.message}` };
+  }
+
+  revalidatePath("/platform-admin");
+  revalidatePath("/support");
+  revalidatePath("/support/product-hub");
+  if (typeof previousPath === "string" && /^support-center\/hero\/[a-f0-9-]{36}\.(?:jpg|png|svg|webp)$/.test(previousPath)) {
+    const { error: removeError } = await platform.storage.from("platform-assets").remove([previousPath]);
+    if (removeError) {
+      return { ok: true, message: `Artwork was saved, but the previous image could not be removed: ${removeError.message}` };
+    }
+  }
+  return { ok: true, message: "Support Center hero image was uploaded and saved." };
+}
+
+export async function saveProductHubCardBackground(formData: FormData): Promise<ProductHubAppearanceActionResult> {
+  const { admin, supabase } = await requirePlatformManagement("Feature Access");
+  const slugValue = formData.get("productSlug");
+  const enabledValue = formData.get("showBackground");
+  const slug = typeof slugValue === "string" ? slugValue : "";
+  if (!isPlatformProductSlug(slug)) return { ok: false, error: "Choose a supported product." };
+  if (enabledValue !== "true" && enabledValue !== "false") {
+    return { ok: false, error: "Choose whether to show the product card background." };
+  }
+
+  const { data: current, error: currentError } = await supabase
+    .from("platform_settings")
+    .select("value, updated_at, updated_by")
+    .eq("key", "product_hub_branding")
+    .maybeSingle();
+  if (currentError) return { ok: false, error: `Could not load current Product Hub settings: ${currentError.message}` };
+
+  const currentValue = isRecord(current?.value) ? current.value : {};
+  const backgroundPaths = isRecord(currentValue.product_card_background_paths)
+    ? currentValue.product_card_background_paths
+    : {};
+  if (enabledValue === "true") {
+    const backgroundPath = backgroundPaths[slug];
+    if (typeof backgroundPath !== "string" || !backgroundPath.startsWith(`product-hub/product-background/${slug}/`)) {
+      return { ok: false, error: "Upload a product card background image before enabling it." };
+    }
+  }
+
+  const backgroundEnabledValues = isRecord(currentValue.product_card_background_enabled)
+    ? currentValue.product_card_background_enabled
+    : {};
+  const nextValue = {
+    ...currentValue,
+    product_card_background_enabled: {
+      ...backgroundEnabledValues,
+      [slug]: enabledValue === "true",
+    },
+  };
+  const { error: saveError } = await supabase.from("platform_settings").upsert({
+    key: "product_hub_branding",
+    value: nextValue,
+    updated_by: admin.id,
+    updated_at: new Date().toISOString(),
+  });
+  if (saveError) return { ok: false, error: `Could not save product card background setting: ${saveError.message}` };
+
+  const { error: auditError } = await supabase.from("platform_audit_logs").insert({
+    admin_id: admin.id,
+    action: "product_hub_card_background_updated",
+    module: "product_catalog",
+    metadata: { product_slug: slug, show_background: enabledValue === "true" },
+  });
+  if (auditError) {
+    const rollback = current
+      ? await supabase.from("platform_settings").upsert({
+        key: "product_hub_branding",
+        value: current.value,
+        updated_at: current.updated_at,
+        updated_by: current.updated_by,
+      })
+      : await supabase.from("platform_settings").delete().eq("key", "product_hub_branding");
+    return {
+      ok: false,
+      error: rollback.error
+        ? `Audit logging failed (${auditError.message}); the setting rollback failed (${rollback.error.message}).`
+        : `The setting was rolled back because audit logging failed: ${auditError.message}`,
+    };
+  }
+
+  revalidatePath("/platform-admin/products");
+  revalidatePath("/product-hub");
+  return { ok: true, message: `Product card background ${enabledValue === "true" ? "enabled" : "disabled"}.` };
+}
+
+export async function saveProductHubTheme(formData: FormData): Promise<ProductHubAppearanceActionResult> {
+  const { admin, supabase } = await requirePlatformManagement("Feature Access");
+  const enabledValue = formData.get("darkThemeEnabled");
+  const styleValue = formData.get("darkSurfaceStyle");
+  if ((enabledValue !== "true" && enabledValue !== "false") ||
+      (styleValue !== "opaque" && styleValue !== "transparent")) {
+    return { ok: false, error: "Choose a valid Product Hub theme configuration." };
+  }
+
+  const { data: current, error: currentError } = await supabase
+    .from("platform_settings")
+    .select("value, updated_at, updated_by")
+    .eq("key", "product_hub_branding")
+    .maybeSingle();
+  if (currentError) return { ok: false, error: `Could not load current Product Hub settings: ${currentError.message}` };
+
+  const value = {
+    ...(isRecord(current?.value) ? current.value : {}),
+    dark_theme_enabled: enabledValue === "true",
+    dark_surface_style: styleValue,
+  };
+  const { error } = await supabase.from("platform_settings").upsert({
+    key: "product_hub_branding",
+    value,
+    updated_by: admin.id,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) return { ok: false, error: `Could not save Product Hub theme: ${error.message}` };
+
+  const { error: auditError } = await supabase.from("platform_audit_logs").insert({
+    admin_id: admin.id,
+    action: "product_hub_theme_updated",
+    module: "product_catalog",
+    metadata: { dark_theme_enabled: enabledValue === "true", dark_surface_style: styleValue },
+  });
+  if (auditError) {
+    const rollback = current
+      ? await supabase.from("platform_settings").upsert({
+        key: "product_hub_branding",
+        value: current.value,
+        updated_at: current.updated_at,
+        updated_by: current.updated_by,
+      })
+      : await supabase.from("platform_settings").delete().eq("key", "product_hub_branding");
+    if (rollback.error) {
+      return { ok: false, error: `Audit logging failed (${auditError.message}), and theme settings rollback failed (${rollback.error.message}).` };
+    }
+    return { ok: false, error: `Theme settings were rolled back because audit logging failed: ${auditError.message}` };
+  }
+
+  revalidatePath("/platform-admin/products");
+  revalidatePath("/product-hub");
+  return { ok: true, message: "Product Hub theme settings were saved." };
+}
+
+export async function saveProductHubSystemTheme(formData: FormData): Promise<ProductHubAppearanceActionResult> {
+  const { admin, supabase } = await requirePlatformManagement("System Settings");
+  const themeKey = formData.get("themeKey");
+  if (!isPlatformThemeKey(themeKey)) {
+    return { ok: false, error: "Choose a valid system theme." };
+  }
+
+  const { data: current, error: currentError } = await supabase
+    .from("platform_settings")
+    .select("value, updated_at, updated_by")
+    .eq("key", "product_hub_branding")
+    .maybeSingle();
+  if (currentError) return { ok: false, error: `Could not load current Product Hub settings: ${currentError.message}` };
+
+  const value = {
+    ...(isRecord(current?.value) ? current.value : {}),
+    theme_key: themeKey,
+  };
+  const { error } = await supabase.from("platform_settings").upsert({
+    key: "product_hub_branding",
+    value,
+    updated_by: admin.id,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) return { ok: false, error: `Could not save Product Hub system theme: ${error.message}` };
+
+  const { error: auditError } = await supabase.from("platform_audit_logs").insert({
+    admin_id: admin.id,
+    action: "product_hub_system_theme_updated",
+    module: "system_settings",
+    metadata: { theme_key: themeKey },
+  });
+  if (auditError) {
+    const rollback = current
+      ? await supabase.from("platform_settings").upsert({
+        key: "product_hub_branding",
+        value: current.value,
+        updated_at: current.updated_at,
+        updated_by: current.updated_by,
+      })
+      : await supabase.from("platform_settings").delete().eq("key", "product_hub_branding");
+    if (rollback.error) {
+      return { ok: false, error: `Theme audit logging failed (${auditError.message}); the setting rollback failed (${rollback.error.message}).` };
+    }
+    return { ok: false, error: `The theme setting was rolled back because audit logging failed: ${auditError.message}` };
+  }
+
+  revalidatePath("/platform-admin");
+  revalidatePath("/product-hub");
+  return { ok: true, message: "Product Hub system theme was saved." };
 }
 
 export async function retryProductEntitlementEvent(formData: FormData): Promise<void> {
@@ -1069,7 +1510,7 @@ export async function setOrganizationProductSubscription(input: {
   cancelAtPeriodEnd?: boolean;
 }) {
   const { admin, supabase } = await requirePlatformPermission("manage_billing", "Billing & Subscriptions");
-  if (!input.organizationId || !["thinksales-erp", "restaurant"].includes(input.productSlug)) {
+  if (!input.organizationId || !isPlatformProductSlug(input.productSlug)) {
     throw new Error("Choose an organization and a valid product.");
   }
   if (!["pending", "trial", "active", "grace", "suspended", "expired", "cancelled"].includes(input.status)) {
@@ -1167,6 +1608,23 @@ export async function setOrganizationProductSubscription(input: {
     },
   });
   if (auditError) throw new Error(`Subscription was saved, but its audit record failed: ${auditError.message}`);
+
+  const { data: entitlementEvent, error: entitlementEventError } = await supabase
+    .from("platform_entitlement_outbox")
+    .select("id")
+    .eq("organization_id", input.organizationId)
+    .eq("product_slug", input.productSlug)
+    .eq("version", data.version)
+    .maybeSingle();
+  if (entitlementEventError) {
+    throw new Error(`Subscription was saved, but its entitlement update could not be loaded: ${entitlementEventError.message}`);
+  }
+  if (!entitlementEvent) {
+    throw new Error("Subscription was saved, but its entitlement update was not queued. Check the product-entitlement database migration.");
+  }
+  await syncPendingProductEntitlements(1, entitlementEvent.id);
+
+  revalidatePath("/product-hub");
   revalidatePath("/platform-admin");
   return data;
 }
