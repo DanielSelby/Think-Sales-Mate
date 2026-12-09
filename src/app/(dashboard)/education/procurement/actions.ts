@@ -106,7 +106,8 @@ export async function createEducationProcurementRequest(
       estimated_unit_price: item.estimatedUnitPrice,
     })),
   });
-  if (error || !data) return actionFailure(error, "Could not create the procurement request.");
+  if (error) return actionFailure(error, "Could not create the procurement request.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not create the procurement request.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -120,7 +121,8 @@ export async function submitEducationProcurementRequest(requestId: string): Prom
     p_org_id: access.context.orgId,
     p_request_id: requestId,
   });
-  if (error || !data) return actionFailure(error, "Could not submit the procurement request.");
+  if (error) return actionFailure(error, "Could not submit the procurement request.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not submit the procurement request.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -144,7 +146,8 @@ export async function reviewEducationProcurementRequest(
     p_decision: decision,
     p_note: trimmedNote || null,
   });
-  if (error || !data) return actionFailure(error, "Could not review the procurement request.");
+  if (error) return actionFailure(error, "Could not review the procurement request.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not review the procurement request.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -192,7 +195,8 @@ export async function receiveEducationProcurementGoods(
       notes: item.notes.trim() || null,
     })),
   });
-  if (error || !data) return actionFailure(error, "Could not record this goods receipt.");
+  if (error) return actionFailure(error, "Could not record this goods receipt.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not record this goods receipt.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -248,7 +252,8 @@ export async function recordEducationSupplierInvoice(
       unit_price: item.unitPrice,
     })),
   });
-  if (error || !data) return actionFailure(error, "Could not record the supplier invoice.");
+  if (error) return actionFailure(error, "Could not record the supplier invoice.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not record the supplier invoice.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -272,7 +277,8 @@ export async function reviewEducationSupplierInvoice(
     p_decision: decision,
     p_note: trimmedNote || null,
   });
-  if (error || !data) return actionFailure(error, "Could not review the supplier invoice.");
+  if (error) return actionFailure(error, "Could not review the supplier invoice.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not review the supplier invoice.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -305,7 +311,8 @@ export async function voidDisputedEducationSupplierInvoice(
     p_invoice_id: invoiceId,
     p_note: trimmedNote,
   });
-  if (error || !data) return actionFailure(error, "Could not void the disputed invoice.");
+  if (error) return actionFailure(error, "Could not void the disputed invoice.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not void the disputed invoice.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
@@ -330,7 +337,8 @@ export async function payEducationSupplierInvoice(
     p_amount: amount,
     p_request_key: requestKey,
   });
-  if (error || !data) return actionFailure(error, "Could not record the supplier payment.");
+  if (error) return actionFailure(error, "Could not record the supplier payment.");
+  if (typeof data !== "string" || !data) return actionFailure(null, "Could not record the supplier payment.");
   revalidateProcurementViews();
   return { ok: true, id: data };
 }
