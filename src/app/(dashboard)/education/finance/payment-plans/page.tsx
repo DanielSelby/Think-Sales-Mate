@@ -10,6 +10,7 @@ import { canTabPermission } from "@/lib/rbac/permissions";
 import { createClient } from "@/lib/supabase/server";
 import type { Database } from "@/types/database";
 import { cancelEducationFeePaymentPlan, createEducationFeePaymentPlan } from "../../actions";
+import { FeePaymentDialog } from "../../students/[studentId]/fee-payment-dialog";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PaymentPlan = Database["public"]["Tables"]["education_fee_payment_plans"]["Row"];
@@ -126,21 +127,28 @@ export default async function EducationFeePaymentPlansPage({
         ? "Only active payment plans can be cancelled."
         : error === "not-found"
           ? "The selected fee charge or payment plan could not be found."
-          : error
-            ? "The payment plan could not be saved. Check your permissions and try again."
-            : "";
+          : error === "accounting-mapping"
+            ? "Configure the required campus account mappings before recording a payment."
+            : error === "accounting-period"
+              ? "The payment date is outside an open accounting period."
+              : error === "payment"
+                ? "The payment could not be applied to this fee balance."
+                : error
+                  ? "The payment plan could not be saved. Check your permissions and try again."
+                  : "";
 
   return <main className="mx-auto max-w-[1400px] space-y-6 p-4 md:p-6">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
         <Link href={getProductAppPath("think-education", "/finance/payments")} className="inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:text-blue-900"><Receipt className="h-4 w-4" /> Fee Payments</Link>
         <h1 className="mt-2 text-3xl font-semibold text-slate-950">Payment plans</h1>
-        <p className="mt-1 max-w-3xl text-sm text-slate-600">Schedule an existing outstanding fee balance into monthly installments. Payments are still recorded against the original charge; this schedule never creates duplicate charges or automatic debits.</p>
+        <p className="mt-1 max-w-3xl text-sm text-slate-600">Schedule an existing outstanding fee balance into monthly installments. Payments stay on the original charge and are applied to the earliest installments in this display; no duplicate charges or automatic debits are created.</p>
       </div>
     </header>
 
     {getSingleParam(params, "created") === "1" && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Payment plan created. Record payments through Fee Payments as they are received.</p>}
     {getSingleParam(params, "cancelled") === "1" && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Payment plan cancelled. The fee balance remains payable.</p>}
+    {getSingleParam(params, "paid") === "1" && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Payment recorded against the original fee charge; installment progress has been reconciled.</p>}
     {errorMessage && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">{errorMessage}</p>}
 
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -187,7 +195,7 @@ export default async function EducationFeePaymentPlansPage({
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-slate-950">Recent payment plans</h2>
-          <p className="text-sm text-slate-500">Installment progress is derived from the remaining balance on the original fee charge.</p>
+          <p className="text-sm text-slate-500">Progress is reconciled from the original charge balance; paid amounts are shown against installments in due-date order.</p>
         </div>
         <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{plans.length}</span>
       </div>
@@ -245,6 +253,19 @@ export default async function EducationFeePaymentPlansPage({
                 <input required name="reason" minLength={3} maxLength={500} placeholder="Reason for cancellation" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 <button type="submit" className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50">Cancel</button>
               </form>}
+              {plan.status === "active" && !complete && canCreate && balance > 0 && <div className="mt-3 border-t border-slate-100 pt-3">
+                <p className="mb-2 text-xs text-slate-500">Payments are recorded against the original fee charge and automatically reduce the remaining installment balance.</p>
+                <FeePaymentDialog
+                  chargeId={plan.charge_id}
+                  studentId={plan.student_id}
+                  studentName={studentNames.get(plan.student_id) ?? "Student"}
+                  chargeDescription={chargeNames.get(plan.charge_id) ?? "Fee charge"}
+                  balance={balance}
+                  currencyConfig={currencyConfig}
+                  returnToPaymentPlans
+                  buttonLabel="Record installment payment"
+                />
+              </div>}
             </article>;
           })}
         </div>

@@ -582,6 +582,7 @@ export async function recordEducationFeePayment(formData: FormData) {
   const chargeId = String(formData.get("charge_id") ?? "");
   const requestedStudentId = String(formData.get("student_id") ?? "");
   const returnTo = String(formData.get("return_to") ?? "");
+  const returnToPaymentPlans = returnTo === "payment-plans";
   const returnToFinance = returnTo === "finance" || returnTo === "payments";
   const returnToAging = returnTo === "aging";
   const returnBranch = String(formData.get("return_branch") ?? "");
@@ -593,7 +594,8 @@ export async function recordEducationFeePayment(formData: FormData) {
   const amount = Number(amountText);
   const supabase = await createClient();
   let returnStudentId = "";
-  if (!returnToFinance && !returnToAging && EDUCATION_COMMUNICATION_UUID_PATTERN.test(requestedStudentId) && chargeId) {
+  if (!returnToFinance && !returnToPaymentPlans && !returnToAging
+    && EDUCATION_COMMUNICATION_UUID_PATTERN.test(requestedStudentId) && chargeId) {
     const { data: charge, error: chargeError } = await supabase.from("education_fee_charges")
       .select("student_id, branch_id")
       .eq("org_id", context.orgId)
@@ -607,11 +609,12 @@ export async function recordEducationFeePayment(formData: FormData) {
   }
   const financePath = getProductAppPath("think-education", "/finance");
   const paymentsPath = getProductAppPath("think-education", "/finance/payments");
+  const paymentPlansPath = getProductAppPath("think-education", "/finance/payment-plans");
   const agingPath = getProductAppPath("think-education", "/finance/aging");
   const returnPath = (error?: string) => {
     const path = returnStudentId
       ? getProductAppPath("think-education", `/students/${returnStudentId}`)
-      : returnToAging ? agingPath : returnTo === "payments" ? paymentsPath : financePath;
+      : returnToAging ? agingPath : returnToPaymentPlans ? paymentPlansPath : returnTo === "payments" ? paymentsPath : financePath;
     const query = new URLSearchParams(returnStudentId ? { tab: "fees" } : {});
     if (returnToAging) {
       if (EDUCATION_COMMUNICATION_UUID_PATTERN.test(returnBranch)) query.set("branch", returnBranch);
@@ -645,6 +648,7 @@ export async function recordEducationFeePayment(formData: FormData) {
   }
   revalidatePath("/education/finance");
   if (returnToAging) revalidatePath("/education/finance/aging");
+  if (returnToPaymentPlans) revalidatePath("/education/finance/payment-plans");
   revalidatePath("/education/accounting");
   revalidatePath("/education/accounting/journal-entries");
   revalidatePath("/education/accounting/general-ledger");
@@ -6898,6 +6902,7 @@ export async function reverseEducationFeePayment(formData: FormData) {
   }
   revalidatePath("/education/finance");
   revalidatePath("/education/finance/payments");
+  revalidatePath("/education/finance/payment-plans");
   revalidatePath("/education/students");
   revalidatePath("/education/accounting");
   revalidatePath("/education/activity");

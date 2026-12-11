@@ -44,6 +44,8 @@ const PERMISSION_MODULE_PATHS: Record<string, string> = {
   education_dashboard: "/education/dashboard",
   education_organization: "/education/organization",
   education_procurement: "/education/procurement",
+  education_security: "/education/security",
+  education_security_restricted: "/education/security",
   education_academics: "/education/academics",
   education_admissions: "/education/admissions",
   education_guardians: "/education/guardians",

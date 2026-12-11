@@ -7,7 +7,7 @@
 **Phase 0 assessment complete — static source review. Phase 1 is in progress.**
 Phase 1 source changes have been drafted, but the migration has not been
 applied and implementation has not passed type-check or runtime validation.
-Phases 2–17 remain **Not Started**.
+Phase 2 is in progress; Phases 3–17 remain **Not Started**.
 
 This assessment records what was found in the repository, not what is enabled
 for any particular school. The repository was reviewed without connecting to a
@@ -64,6 +64,117 @@ Not verified or complete:
   require validation in a non-production Supabase environment.
 - Supplier credit notes continue to use the existing shared purchase-return
   workflow; this phase does not create a second returns or payable ledger.
+
+## Phase 2 — Visitor & School Security
+
+**In progress; visitor lifecycle slice drafted, not deployment-ready.** Phase 2 inspection found reusable
+Education student and guardian profiles, verified guardian-student
+relationships, staff records, campus scopes, product permissions, secure
+Education document storage, notifications, audit logging, and the shared
+supplier directory. The reviewed Education surfaces did not show a dedicated
+visitor logbook, visitor approval/check-in workflow, pickup authorization
+workflow, security incident register, or restricted-access register. This is
+a source review, not proof that no separate shared-product workflow exists.
+
+Implementation decisions:
+
+- Keep student, guardian, staff, campus, and supplier records authoritative;
+  security records reference existing organization/campus records rather than
+  introducing duplicate directories.
+- Link pickup authorizations and events to existing students and, when
+  applicable, verified guardian-student relationships.
+- Keep restricted-access records behind a distinct permission module and RLS
+  policy; ordinary visitor records must not expose restriction reasons.
+- Store masked identity references only in the initial schema; do not retain
+  raw identification numbers or document images in visitor tables.
+- Preserve visit, approval, pickup, incident, restriction, and muster history
+  in separate append-oriented records.
+
+Drafted so far:
+
+- An additive campus-scoped schema for visitor visits, approvals and events,
+  pickup authorizations and verification events, contractors, incidents and
+  investigation history, restricted access and review history, approval
+  settings, and emergency muster accountability.
+- Education permission registry entries, administrator and security-officer
+  role presets, School Security navigation links, Think Education route
+  entitlement mapping, and corresponding database row types.
+- A campus-filtered, permission-aware security dashboard with exact-count KPIs
+  and recent visitor, pickup, incident, and restricted-register summaries.
+- A transactional visitor-registration RPC that creates visitor and visit
+  records together, applies the campus/category/destination approval setting,
+  writes visit history and audit events, and stores masked ID references only.
+  Database constraints reject unmasked ID references, and direct authenticated
+  inserts to visitor/visit tables are withheld so registration uses the RPC.
+- Transactional visitor approval/rejection and check-in/check-out RPCs with
+  row locking, campus permission checks, valid-state transitions, append-only
+  event history, and audit records; server actions and page forms now exercise
+  these transitions.
+- Expandable visitor event timelines in the campus logbook, including status
+  transitions and the associated approval note for each loaded visit.
+- Visitor cancellation is a transactional RPC limited to visits that have not
+  started; it requires a reason and records both an event and an audit entry.
+- Checked-in visitors can receive a QR badge containing a random token;
+  only its SHA-256 hash is stored. Staff can verify the QR with a camera or a
+  scanner input, print the badge without exposing the raw token in a URL, and
+  record a physical badge return that invalidates its QR token.
+- Security incidents can be reported and then reviewed, assigned to the current
+  investigator, escalated, documented, resolved, and closed by an approver.
+  Status transitions and investigation notes are recorded transactionally in
+  append-only history and the organization audit log.
+- Restricted-access records can be created with masked identity references,
+  effective/review dates, and a decision note; authorized staff can start a
+  review, renew, revoke, or mark overdue records expired. Mutations use
+  campus-scoped transactional RPCs and write append-only history and audit
+  entries. Restricted record reads remain limited to the separate
+  restricted-access view/edit permissions.
+- Authorized security staff can configure visitor approval rules by campus,
+  visitor category, and optional destination; exact-destination rules take
+  precedence over the category-wide rule used during registration.
+- Checked-in visitors can be accounted for during a muster, with location and
+  a required note. Each status is appended to muster history and the audit log;
+  the screen shows the most recent status for each checked-in visitor.
+- Visitor history is searchable by visitor name/reference and visit details,
+  campus-filtered, and paginated in 50-record pages. Live check-in/out controls
+  remain in a separate queue so history pagination does not hide current visits.
+- Contractor and supplier visits can be linked to active suppliers from the
+  shared ERP supplier directory. The link is organization-scoped, retained on
+  the visit, and written to visit history and the audit log; only supplier
+  names/status are exposed to School Security.
+- CSV exports are available for filtered visitor history, incident records,
+  and pickup verification records. Exports enforce campus and feature
+  permissions and reject exports larger than 10,000 rows.
+- Campus-scoped in-app security notifications are generated by visitor,
+  denied/emergency pickup, incident, restriction, and unaccounted-muster
+  events. Restricted notifications require restricted-register view access;
+  ordinary security notifications require scoped security permissions.
+- Pickup-authorization create/revoke and pickup-verification RPCs with
+  campus/student matching, active-date and identity checks, denied-attempt
+  logging, and emergency exceptions requiring identity verification, a reason,
+  and approval permission. Verification submissions are idempotent and return
+  their authorized/denied/exception outcome to the operator. Authorizations
+  can optionally link to a verified guardian relationship; the RPC checks the
+  selected relationship belongs to the student and uses the active guardian's
+  profile name and relationship.
+- Masked identity-reference formats are enforced in the database, and direct
+  authenticated inserts to visitor/visit records are withheld so the
+  transactional registration RPC remains the mutation path.
+- Approval-only and check-in users receive the scoped visit/name reads needed
+  for their workflow, without granting restricted-register access.
+
+Not implemented or verified yet:
+
+- Student/staff muster accountability is not covered by the current
+  visit-linked muster schema; the implemented muster UI covers checked-in
+  visitors only.
+- Database migration execution, SQL/RLS/RPC tests, full project type-check,
+  and browser workflow validation remain environment-dependent. Editor
+  diagnostics found no errors in the changed security page, actions, route,
+  and database typings. The project `npm run typecheck`, ESLint, and Next.js
+  build tasks completed successfully in the workspace.
+- The schema remains undeployed and the phase is not deployment-ready until
+  migration behavior and cross-organization/campus role isolation are tested
+  in a non-production Supabase environment.
 
 ## Executive assessment
 

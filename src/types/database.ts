@@ -186,6 +186,210 @@ type EducationCampus = {
   created_at: string;
   updated_at: string;
 };
+type EducationSecurityVisitor = {
+  id: string;
+  org_id: string;
+  created_branch_id: string;
+  visitor_reference: string;
+  first_name: string;
+  last_name: string;
+  visitor_category: string;
+  phone: string | null;
+  email: string | null;
+  organization_name: string | null;
+  identification_type: string | null;
+  identification_reference_masked: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationSecurityVisit = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  visitor_id: string;
+  supplier_id: string | null;
+  visitor_category: string;
+  visit_purpose: string;
+  host_staff_id: string | null;
+  host_name: string | null;
+  department: string | null;
+  destination: string | null;
+  expected_arrival_at: string;
+  expected_departure_at: string | null;
+  status: string;
+  approval_required: boolean;
+  checked_in_at: string | null;
+  checked_in_by: string | null;
+  checked_out_at: string | null;
+  checked_out_by: string | null;
+  checkout_explanation: string | null;
+  badge_token_hash: string | null;
+  badge_returned: boolean | null;
+  exit_location: string | null;
+  contractor_company: string | null;
+  work_description: string | null;
+  work_area: string | null;
+  equipment_notes: string | null;
+  work_permit_reference: string | null;
+  safety_induction_confirmed: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationSecurityVisitApproval = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  visit_id: string;
+  decision: string;
+  comments: string | null;
+  decided_by: string;
+  decided_at: string;
+  previous_status: string;
+  new_status: string;
+};
+type EducationSecurityVisitEvent = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  visit_id: string;
+  event_type: string;
+  previous_status: string | null;
+  new_status: string | null;
+  details: Json;
+  actor_id: string | null;
+  occurred_at: string;
+};
+type EducationSecurityPickupAuthorization = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  guardian_relationship_id: string | null;
+  authorized_person_name: string;
+  relationship_to_student: string;
+  contact_phone: string | null;
+  identification_reference_masked: string | null;
+  status: string;
+  valid_from: string;
+  valid_until: string | null;
+  authorization_notes: string | null;
+  authorized_by: string;
+  revoked_by: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationSecurityPickupEvent = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  student_id: string;
+  authorization_id: string | null;
+  pickup_person_name: string;
+  verification_outcome: string;
+  approval_status: string;
+  identity_checked: boolean;
+  verification_reference_masked: string | null;
+  notes: string | null;
+  emergency_approver_id: string | null;
+  recorded_by: string;
+  idempotency_key: string;
+  occurred_at: string;
+};
+type EducationSecurityIncident = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  incident_reference: string;
+  category: string;
+  location: string | null;
+  occurred_at: string;
+  reported_by: string;
+  people_involved: Json;
+  description: string;
+  immediate_action: string | null;
+  witness_information: string | null;
+  severity: string;
+  status: string;
+  assigned_investigator_id: string | null;
+  resolution_summary: string | null;
+  resolved_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationSecurityIncidentHistory = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  incident_id: string;
+  event_type: string;
+  previous_status: string | null;
+  new_status: string | null;
+  note: string;
+  actor_id: string | null;
+  occurred_at: string;
+};
+type EducationSecurityRestriction = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  restriction_reference: string;
+  person_name: string;
+  identification_reference_masked: string | null;
+  authorized_classification: string;
+  effective_on: string;
+  review_on: string;
+  status: string;
+  decision_maker_id: string;
+  supporting_document_id: string | null;
+  decision_note: string;
+  revoked_by: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type EducationSecurityRestrictionHistory = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  restriction_id: string;
+  event_type: string;
+  note: string;
+  actor_id: string | null;
+  occurred_at: string;
+};
+type EducationSecuritySetting = {
+  org_id: string;
+  branch_id: string;
+  visitor_category: string;
+  destination: string;
+  approval_required: boolean;
+  updated_by: string | null;
+  updated_at: string;
+};
+type EducationSecurityMusterEvent = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  visit_id: string;
+  muster_status: string;
+  muster_location: string | null;
+  recorded_by: string;
+  recorded_at: string;
+  notes: string | null;
+};
+type EducationSecurityNotification = {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  event_id: string;
+  notification_type: "visitor" | "pickup" | "incident" | "restricted" | "muster";
+  title: string;
+  created_at: string;
+};
 type EducationGoogleClassroomConnection = {
   org_id: string;
   refresh_token_ciphertext: string;
@@ -2824,6 +3028,58 @@ export interface Database {
       education_procurement_supplier_invoice_payments: EducationDatabaseTable<
         EducationProcurementSupplierInvoicePayment,
         "org_id" | "invoice_id" | "purchase_id" | "request_key" | "amount" | "bank_account_id" | "bank_transaction_id" | "recorded_by"
+      >;
+      education_security_visitors: EducationDatabaseTable<
+        EducationSecurityVisitor,
+        "org_id" | "created_branch_id" | "first_name" | "last_name" | "visitor_category"
+      >;
+      education_security_visits: EducationDatabaseTable<
+        EducationSecurityVisit,
+        "org_id" | "branch_id" | "visitor_id" | "visitor_category" | "visit_purpose" | "expected_arrival_at"
+      >;
+      education_security_visit_approvals: EducationDatabaseTable<
+        EducationSecurityVisitApproval,
+        "org_id" | "branch_id" | "visit_id" | "decision" | "decided_by" | "previous_status" | "new_status"
+      >;
+      education_security_visit_events: EducationDatabaseTable<
+        EducationSecurityVisitEvent,
+        "org_id" | "branch_id" | "visit_id" | "event_type"
+      >;
+      education_security_pickup_authorizations: EducationDatabaseTable<
+        EducationSecurityPickupAuthorization,
+        "org_id" | "branch_id" | "student_id" | "authorized_person_name" | "relationship_to_student"
+      >;
+      education_security_pickup_events: EducationDatabaseTable<
+        EducationSecurityPickupEvent,
+        "org_id" | "branch_id" | "student_id" | "pickup_person_name" | "verification_outcome" | "approval_status" | "recorded_by"
+      >;
+      education_security_incidents: EducationDatabaseTable<
+        EducationSecurityIncident,
+        "org_id" | "branch_id" | "category" | "occurred_at" | "reported_by" | "description"
+      >;
+      education_security_incident_history: EducationDatabaseTable<
+        EducationSecurityIncidentHistory,
+        "org_id" | "branch_id" | "incident_id" | "event_type" | "note"
+      >;
+      education_security_restrictions: EducationDatabaseTable<
+        EducationSecurityRestriction,
+        "org_id" | "branch_id" | "person_name" | "authorized_classification" | "effective_on" | "review_on" | "decision_maker_id" | "decision_note"
+      >;
+      education_security_restriction_history: EducationDatabaseTable<
+        EducationSecurityRestrictionHistory,
+        "org_id" | "branch_id" | "restriction_id" | "event_type" | "note"
+      >;
+      education_security_settings: EducationDatabaseTable<
+        EducationSecuritySetting,
+        "org_id" | "branch_id" | "visitor_category"
+      >;
+      education_security_muster_events: EducationDatabaseTable<
+        EducationSecurityMusterEvent,
+        "org_id" | "branch_id" | "visit_id" | "muster_status" | "recorded_by"
+      >;
+      education_security_notifications: EducationDatabaseTable<
+        EducationSecurityNotification,
+        "org_id" | "branch_id" | "event_id" | "notification_type" | "title"
       >;
       education_institution_settings: EducationDatabaseTable<
         EducationInstitutionSettings,
@@ -9758,6 +10014,226 @@ export interface Database {
           created_at: string;
           total_count: number;
         }>;
+      };
+      education_security_register_visit: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_first_name: string;
+          p_last_name: string;
+          p_visitor_category: string;
+          p_phone: string | null;
+          p_email: string | null;
+          p_organization_name: string | null;
+          p_identification_type: string | null;
+          p_identification_reference_masked: string | null;
+          p_visit_purpose: string;
+          p_host_name: string | null;
+          p_department: string | null;
+          p_destination: string | null;
+          p_expected_arrival_at: string;
+          p_expected_departure_at: string | null;
+          p_contractor_company: string | null;
+          p_work_description: string | null;
+          p_work_area: string | null;
+          p_equipment_notes: string | null;
+          p_work_permit_reference: string | null;
+          p_safety_induction_confirmed: boolean;
+        };
+        Returns: string;
+      };
+      education_security_review_visit: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+          p_decision: string;
+          p_comments?: string | null;
+        };
+        Returns: boolean;
+      };
+      education_security_check_in_visit: {
+        Args: { p_org_id: string; p_visit_id: string };
+        Returns: boolean;
+      };
+      education_security_check_out_visit: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+          p_exit_location: string | null;
+          p_checkout_explanation: string | null;
+        };
+        Returns: boolean;
+      };
+      education_security_cancel_visit: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+          p_reason: string;
+        };
+        Returns: boolean;
+      };
+      education_security_issue_badge: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+          p_token_hash: string;
+        };
+        Returns: boolean;
+      };
+      education_security_verify_badge: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+          p_token_hash: string;
+        };
+        Returns: boolean;
+      };
+      education_security_return_badge: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+        };
+        Returns: boolean;
+      };
+      education_security_report_incident: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_category: string;
+          p_location: string | null;
+          p_occurred_at: string;
+          p_description: string;
+          p_immediate_action: string | null;
+          p_witness_information: string | null;
+          p_severity: string;
+        };
+        Returns: string;
+      };
+      education_security_update_incident: {
+        Args: {
+          p_org_id: string;
+          p_incident_id: string;
+          p_event_type: string;
+          p_note: string;
+          p_resolution_summary: string | null;
+        };
+        Returns: boolean;
+      };
+      education_security_create_restriction: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_person_name: string;
+          p_identification_reference_masked: string | null;
+          p_authorized_classification: string;
+          p_effective_on: string;
+          p_review_on: string;
+          p_decision_note: string;
+        };
+        Returns: string;
+      };
+      education_security_update_restriction: {
+        Args: {
+          p_org_id: string;
+          p_restriction_id: string;
+          p_event_type: string;
+          p_note: string;
+          p_review_on: string | null;
+        };
+        Returns: boolean;
+      };
+      education_security_save_approval_setting: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_visitor_category: string;
+          p_destination: string;
+          p_approval_required: boolean;
+        };
+        Returns: boolean;
+      };
+      education_security_record_muster: {
+        Args: {
+          p_org_id: string;
+          p_visit_id: string;
+          p_muster_status: string;
+          p_muster_location: string | null;
+          p_notes: string;
+        };
+        Returns: string;
+      };
+      education_security_search_visits: {
+        Args: {
+          p_org_id: string;
+          p_branch_ids: string[];
+          p_search: string | null;
+          p_limit: number;
+          p_offset: number;
+        };
+        Returns: Array<{
+          id: string;
+          branch_id: string;
+          visitor_id: string;
+          visitor_category: string;
+          visit_purpose: string;
+          host_name: string | null;
+          destination: string | null;
+          expected_arrival_at: string;
+          expected_departure_at: string | null;
+          status: string;
+          checked_in_at: string | null;
+          checked_out_at: string | null;
+          work_description: string | null;
+          work_area: string | null;
+          contractor_company: string | null;
+          visitor_first_name: string;
+          visitor_last_name: string;
+          visitor_reference: string;
+          total_count: number;
+        }>;
+      };
+      education_security_list_suppliers: {
+        Args: { p_org_id: string; p_branch_ids: string[] };
+        Returns: Array<{ id: string; name: string; is_active: boolean }>;
+      };
+      education_security_link_contractor_supplier: {
+        Args: { p_org_id: string; p_visit_id: string; p_supplier_id: string | null };
+        Returns: boolean;
+      };
+      education_security_create_pickup_authorization: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_authorized_person_name: string;
+          p_relationship_to_student: string;
+          p_contact_phone: string | null;
+          p_identification_reference_masked: string;
+          p_valid_from: string;
+          p_valid_until: string | null;
+          p_authorization_notes: string | null;
+          p_guardian_relationship_id: string | null;
+        };
+        Returns: string;
+      };
+      education_security_revoke_pickup_authorization: {
+        Args: { p_org_id: string; p_authorization_id: string };
+        Returns: boolean;
+      };
+      education_security_verify_pickup: {
+        Args: {
+          p_org_id: string;
+          p_branch_id: string;
+          p_student_id: string;
+          p_idempotency_key: string;
+          p_authorization_id: string | null;
+          p_pickup_person_name: string;
+          p_identity_checked: boolean;
+          p_verification_reference_masked: string | null;
+          p_notes: string | null;
+          p_emergency_exception: boolean;
+        };
+        Returns: string;
       };
       education_google_classroom_create_oauth_state: {
         Args: {

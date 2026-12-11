@@ -44,6 +44,7 @@ describe("product route entitlement mapping", () => {
     expect(getRequiredProductSlugs("/education/students/123")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/education/library")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/education/transport")).toEqual(["think-education"]);
+    expect(getRequiredProductSlugs("/education/security")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/education/inventory")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/education/communication")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/education/documents")).toEqual(["think-education"]);
@@ -68,6 +69,7 @@ describe("product route entitlement mapping", () => {
     expect(getRequiredProductSlugs("/app/restaurant/settings/organization")).toEqual(["restaurant"]);
     expect(getRequiredProductSlugs("/app/think-service/jobs")).toEqual(["think-service-repairs"]);
     expect(getRequiredProductSlugs("/app/think-education/students")).toEqual(["think-education"]);
+    expect(getRequiredProductSlugs("/app/think-education/security")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/app/think-education/guardians")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/app/think-education/expenses")).toEqual(["think-education"]);
     expect(getRequiredProductSlugs("/app/think-education/library")).toEqual(["think-education"]);
@@ -164,6 +166,8 @@ describe("product route entitlement mapping", () => {
     expect(getRequiredProductSlugsForPermissionModule("customer_assets")).toEqual(["think-service-repairs"]);
     expect(getRequiredProductSlugsForPermissionModule("education_students")).toEqual(["think-education"]);
     expect(getRequiredProductSlugsForPermissionModule("education_guardians")).toEqual(["think-education"]);
+    expect(getRequiredProductSlugsForPermissionModule("education_security")).toEqual(["think-education"]);
+    expect(getRequiredProductSlugsForPermissionModule("education_security_restricted")).toEqual(["think-education"]);
     expect(getRequiredProductSlugsForPermissionModule("education_expenses")).toEqual(["think-education"]);
     expect(getRequiredProductSlugsForPermissionModule("education_library")).toEqual(["think-education"]);
     expect(getRequiredProductSlugsForPermissionModule("education_transport")).toEqual(["think-education"]);

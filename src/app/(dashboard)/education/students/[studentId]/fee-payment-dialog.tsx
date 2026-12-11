@@ -25,6 +25,7 @@ export function FeePaymentDialog({
   currencyConfig,
   returnToFinance = false,
   returnToPayments = false,
+  returnToPaymentPlans = false,
   returnToAging = false,
   returnToAgingFilters,
   buttonLabel = "Record payment",
@@ -38,6 +39,7 @@ export function FeePaymentDialog({
   currencyConfig: CurrencyConfig;
   returnToFinance?: boolean;
   returnToPayments?: boolean;
+  returnToPaymentPlans?: boolean;
   returnToAging?: boolean;
   returnToAgingFilters?: { branch: string; year: string; page: number };
   buttonLabel?: string;
@@ -98,10 +100,10 @@ export function FeePaymentDialog({
         <form action={recordEducationFeePayment} className="mt-5 grid gap-3">
           <input type="hidden" name="charge_id" value={activeChargeId} />
           <input type="hidden" name="student_id" value={activeStudentId} />
-          {(returnToFinance || returnToPayments || returnToAging) && <input
+          {(returnToFinance || returnToPayments || returnToPaymentPlans || returnToAging) && <input
             type="hidden"
             name="return_to"
-            value={returnToAging ? "aging" : returnToPayments ? "payments" : "finance"}
+            value={returnToAging ? "aging" : returnToPaymentPlans ? "payment-plans" : returnToPayments ? "payments" : "finance"}
           />}
           {returnToAging && returnToAgingFilters && <>
             <input type="hidden" name="return_branch" value={returnToAgingFilters.branch} />
