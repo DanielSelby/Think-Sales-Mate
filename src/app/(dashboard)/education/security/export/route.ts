@@ -105,65 +105,75 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       }
     }
   } else {
-    const table = report === "incidents" ? "education_security_incidents" : "education_security_pickup_events";
-    if (branchIds.length) {
-      for (let offset = 0; ; offset += PAGE_SIZE) {
-        const query = report === "incidents"
-          ? supabase.from(table)
+    if (report === "incidents") {
+      rows.push(["Campus", "Incident reference", "Category", "Severity", "Status", "Occurred at", "Location", "Description", "Immediate action", "Resolution"]);
+      if (branchIds.length) {
+        for (let offset = 0; ; offset += PAGE_SIZE) {
+          const { data, error, count } = await supabase.from("education_security_incidents")
             .select("id, branch_id, incident_reference, category, severity, status, occurred_at, location, description, immediate_action, resolution_summary", { count: "exact" })
             .eq("org_id", context.orgId)
             .in("branch_id", branchIds)
             .order("occurred_at", { ascending: false })
-            .range(offset, offset + PAGE_SIZE - 1)
-          : supabase.from(table)
+            .range(offset, offset + PAGE_SIZE - 1);
+          if (error) {
+            console.error("Could not export security incidents:", error.message);
+            return NextResponse.json({ error: "Could not export the incidents report." }, { status: 500 });
+          }
+          if (offset === 0) {
+            totalCount = count ?? 0;
+            if (totalCount > MAX_EXPORT_ROWS) {
+              return NextResponse.json({ error: "Narrow the campus filter to export 10,000 rows or fewer." }, { status: 413 });
+            }
+          }
+          if (!data?.length) break;
+          rows.push(...data.map((incident) => [
+            campusNameById.get(incident.branch_id) ?? "Campus",
+            incident.incident_reference,
+            incident.category,
+            incident.severity,
+            incident.status,
+            incident.occurred_at,
+            incident.location ?? "",
+            incident.description,
+            incident.immediate_action ?? "",
+            incident.resolution_summary ?? "",
+          ]));
+          if (offset + data.length >= totalCount) break;
+        }
+      }
+    } else {
+      rows.push(["Campus", "Pickup person", "Outcome", "Approval", "Identity checked", "Notes", "Occurred at"]);
+      if (branchIds.length) {
+        for (let offset = 0; ; offset += PAGE_SIZE) {
+          const { data, error, count } = await supabase.from("education_security_pickup_events")
             .select("id, branch_id, pickup_person_name, verification_outcome, approval_status, identity_checked, notes, occurred_at", { count: "exact" })
             .eq("org_id", context.orgId)
             .in("branch_id", branchIds)
             .order("occurred_at", { ascending: false })
             .range(offset, offset + PAGE_SIZE - 1);
-        const { data, error, count } = await query;
-        if (error) {
-          console.error(`Could not export security ${report}:`, error.message);
-          return NextResponse.json({ error: `Could not export the ${report} report.` }, { status: 500 });
-        }
-        if (offset === 0) {
-          totalCount = count ?? 0;
-          if (totalCount > MAX_EXPORT_ROWS) {
-            return NextResponse.json({ error: "Narrow the campus filter to export 10,000 rows or fewer." }, { status: 413 });
+          if (error) {
+            console.error("Could not export security pickups:", error.message);
+            return NextResponse.json({ error: "Could not export the pickups report." }, { status: 500 });
           }
-          rows.push(report === "incidents"
-            ? ["Campus", "Incident reference", "Category", "Severity", "Status", "Occurred at", "Location", "Description", "Immediate action", "Resolution"]
-            : ["Campus", "Pickup person", "Outcome", "Approval", "Identity checked", "Notes", "Occurred at"]);
-        }
-        if (!data?.length) break;
-        rows.push(...data.map((entry) => report === "incidents"
-          ? [
-            campusNameById.get(entry.branch_id) ?? "Campus",
-            entry.incident_reference,
-            entry.category,
-            entry.severity,
-            entry.status,
-            entry.occurred_at,
-            entry.location ?? "",
-            entry.description,
-            entry.immediate_action ?? "",
-            entry.resolution_summary ?? "",
-          ]
-          : [
-            campusNameById.get(entry.branch_id) ?? "Campus",
-            entry.pickup_person_name,
-            entry.verification_outcome,
-            entry.approval_status,
-            entry.identity_checked ? "yes" : "no",
-            entry.notes ?? "",
-            entry.occurred_at,
+          if (offset === 0) {
+            totalCount = count ?? 0;
+            if (totalCount > MAX_EXPORT_ROWS) {
+              return NextResponse.json({ error: "Narrow the campus filter to export 10,000 rows or fewer." }, { status: 413 });
+            }
+          }
+          if (!data?.length) break;
+          rows.push(...data.map((pickup) => [
+            campusNameById.get(pickup.branch_id) ?? "Campus",
+            pickup.pickup_person_name,
+            pickup.verification_outcome,
+            pickup.approval_status,
+            pickup.identity_checked ? "yes" : "no",
+            pickup.notes ?? "",
+            pickup.occurred_at,
           ]));
-        if (offset + data.length >= totalCount) break;
+          if (offset + data.length >= totalCount) break;
+        }
       }
-    } else {
-      rows.push(report === "incidents"
-        ? ["Campus", "Incident reference", "Category", "Severity", "Status", "Occurred at", "Location", "Description", "Immediate action", "Resolution"]
-        : ["Campus", "Pickup person", "Outcome", "Approval", "Identity checked", "Notes", "Occurred at"]);
     }
   }
 

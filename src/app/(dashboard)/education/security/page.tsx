@@ -434,7 +434,10 @@ export default async function EducationSecurityPage({
   if (incidentHistoryResult.error) {
     throw new Error(`Could not load incident investigation history: ${incidentHistoryResult.error.message}`);
   }
-  const incidentHistoryById = new Map<string, NonNullable<typeof incidentHistoryResult.data>>();
+  const incidentHistoryById = new Map<
+    string,
+    Array<NonNullable<typeof incidentHistoryResult.data>[number]>
+  >();
   for (const historyEntry of incidentHistoryResult.data ?? []) {
     const history = incidentHistoryById.get(historyEntry.incident_id) ?? [];
     history.push(historyEntry);
@@ -452,7 +455,10 @@ export default async function EducationSecurityPage({
   if (restrictionHistoryResult.error) {
     throw new Error(`Could not load restricted-access history: ${restrictionHistoryResult.error.message}`);
   }
-  const restrictionHistoryById = new Map<string, NonNullable<typeof restrictionHistoryResult.data>>();
+  const restrictionHistoryById = new Map<
+    string,
+    Array<NonNullable<typeof restrictionHistoryResult.data>[number]>
+  >();
   for (const historyEntry of restrictionHistoryResult.data ?? []) {
     const history = restrictionHistoryById.get(historyEntry.restriction_id) ?? [];
     history.push(historyEntry);
