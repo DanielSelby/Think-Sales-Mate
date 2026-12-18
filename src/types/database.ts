@@ -9122,6 +9122,66 @@ export interface Database {
           created_at: string;
         }>;
       };
+      education_get_guardian_support_requests: {
+        Args: Record<string, never>;
+        Returns: Array<{
+          id: string;
+          org_id: string;
+          branch_id: string;
+          student_id: string | null;
+          request_kind: "helpdesk" | "complaint";
+          category: string;
+          priority: "low" | "normal" | "high" | "urgent";
+          subject: string;
+          description: string;
+          status: "open" | "in_progress" | "waiting" | "resolved" | "closed";
+          resolution_note: string | null;
+          created_at: string;
+          updated_at: string;
+        }>;
+      };
+      education_guardian_submit_support_request: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+          p_category: "absence" | "leave_request" | "excursion_consent" | "transport_change" | "medical_update" | "consent" | "other";
+          p_subject: string;
+          p_description: string;
+          p_requester_name: string;
+        };
+        Returns: string;
+      };
+      education_guardian_record_student_consent: {
+        Args: {
+          p_org_id: string;
+          p_student_id: string;
+          p_consent_type: "excursion" | "transport" | "medical_update" | "photography" | "other";
+          p_disclosure_version: string;
+          p_decision: "granted" | "denied" | "withdrawn";
+          p_signer_name: string;
+          p_signer_relationship: string;
+          p_evidence_note: string | null;
+        };
+        Returns: string;
+      };
+      education_get_guardian_transport: {
+        Args: { p_student_id: string };
+        Returns: Array<{
+          org_id: string;
+          branch_id: string;
+          route_id: string;
+          route_name: string;
+          pickup_stop: string;
+          dropoff_stop: string;
+          starts_on: string;
+          ends_on: string | null;
+          status: "active" | "ended";
+          driver_name: string;
+          driver_phone: string | null;
+          vehicle_registration: string;
+          vehicle_make_model: string;
+        }>;
+      };
       education_reverse_fee_payment: {
         Args: {
           p_org_id: string;

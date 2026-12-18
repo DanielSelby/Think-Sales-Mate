@@ -19,17 +19,12 @@ export function EducationStudentSearch({ branchId }: { branchId: string }) {
 
   useEffect(() => {
     const search = query.trim();
-    if (selected || search.length < 2) {
-      setResults([]);
-      setLoading(false);
-      setError("");
-      return;
-    }
+    if (selected || search.length < 2) return;
 
     const controller = new AbortController();
-    setLoading(true);
-    setError("");
     const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError("");
       try {
         const params = new URLSearchParams({ branch: branchId, search });
         const response = await fetch(`/api/education/finance/students?${params}`, {
@@ -72,6 +67,9 @@ export function EducationStudentSearch({ branchId }: { branchId: string }) {
         onChange={(event) => {
           setQuery(event.target.value);
           setSelected(null);
+          setResults([]);
+          setLoading(false);
+          setError("");
           event.currentTarget.setCustomValidity("Choose a student from the search results.");
         }}
         onInvalid={(event) => {

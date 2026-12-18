@@ -13,13 +13,7 @@ export function EducationLibraryCopyPicker({ branchId }: { branchId: string }) {
 
   useEffect(() => {
     const query = search.trim();
-    if (query.length < 2) {
-      setCopies([]);
-      setSelectedCopy("");
-      setError("");
-      setLoading(false);
-      return;
-    }
+    if (query.length < 2) return;
 
     const controller = new AbortController();
     const timeout = setTimeout(async () => {
@@ -59,6 +53,8 @@ export function EducationLibraryCopyPicker({ branchId }: { branchId: string }) {
           setSearch(event.target.value);
           setSelectedCopy("");
           setCopies([]);
+          setLoading(false);
+          setError("");
         }}
         autoComplete="off"
         placeholder="Search title, author, ISBN, or category"

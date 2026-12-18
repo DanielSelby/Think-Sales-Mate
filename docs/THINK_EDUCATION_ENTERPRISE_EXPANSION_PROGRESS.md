@@ -7,7 +7,7 @@
 **Phase 0 assessment complete — static source review. Phase 1 is in progress.**
 Phase 1 source changes have been drafted, but the migration has not been
 applied and implementation has not passed type-check or runtime validation.
-Phase 2 is in progress; Phases 3–17 remain **Not Started**.
+Phases 2 and 3 are in progress; Phases 4–17 remain **Not Started**.
 
 This assessment records what was found in the repository, not what is enabled
 for any particular school. The repository was reviewed without connecting to a
@@ -176,6 +176,90 @@ Not implemented or verified yet:
   migration behavior and cross-organization/campus role isolation are tested
   in a non-production Supabase environment.
 
+## Phase 3 — Advanced Parent & Guardian Portal
+
+**In progress; existing portal inspected and child selection/data loading
+improved. Not deployment-ready or complete.** The current portal is an
+established integration surface, so this phase extends it rather than creating
+new student, guardian, finance, payment, academic, notification, or messaging
+systems.
+
+Existing capabilities confirmed in source:
+
+- Guardian accounts can be claimed using a verified account email and an
+  active guardian profile. The portal data RPC is limited to active linked
+  guardians in approved organizations with Think Education access and verified
+  guardian-student relationships.
+- The portal already integrates attendance history, published results and
+  report cards, fee balances and Paystack checkout/receipts, timetable and
+  school schedules, published assignments, announcements, in-app and optional
+  email/SMS preferences, guardian contact updates, parent-teacher meeting
+  booking, and a guardian AI assistant.
+- Several sensitive data RPCs and assignment policies independently check the
+  signed-in guardian-to-student relationship. Paystack completion is handled
+  server-side through provider verification and an idempotent payment attempt;
+  a browser redirect alone does not post a fee payment.
+- Existing household selection was validated against the returned linked-child
+  set, but the dashboard defaulted to showing all children and child-specific
+  follow-up requests were made for every linked child before selection.
+
+Implemented in this slice:
+
+- The dashboard now defaults to one child selected from the server-returned
+  verified relationship set. A supplied student ID is accepted only when it is
+  in that set; an unknown ID falls back to the first linked child. The selector
+  offers linked children only and no longer defaults to an all-children detail
+  view.
+- Attendance, schedule, published report-card, fee-receipt, assignment,
+  and meeting follow-up queries use the selected child where those RPCs accept
+  a student ID. The existing Paystack fee-status RPC returns all linked
+  children's open-charge summaries; the page filters those rows to the
+  selected child on the server before rendering. Existing database
+  authorization remains authoritative; the query-string selection is not
+  treated as an access grant.
+- Added unit coverage for valid child selection, invalid-ID fallback, and the
+  no-linked-child case.
+- The assignment time window reuses the timestamp captured for the current
+  server render, avoiding a render-time `Date.now()` purity diagnostic.
+- Guardians can submit absence notices, leave requests, excursion/transport/medical-update requests, and general consent items through the existing support-request workflow. The new RPC derives the campus and verifies the guardian-student relationship; submissions write an audit entry and remain separate from attendance records.
+- Guardians can record granted, denied, or withdrawn consent events for their linked students through an additive RPC over the existing `education_student_consent_events` table. Signer and relationship fields are bounded and every event is audited.
+- Guardians can view only their own active transport assignment, route, pickup/drop-off stops, permitted route contact, and vehicle details for the selected linked child. The RPC requires a verified relationship, active guardian/account, approved organization, and Think Education entitlement.
+- Guardian support requests now expose non-internal response history and allow an authenticated requester to reply through the existing support-response RPC. Internal staff notes remain excluded.
+- Guardians can cancel a scheduled meeting that is reserved for their own
+  guardian profile. The portal submits a bounded optional reason through the
+  existing transactional `education_cancel_ptm` RPC, which rechecks the current
+  guardian, scheduled state, organization, and campus authorization. It does
+  not add a parallel meeting or booking ledger.
+- The focused guardian portal test, project ESLint task, and complete project
+  TypeScript check pass. Editor diagnostics report no errors in the touched
+  portal files.
+- The production build compiled the application but failed during Next.js
+  build-time TypeScript processing because Node exhausted its approximately
+  2 GB heap. A retry with an increased heap did not produce a verifiable
+  completion result; production build success is therefore not claimed.
+
+Not implemented or verified yet:
+
+- The existing `education_get_guardian_portal()` RPC still constructs summary
+  data for every linked child before the page filters the rendered dashboard.
+  The Paystack fee-status RPC also returns open-charge summaries for every
+  linked child. Dedicated lightweight child-list and selected-child detail
+  RPCs are needed to eliminate this server-side over-fetch fully.
+- Guardian relationship records do not currently encode independent financial
+  responsibility or per-category access. Fee access therefore still follows
+  the verified guardian-student relationship; do not treat independent
+  financial authorization as implemented.
+- Parent-teacher direct messaging remains built on support/meeting workflows; a dedicated real-time chat or staff inbox was not added.
+  Guardian-authorized
+  health information, and account access/session history were not identified
+  in the inspected portal surface. Reuse existing workflows and permissions
+  before adding any of these capabilities.
+- The additive `20261218120000_education_phase3_guardian_workflows.sql` migration has not been applied or exercised against a live/non-production Supabase database. RLS, RPC transaction behavior, support-response ownership, transport relationship isolation, consent withdrawal semantics, and migration upgrade behavior require database validation.
+- No live Supabase migration/RLS validation, provider integration run, browser
+  workflow, or mobile responsiveness test was performed for this phase.
+
+Phase 4 has not been started.
+
 ## Executive assessment
 
 Think Education is already a substantial school-management product inside a
@@ -315,7 +399,7 @@ unverified.
 | --- | --- | --- | --- | --- |
 | 1 | Education procurement and supplier workflow | **In progress / reuse.** ERP purchasing, suppliers, purchases, returns, inventory, and shared approvals exist. Education-specific request, receipt, invoice, payment-allocation, and supplier directory source changes are drafted. | Validate and complete the migration and app workflows; test campus authorization, separation of duties, invoice correction, payment idempotency, and shared ledger integration before deployment. No duplicate supplier, purchase, stock, payable, or accounting ledger should be introduced. | Shared suppliers, products, locations, purchasing, inventory, bank transactions, accounting, Education approvals, and campus permissions. |
 | 2 | Visitor management and campus security | **Missing in inspected Education surface.** | No dedicated visitor pre-registration, check-in/out, host approval, badge, visitor log, or authorized student pickup workflow was identified. Confirm any shared visitor/security product first. | Campus/location records, staff/student/guardian identities, permissions, audit trail, document retention, and notification services. |
-| 3 | Parent/family portal | **Partial.** Guardian, student, and teacher portals exist. Guardian access includes linked children and school information such as attendance, fees/payments, results, timetable, assignments, notifications/announcements, and meetings. | Extend the existing portals only for verified gaps such as richer family self-service, forms/consents, event and transport updates, and communication workflows. Verify account claim/relink and duplicate-user cases; keep guardian relationship verification and child-level access authoritative. | Existing guardian/student/teacher relationships, student profile, results, attendance, finance, timetable, assignments, meetings, notifications, email/SMS, and payment integration. |
+| 3 | Parent/family portal | **In progress / existing portal extended.** Guardian, student, and teacher portals and the core family integrations already exist. This slice defaults to one server-validated linked child and scopes child-specific follow-up data. | Complete selected-child RPC/data minimization; add explicit financial and other relationship-level access rules; assess forms/consents, parent-teacher messaging, meeting cancellation, transport/health views, and account activity. Verify account claim/relink and privacy boundaries. | Existing guardian/student/teacher relationships, student profile, results, attendance, Finance, timetable, assignments, meetings, notifications, email/SMS, and payment integration. |
 | 4 | Facilities and maintenance | **Partial / shared assets.** Shared ERP asset, purchase, and inventory functionality exists. | No full Education facilities maintenance request/work-order, inspection, preventive schedule, or campus-room service lifecycle was established. Integrate with shared assets and purchasing rather than duplicating them. | Campus/building/room identity, shared assets, inventory, procurement, accounting, staff assignments, approvals, and audit. |
 | 5 | Curriculum and lesson planning | **Partial.** Education has academic years/terms, classes, subjects, class-subject/lead-teacher assignments, timetables, classrooms, curriculum, and lesson-planning/logbook surfaces. | Confirm learning outcomes, scheme-of-work progression, lesson-plan review, coverage tracking, room integration, timetable conflict handling, and resource linking end to end. Build on existing subject/class/timetable records. | Classes/sections, subject catalog, teachers, academic year/term, timetable, documents/library, and assessment. |
 | 6 | Transport and fleet | **Partial.** Education transport supports vehicles, routes, student assignments, campus filtering, and summary reporting. | Confirm gaps such as driver/assistant records, trip operations, inspections, maintenance, fuel, incident handling, route notifications, and transport billing. Extend, do not replace, existing transport assignments. | Existing vehicle/route/student/campus records, staff identity, facilities/maintenance, guardian portal, notifications, inventory, and Finance. |

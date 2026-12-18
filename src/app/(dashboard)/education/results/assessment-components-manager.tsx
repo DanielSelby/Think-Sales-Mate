@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   createDefaultEducationAssessmentComponentDraft,
   getEducationSubjectComponentDrafts,
@@ -39,10 +39,6 @@ export function AssessmentComponentsManager({
   const [drafts, setDrafts] = useState<ComponentDraft[]>(() =>
     getEducationSubjectComponentDrafts(components, subjects[0]?.id ?? "")
   );
-  useEffect(() => {
-    if (!subjectId) return;
-    setDrafts(getEducationSubjectComponentDrafts(components, subjectId));
-  }, [components, subjectId]);
   const subject = subjects.find((item) => item.id === subjectId);
   const isLocked = lockedSubjectIds.includes(subjectId);
   const totalWeight = drafts.reduce((total, component) => total + component.weightPercentage, 0);

@@ -56,3 +56,12 @@ export const educationGuardianPortalSchema = z.array(z.object({
 }));
 
 export type EducationGuardianPortal = z.infer<typeof educationGuardianPortalSchema>;
+
+export function getSelectedGuardianStudentId(
+  linkedStudentIds: readonly string[],
+  requestedStudentId: string | null | undefined,
+) {
+  return requestedStudentId && linkedStudentIds.includes(requestedStudentId)
+    ? requestedStudentId
+    : linkedStudentIds[0] ?? "";
+}

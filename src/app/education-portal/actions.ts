@@ -5,6 +5,10 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { educationGuardianContactUpdateSchema } from "@/lib/education/guardian-schedule";
 import {
+  guardianConsentInputSchema,
+  guardianSupportRequestInputSchema,
+} from "@/lib/education/guardian-workflows";
+import {
   getEducationPortalPathFromInput,
   getEducationPortalScopedPath,
   getEducationPortalStatusPath,
@@ -122,6 +126,149 @@ export async function acknowledgeEducationReportCard(formData: FormData) {
   revalidatePath(PORTAL_PATH);
   revalidatePath("/education-portal/report-card");
   redirect(`${portalPath}?acknowledgement=saved`);
+}
+
+export async function submitEducationGuardianSupportRequest(formData: FormData) {
+  const input = guardianSupportRequestInputSchema.safeParse({
+    orgId: String(formData.get("org_id") ?? ""),
+    studentId: String(formData.get("student_id") ?? ""),
+    category: String(formData.get("category") ?? ""),
+    subject: String(formData.get("subject") ?? ""),
+    description: String(formData.get("description") ?? ""),
+    requesterName: String(formData.get("requester_name") ?? ""),
+  });
+  if (!input.success) redirect(`${PORTAL_PATH}?workflow=invalid`);
+
+  const portalPath = getEducationPortalScopedPath(PORTAL_PATH, input.data.orgId);
+  const supabase = await createClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError) throw new Error(`Could not verify the signed-in account: ${userError.message}`);
+  if (!user) redirect(`/login?next=${encodeURIComponent(portalPath)}`);
+
+  const { error } = await supabase.rpc("education_guardian_submit_support_request", {
+    p_org_id: input.data.orgId,
+    p_student_id: input.data.studentId,
+    p_category: input.data.category,
+    p_subject: input.data.subject,
+    p_description: input.data.description,
+    p_requester_name: input.data.requesterName,
+  });
+  if (error) {
+    if (error.code === "42501") redirect(`${portalPath}?workflow=denied&student=${input.data.studentId}`);
+    if (error.code === "P0002") redirect(`${portalPath}?workflow=not-found&student=${input.data.studentId}`);
+    console.error("Could not submit a guardian support request:", error.message);
+    redirect(`${portalPath}?workflow=error&student=${input.data.studentId}`);
+  }
+
+  revalidatePath(PORTAL_PATH);
+  redirect(`${portalPath}?workflow=submitted&student=${input.data.studentId}`);
+}
+
+export async function addEducationGuardianSupportResponse(formData: FormData) {
+  const orgId = String(formData.get("org_id") ?? "");
+  const requestId = String(formData.get("request_id") ?? "");
+  const studentId = String(formData.get("student_id") ?? "");
+  const message = String(formData.get("message") ?? "").trim();
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuidPattern.test(orgId) || !uuidPattern.test(requestId) || message.length < 1 || message.length > 5000) {
+    redirect(`${PORTAL_PATH}?workflow=invalid&student=${encodeURIComponent(studentId)}`);
+  }
+
+  const portalPath = getEducationPortalScopedPath(PORTAL_PATH, orgId);
+  const supabase = await createClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError) throw new Error(`Could not verify the signed-in account: ${userError.message}`);
+  if (!user) redirect(`/login?next=${encodeURIComponent(portalPath)}`);
+
+  const { error } = await supabase.rpc("education_add_support_response", {
+    p_org_id: orgId,
+    p_request_id: requestId,
+    p_message: message,
+    p_is_internal: false,
+  });
+  if (error) {
+    if (error.code === "42501") redirect(`${portalPath}?workflow=denied&student=${encodeURIComponent(studentId)}`);
+    if (error.code === "P0002") redirect(`${portalPath}?workflow=not-found&student=${encodeURIComponent(studentId)}`);
+    console.error("Could not add a guardian support response:", error.message);
+    redirect(`${portalPath}?workflow=error&student=${encodeURIComponent(studentId)}`);
+  }
+
+  revalidatePath(PORTAL_PATH);
+  redirect(`${portalPath}?workflow=responded&student=${encodeURIComponent(studentId)}`);
+}
+
+export async function recordEducationGuardianConsent(formData: FormData) {
+  const input = guardianConsentInputSchema.safeParse({
+    orgId: String(formData.get("org_id") ?? ""),
+    studentId: String(formData.get("student_id") ?? ""),
+    consentType: String(formData.get("consent_type") ?? ""),
+    disclosureVersion: String(formData.get("disclosure_version") ?? ""),
+    decision: String(formData.get("decision") ?? ""),
+    signerName: String(formData.get("signer_name") ?? ""),
+    signerRelationship: String(formData.get("signer_relationship") ?? "guardian"),
+    evidenceNote: String(formData.get("evidence_note") ?? "") || undefined,
+  });
+  if (!input.success) redirect(`${PORTAL_PATH}?consent=invalid`);
+
+  const portalPath = getEducationPortalScopedPath(PORTAL_PATH, input.data.orgId);
+  const supabase = await createClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError) throw new Error(`Could not verify the signed-in account: ${userError.message}`);
+  if (!user) redirect(`/login?next=${encodeURIComponent(portalPath)}`);
+
+  const { error } = await supabase.rpc("education_guardian_record_student_consent", {
+    p_org_id: input.data.orgId,
+    p_student_id: input.data.studentId,
+    p_consent_type: input.data.consentType,
+    p_disclosure_version: input.data.disclosureVersion,
+    p_decision: input.data.decision,
+    p_signer_name: input.data.signerName,
+    p_signer_relationship: input.data.signerRelationship,
+    p_evidence_note: input.data.evidenceNote ?? null,
+  });
+  if (error) {
+    if (error.code === "42501") redirect(`${portalPath}?consent=denied&student=${input.data.studentId}`);
+    if (error.code === "P0002") redirect(`${portalPath}?consent=not-found&student=${input.data.studentId}`);
+    if (error.code === "22023") redirect(`${portalPath}?consent=invalid&student=${input.data.studentId}`);
+    console.error("Could not record guardian consent:", error.message);
+    redirect(`${portalPath}?consent=error&student=${input.data.studentId}`);
+  }
+
+  revalidatePath(PORTAL_PATH);
+  redirect(`${portalPath}?consent=saved&student=${input.data.studentId}`);
+}
+
+export async function cancelEducationPTM(formData: FormData) {
+  const orgId = String(formData.get("org_id") ?? "");
+  const meetingId = String(formData.get("meeting_id") ?? "");
+  const reason = String(formData.get("reason") ?? "").trim();
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuidPattern.test(orgId) || !uuidPattern.test(meetingId) || reason.length > 500) {
+    redirect(`${PORTAL_PATH}?ptm=invalid`);
+  }
+
+  const portalPath = getEducationPortalScopedPath(PORTAL_PATH, orgId);
+  const supabase = await createClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError) throw new Error(`Could not verify the signed-in account: ${userError.message}`);
+  if (!user) redirect(`/login?next=${encodeURIComponent(portalPath)}`);
+
+  const { error } = await supabase.rpc("education_cancel_ptm", {
+    p_org_id: orgId,
+    p_meeting_id: meetingId,
+    p_reason: reason || null,
+  });
+  if (error) {
+    if (error.code === "42501") redirect(`${portalPath}?ptm=denied`);
+    if (error.code === "P0002") redirect(`${portalPath}?ptm=not-found`);
+    if (error.code === "22023") redirect(`${portalPath}?ptm=invalid`);
+    console.error("Could not cancel the Think Education meeting:", error.message);
+    redirect(`${portalPath}?ptm=error`);
+  }
+
+  revalidatePath(PORTAL_PATH);
+  revalidatePath("/teacher-education-portal");
+  redirect(`${portalPath}?ptm=cancelled`);
 }
 
 export async function bookEducationPTM(formData: FormData) {

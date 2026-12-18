@@ -3,7 +3,11 @@ import { BookOpen, CalendarDays, GraduationCap, Wallet } from "lucide-react";
 import { z } from "zod";
 import { educationPortalCommunicationsSchema, type EducationPortalCommunication } from "@/lib/education/communications";
 import { markEducationNotificationRead } from "@/app/education-notifications/actions";
-import { educationGuardianPortalSchema, type EducationGuardianPortal } from "@/lib/education/guardian-portal";
+import {
+  educationGuardianPortalSchema,
+  getSelectedGuardianStudentId,
+  type EducationGuardianPortal,
+} from "@/lib/education/guardian-portal";
 import {
   educationGuardianAttendanceHistorySchema,
   type EducationGuardianAttendanceRecord,
@@ -32,6 +36,11 @@ import {
 import { educationNotificationsSchema } from "@/lib/education/notifications";
 import { formatCurrencyAmount, getCurrencyConfigFromSettings } from "@/lib/currency";
 import {
+  guardianSupportRequestSchema,
+  guardianSupportResponsesSchema,
+  guardianTransportSchema,
+} from "@/lib/education/guardian-workflows";
+import {
   setEducationAnnouncementDeliveryPreference,
   setEducationNotificationPreference,
 } from "@/app/education-notifications/actions";
@@ -42,6 +51,10 @@ import { EducationPortalShell } from "@/components/education/education-portal-sh
 import { EducationAssignmentAttachmentLinks } from "@/components/education/assignment-attachment-links";
 import { GuardianAiAssistant } from "./guardian-ai-assistant";
 import {
+  addEducationGuardianSupportResponse,
+  cancelEducationPTM,
+  recordEducationGuardianConsent,
+  submitEducationGuardianSupportRequest,
   claimEducationGuardianPortalAccount,
   signInToEducationGuardianPortal,
   updateEducationGuardianContact,
@@ -103,6 +116,7 @@ export default async function EducationGuardianPortalPage({
   const requestedOrganizationId = isEducationOrganizationId(params.org)
     ? params.org.toLowerCase()
     : null;
+  const requestedStudentId = typeof params.student === "string" ? params.student : "";
   const requestedAssignmentPageValue = Number.parseInt(
     typeof params.assignmentPage === "string" ? params.assignmentPage : "1",
     10
@@ -112,11 +126,23 @@ export default async function EducationGuardianPortalPage({
     : 1;
   const supabase = await createClient();
   const user = getOptionalAuthUser(await supabase.auth.getUser(), "the family portal");
+  const portalRenderTime = new Date();
 
   let portal: EducationGuardianPortal = [];
+  let linkedChildren: Array<{
+    id: string;
+    fullName: string;
+    organizationName: string;
+    campusName: string;
+    announcementName: string;
+  }> = [];
+  let selectedStudentId = "";
   let guardianAttendanceHistory: EducationGuardianAttendanceRecord[] = [];
   let guardianFeePaymentHistory: EducationGuardianFeePayment[] = [];
   let guardianSchedule: EducationGuardianScheduleItem[] = [];
+  let guardianSupportRequests: z.infer<typeof guardianSupportRequestSchema> = [];
+  let guardianSupportResponses = new Map<string, z.infer<typeof guardianSupportResponsesSchema>>();
+  let guardianTransport: z.infer<typeof guardianTransportSchema> = [];
   let guardianContacts: Array<{
     org_id: string;
     first_name: string;
@@ -174,18 +200,68 @@ export default async function EducationGuardianPortalPage({
       ? parsedPortal.data.filter((organization) => organization.organizationId === requestedOrganizationId)
       : parsedPortal.data;
     const guardianOrgIds = portal.map((organization) => organization.organizationId);
-    const guardianStudentIds = portal.flatMap((organization) =>
-      organization.children.map((student) => student.id)
+    linkedChildren = portal.flatMap((organization) =>
+      organization.children.map((student) => ({
+        id: student.id,
+        fullName: [student.firstName, student.otherNames, student.lastName].filter(Boolean).join(" "),
+        organizationName: organization.organizationName,
+        campusName: student.campusName,
+        announcementName: `${student.firstName} ${student.lastName}`,
+      }))
     );
+    selectedStudentId = getSelectedGuardianStudentId(
+      linkedChildren.map((student) => student.id),
+      requestedStudentId,
+    );
+    const guardianStudentIds = selectedStudentId ? [selectedStudentId] : [];
+
+    const { data: supportRows, error: supportError } = await supabase.rpc(
+      "education_get_guardian_support_requests"
+    );
+    if (supportError) throw new Error(`Could not load guardian workflow requests: ${supportError.message}`);
+    const parsedSupportRows = guardianSupportRequestSchema.safeParse(supportRows ?? []);
+    if (!parsedSupportRows.success) {
+      console.error("Think Education guardian workflow requests returned unexpected data:", parsedSupportRows.error.flatten());
+      throw new Error("Guardian workflow requests could not be safely displayed.");
+    }
+    guardianSupportRequests = parsedSupportRows.data.filter((request) =>
+      !selectedStudentId || request.student_id === selectedStudentId
+    );
+
+    for (const request of guardianSupportRequests) {
+      const { data: responseRows, error: responseError } = await supabase.rpc(
+        "education_get_support_responses",
+        { p_org_id: request.org_id, p_request_id: request.id }
+      );
+      if (responseError) throw new Error(`Could not load request communication: ${responseError.message}`);
+      const parsedResponseRows = guardianSupportResponsesSchema.safeParse(responseRows ?? []);
+      if (!parsedResponseRows.success) {
+        throw new Error("Request communication could not be safely displayed.");
+      }
+      guardianSupportResponses.set(request.id, parsedResponseRows.data.filter((response) => !response.is_internal));
+    }
+
+    if (selectedStudentId) {
+      const { data: transportRows, error: transportError } = await supabase.rpc(
+        "education_get_guardian_transport",
+        { p_student_id: selectedStudentId }
+      );
+      if (transportError) throw new Error(`Could not load guardian transport details: ${transportError.message}`);
+      const parsedTransportRows = guardianTransportSchema.safeParse(transportRows ?? []);
+      if (!parsedTransportRows.success) {
+        console.error("Think Education guardian transport returned unexpected data:", parsedTransportRows.error.flatten());
+        throw new Error("Guardian transport details could not be safely displayed.");
+      }
+      guardianTransport = parsedTransportRows.data;
+    }
     if (guardianOrgIds.length && guardianStudentIds.length) {
-      const now = new Date();
-      const end = new Date(now);
+      const end = new Date(portalRenderTime);
       end.setDate(end.getDate() + 90);
       for (const organizationId of guardianOrgIds) {
         const { data: meetingRows, error: meetingError } = await supabase.rpc("education_get_ptm_list", {
           p_org_id: organizationId,
           p_branch_ids: [],
-          p_from: now.toISOString(),
+          p_from: portalRenderTime.toISOString(),
           p_to: end.toISOString(),
         });
         if (meetingError) throw new Error(`Could not load parent-teacher meetings: ${meetingError.message}`);
@@ -270,7 +346,7 @@ export default async function EducationGuardianPortalPage({
       guardianFeePaymentHistory.push(...parsedPaymentHistory.data);
     }
     if (guardianOrgIds.length && guardianStudentIds.length) {
-      const assignmentWindowStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      const assignmentWindowStart = new Date(portalRenderTime.getTime() - 30 * 24 * 60 * 60 * 1000)
         .toISOString()
         .slice(0, 10);
       const { data: assignmentRows, error: assignmentError, count: assignmentCount } = await supabase
@@ -389,6 +465,7 @@ export default async function EducationGuardianPortalPage({
     }
     guardianFeePaymentData = parsedFeePaymentRows.data.filter((fee) =>
       guardianOrgIds.includes(fee.organizationId)
+      && fee.studentId === selectedStudentId
     );
 
     const { data: communications, error: communicationsError } = await supabase.rpc("education_get_guardian_communications");
@@ -438,19 +515,6 @@ export default async function EducationGuardianPortalPage({
   }
   const message = messageFor(params);
   const paymentMessage = paymentMessageFor(params);
-  const linkedChildren = portal.flatMap((organization) =>
-    organization.children.map((student) => ({
-      id: student.id,
-      fullName: [student.firstName, student.otherNames, student.lastName].filter(Boolean).join(" "),
-      organizationName: organization.organizationName,
-      campusName: student.campusName,
-      announcementName: `${student.firstName} ${student.lastName}`,
-    }))
-  );
-  const requestedStudentId = typeof params.student === "string" ? params.student : "";
-  const selectedStudentId = linkedChildren.some((student) => student.id === requestedStudentId)
-    ? requestedStudentId
-    : "";
   const visiblePortal: EducationGuardianPortal = selectedStudentId
     ? portal.map((organization) => ({
         ...organization,
@@ -458,6 +522,8 @@ export default async function EducationGuardianPortalPage({
       })).filter((organization) => organization.children.length > 0)
     : portal;
   const selectedChild = linkedChildren.find((student) => student.id === selectedStudentId);
+  const selectedOrganization = visiblePortal[0];
+  const selectedPortalStudent = selectedOrganization?.children[0];
   const assignmentTotalPages = Math.max(1, Math.ceil(assignmentTotalCount / ASSIGNMENTS_PAGE_SIZE));
   const assignmentPageHref = (page: number) => {
     const query = new URLSearchParams();
@@ -498,6 +564,20 @@ export default async function EducationGuardianPortalPage({
       {params.profile === "denied" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">This guardian profile is no longer linked to your account.</p>}
       {params.profile === "error" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Your contact details could not be updated. Please try again.</p>}
       {paymentMessage && <p role={params.payment === "review" || params.payment === "invalid" ? "alert" : "status"} className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">{paymentMessage}</p>}
+      {params.workflow === "submitted" && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Your family request was submitted for school review.</p>}
+      {params.workflow === "responded" && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Your response was added to the request.</p>}
+      {params.workflow === "denied" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">You are not authorized to submit that request for the selected student.</p>}
+      {params.workflow === "invalid" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Check the request category, subject, and description.</p>}
+      {params.workflow === "error" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">The family request could not be submitted. Please try again.</p>}
+      {params.consent === "saved" && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">The guardian consent decision was recorded.</p>}
+      {params.consent === "denied" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">You are not authorized to record consent for the selected student.</p>}
+      {params.consent === "invalid" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Check the consent disclosure, decision, signer, and relationship.</p>}
+      {params.consent === "error" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">The consent decision could not be recorded. Please try again.</p>}
+      {params.ptm === "cancelled" && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">The meeting was cancelled.</p>}
+      {params.ptm === "denied" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">This meeting is no longer available to your guardian account.</p>}
+      {params.ptm === "not-found" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">The meeting was not found or is no longer scheduled.</p>}
+      {params.ptm === "invalid" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">The meeting cancellation details were invalid.</p>}
+      {params.ptm === "error" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">The meeting could not be cancelled. Please try again.</p>}
       {params.preference === "saved" && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Notification preference saved.</p>}
       {params.preference === "denied" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">This preference could not be changed for the selected school.</p>}
       {params.preference === "error" && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">The preference could not be saved. Please try again.</p>}
@@ -508,7 +588,6 @@ export default async function EducationGuardianPortalPage({
         <label className="min-w-56 flex-1 text-sm font-medium text-slate-700">
           View child
           <select name="student" defaultValue={selectedStudentId} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal">
-            <option value="">All linked children</option>
             {linkedChildren.map((student) => (
               <option key={student.id} value={student.id}>{student.fullName} · {student.organizationName}</option>
             ))}
@@ -518,6 +597,123 @@ export default async function EducationGuardianPortalPage({
           View dashboard
         </button>
       </form>}
+
+      {user && selectedOrganization && selectedPortalStudent && <section id="family-workflows" className="grid scroll-mt-6 gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-2">
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold">Student transport</h2>
+            <p className="mt-1 text-sm text-slate-500">Authorized transport information for {selectedPortalStudent.firstName}.</p>
+          </div>
+          {guardianTransport.length > 0 ? guardianTransport.map((transport) => (
+            <article key={`${transport.org_id}-${transport.route_id}`} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+              <p className="font-semibold">{transport.route_name}</p>
+              <p className="mt-1 text-slate-600">Pickup: {transport.pickup_stop}</p>
+              <p className="text-slate-600">Drop-off: {transport.dropoff_stop}</p>
+              <p className="mt-2 text-slate-600">Driver: {transport.driver_name}{transport.driver_phone ? ` · ${transport.driver_phone}` : ""}</p>
+              <p className="text-slate-600">Vehicle: {transport.vehicle_registration} · {transport.vehicle_make_model}</p>
+            </article>
+          )) : <p className="text-sm text-slate-500">No active transport assignment is available.</p>}
+        </div>
+
+        <form action={submitEducationGuardianSupportRequest} className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <div>
+            <h2 className="text-lg font-semibold">Submit a family request</h2>
+            <p className="mt-1 text-sm text-slate-500">Send an absence, leave, transport, consent, or medical-update request for school review.</p>
+          </div>
+          <input type="hidden" name="org_id" value={selectedOrganization.organizationId} />
+          <input type="hidden" name="student_id" value={selectedPortalStudent.id} />
+          <input type="hidden" name="requester_name" value={`${selectedOrganization.guardianFirstName} ${selectedOrganization.guardianLastName}`} />
+          <label className="block text-sm font-medium text-slate-700">Request category
+            <select name="category" required defaultValue="absence" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+              <option value="absence">Absence notification</option>
+              <option value="leave_request">Leave request</option>
+              <option value="excursion_consent">Excursion consent</option>
+              <option value="transport_change">Transport change</option>
+              <option value="medical_update">Medical information update request</option>
+              <option value="consent">General consent</option>
+              <option value="other">Other request</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Subject
+            <input name="subject" required minLength={3} maxLength={160} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Details
+            <textarea name="description" required minLength={3} maxLength={5000} rows={4} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" />
+          </label>
+          <button type="submit" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Submit request</button>
+        </form>
+
+        <form action={recordEducationGuardianConsent} className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <div>
+            <h2 className="text-lg font-semibold">Record a consent decision</h2>
+            <p className="mt-1 text-sm text-slate-500">Record an authorized guardian decision. It does not reveal confidential medical or safeguarding records.</p>
+          </div>
+          <input type="hidden" name="org_id" value={selectedOrganization.organizationId} />
+          <input type="hidden" name="student_id" value={selectedPortalStudent.id} />
+          <input type="hidden" name="signer_name" value={`${selectedOrganization.guardianFirstName} ${selectedOrganization.guardianLastName}`} />
+          <input type="hidden" name="signer_relationship" value="Guardian" />
+          <label className="block text-sm font-medium text-slate-700">Consent category
+            <select name="consent_type" required defaultValue="excursion" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+              <option value="excursion">Excursion</option>
+              <option value="transport">Transport</option>
+              <option value="medical_update">Medical information update</option>
+              <option value="photography">Photography / publication</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Disclosure or policy version
+            <input name="disclosure_version" required maxLength={120} placeholder="e.g. 2026-excursion-v1" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Decision
+            <select name="decision" required defaultValue="granted" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+              <option value="granted">Granted</option>
+              <option value="denied">Denied</option>
+              <option value="withdrawn">Withdrawn</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Evidence or note (optional)
+            <textarea name="evidence_note" maxLength={500} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" />
+          </label>
+          <button type="submit" className="rounded-lg border border-blue-700 px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">Record decision</button>
+        </form>
+
+        <section className="rounded-xl border border-slate-200 p-4">
+          <h2 className="text-lg font-semibold">Submitted requests</h2>
+          {guardianSupportRequests.length > 0 ? <ul className="mt-3 space-y-2">
+            {guardianSupportRequests.map((request) => (
+              <li key={request.id} className="rounded-lg bg-slate-50 p-3 text-sm">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold">{request.subject}</p>
+                    <p className="mt-1 text-xs capitalize text-slate-500">{request.category.replaceAll("_", " ")} · {request.status.replaceAll("_", " ")}</p>
+                  </div>
+                  <time className="text-xs text-slate-500" dateTime={request.created_at}>{new Date(request.created_at).toLocaleDateString()}</time>
+                </div>
+                {request.resolution_note && <p className="mt-2 text-xs text-slate-600">Resolution: {request.resolution_note}</p>}
+                {guardianSupportResponses.get(request.id)?.length ? <div className="mt-3 space-y-2">
+                  {guardianSupportResponses.get(request.id)?.map((response) => (
+                    <p key={response.response_id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+                      {response.message}
+                      <time className="mt-1 block text-slate-400" dateTime={response.created_at}>{new Date(response.created_at).toLocaleString()}</time>
+                    </p>
+                  ))}
+                </div> : null}
+                {request.status !== "resolved" && request.status !== "closed" && (
+                  <form action={addEducationGuardianSupportResponse} className="mt-3 flex items-end gap-2">
+                    <input type="hidden" name="org_id" value={request.org_id} />
+                    <input type="hidden" name="request_id" value={request.id} />
+                    <input type="hidden" name="student_id" value={selectedPortalStudent?.id ?? ""} />
+                    <label className="block flex-1 text-xs font-medium text-slate-700">Reply
+                      <textarea name="message" required minLength={1} maxLength={5000} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" />
+                    </label>
+                    <button type="submit" className="mb-0.5 rounded-lg border border-blue-700 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50">Send</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul> : <p className="mt-2 text-sm text-slate-500">No requests have been submitted for this child.</p>}
+        </section>
+      </section>}
 
       {user && assignmentTotalPages > 1 && <nav aria-label="Assignment pages" className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3">
         {assignmentPage > 1
@@ -796,7 +992,20 @@ export default async function EducationGuardianPortalPage({
                               <button type="submit" className="mt-2 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800">Book this slot</button>
                             </form>
                           )}
-                          {meeting.status === "scheduled" && meeting.guardian_id !== null && <p className="mt-2 text-xs font-semibold text-emerald-700">Reserved for a guardian</p>}
+                          {meeting.status === "scheduled" && meeting.guardian_id !== null && (
+                            <div className="mt-2 space-y-2">
+                              <p className="text-xs font-semibold text-emerald-700">Reserved by your guardian profile</p>
+                              <form action={cancelEducationPTM} className="grid gap-2">
+                                <input type="hidden" name="org_id" value={organization.organizationId} />
+                                <input type="hidden" name="meeting_id" value={meeting.meeting_id} />
+                                <label className="text-xs font-medium text-slate-600">
+                                  Cancellation reason
+                                  <textarea name="reason" maxLength={500} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-normal" />
+                                </label>
+                                <button type="submit" className="justify-self-start rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50">Cancel meeting</button>
+                              </form>
+                            </div>
+                          )}
                           {meeting.status === "cancelled" && <p className="mt-2 text-xs font-semibold text-slate-500">Cancelled</p>}
                         </li>
                       ))}

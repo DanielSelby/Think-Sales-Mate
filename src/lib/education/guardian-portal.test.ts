@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { educationGuardianPortalSchema } from "./guardian-portal";
+import { educationGuardianPortalSchema, getSelectedGuardianStudentId } from "./guardian-portal";
 
 describe("Think Education guardian portal data", () => {
   it("accepts an empty portal and a verified-child data shape", () => {
@@ -48,5 +48,17 @@ describe("Think Education guardian portal data", () => {
       guardianLastName: "Guardian",
       children: [{ id: "not-a-uuid" }],
     }]).success).toBe(false);
+  });
+
+  it("only selects a linked child and defaults to the first linked child", () => {
+    const linkedStudentIds = [
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002",
+    ];
+
+    expect(getSelectedGuardianStudentId(linkedStudentIds, linkedStudentIds[1])).toBe(linkedStudentIds[1]);
+    expect(getSelectedGuardianStudentId(linkedStudentIds, "00000000-0000-4000-8000-000000000003"))
+      .toBe(linkedStudentIds[0]);
+    expect(getSelectedGuardianStudentId([], linkedStudentIds[0])).toBe("");
   });
 });

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft, BookOpen, GraduationCap } from "lucide-react";
@@ -110,7 +111,7 @@ export default async function GuardianReportCardPage({
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               {institutionLogoUrl
-                ? <img src={institutionLogoUrl} alt="" className="h-14 w-14 rounded-lg border border-slate-200 object-contain p-1" />
+                ? <Image src={institutionLogoUrl} alt="" width={56} height={56} unoptimized className="h-14 w-14 rounded-lg border border-slate-200 object-contain p-1" />
                 : null}
               <div>
                 <p className="text-lg font-bold text-slate-950">{institutionName}</p>

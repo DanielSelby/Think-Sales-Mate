@@ -46,10 +46,6 @@ export function AdmissionCreateModal({
   }, [admissionsPath, initiallyOpen, router]);
 
   useEffect(() => {
-    if (initiallyOpen) setIsOpen(true);
-  }, [initiallyOpen]);
-
-  useEffect(() => {
     if (!isOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";

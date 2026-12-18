@@ -128,7 +128,7 @@ export function GuardianAiAssistant({ studentId, childName }: { studentId: strin
 
       {error && <p className="mx-5 mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{error}</p>}
       <form onSubmit={handleSubmit} className="border-t border-slate-100 p-4">
-        <label htmlFor={`guardian-ai-message-${studentId}`} className="sr-only">Ask about {childName}'s school information</label>
+        <label htmlFor={`guardian-ai-message-${studentId}`} className="sr-only">Ask for school information about {childName}</label>
         <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 focus-within:border-indigo-400">
           <textarea
             id={`guardian-ai-message-${studentId}`}

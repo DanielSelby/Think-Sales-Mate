@@ -13,13 +13,7 @@ export function EducationTransportVehiclePicker({ branchId }: { branchId: string
 
   useEffect(() => {
     const query = search.trim();
-    if (query.length < 2 || !branchId) {
-      setVehicles([]);
-      setSelectedVehicle("");
-      setError("");
-      setLoading(false);
-      return;
-    }
+    if (query.length < 2 || !branchId) return;
 
     const controller = new AbortController();
     const timeout = setTimeout(async () => {
@@ -58,6 +52,8 @@ export function EducationTransportVehiclePicker({ branchId }: { branchId: string
           setSearch(event.target.value);
           setSelectedVehicle("");
           setVehicles([]);
+          setLoading(false);
+          setError("");
         }}
         autoComplete="off"
         placeholder="Search registration or make / model"
